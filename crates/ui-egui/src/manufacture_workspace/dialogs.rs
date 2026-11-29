@@ -241,6 +241,8 @@ fn machine_labels() -> Vec<String> {
 const PROGRAM_EXTENSIONS: [&str; 4] = ["nc", "tap", "gcode", "txt"];
 /// The fastest spindle and feed a field takes; the commands have the last word.
 const MAX_RPM: f64 = 1_000_000.0;
+/// A speed or feed is worded to two decimals: how far that can be from the number itself.
+const WORDED: f64 = 0.0051;
 /// What a tool's one set of settings is kept under, where the format has a material's name: it is
 /// shown nowhere, and they are used whatever the stock is.
 const ANY_MATERIAL: &str = "any";
@@ -284,28 +286,32 @@ fn plain_length(mm: f64, units: &str) -> String {
 /// A number held in one unit and typed in another (`shown = held * per`). The field is given
 /// back the number it set while that still stands for the held one, so a round trip that lands a
 /// hair off never rewrites what is being typed (as `ui_kit::angle_field` does for radians).
-fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, suffix: &str) -> egui::Response {
+/// Whether a number was typed or dragged: going through the field with Tab gives its number back
+/// as it is worded, without its last digits, which changes nothing and types nothing.
+fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, suffix: &str) -> bool {
     let memory = ui.next_auto_id().with("manufacture_scaled_field");
     let mut shown = *held * per;
     if let Some(last) = ui.data(|d| d.get_temp::<f64>(memory)).filter(|last| (last - shown).abs() <= 1e-9 * last.abs().max(1.0)) {
         shown = last;
     }
+    let before = shown;
     let response = ui_kit::number_field(ui, &mut shown, 0.0..=most * per, 1.0, suffix);
-    if response.changed() {
+    let typed = response.changed() && (shown - before).abs() > WORDED;
+    if typed {
         *held = shown / per;
         ui.data_mut(|d| d.insert_temp(memory, shown));
     }
-    response
+    typed
 }
 
 /// A feed held in mm/min, typed in the unit shown, a minute.
-fn feed_field(ui: &mut egui::Ui, feed: &mut f64, units: &str) -> egui::Response {
+fn feed_field(ui: &mut egui::Ui, feed: &mut f64, units: &str) -> bool {
     let (per, unit) = unit_scale(units);
     scaled_field(ui, feed, per, MAX_FEED, &format!(" {unit}/min"))
 }
 
 /// A surface speed held in m/min, typed in feet a minute where the design is in inches or feet.
-fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> egui::Response {
+fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool {
     if imperial(units) { scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, " ft/min") } else { scaled_field(ui, speed, 1.0, 10_000.0, " m/min") }
 }
 
@@ -323,7 +329,7 @@ fn speed_unworked(tools: &[ToolChoice], tool: usize, shown: f64) -> f64 {
 /// An operation's spindle speed and cutting feed rows; whether each was typed just now.
 fn speed_and_feed(ui: &mut egui::Ui, rpm: &mut f64, feed: &mut f64, units: &str) -> (bool, bool) {
     let rpm = ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed();
-    let feed = ui_kit::row(ui, tr("manufacture.face_feed"), |ui| feed_field(ui, feed, units)).changed();
+    let feed = ui_kit::row(ui, tr("manufacture.face_feed"), |ui| feed_field(ui, feed, units));
     (rpm, feed)
 }
 
@@ -768,7 +774,7 @@ impl ToolForm {
         if ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed() {
             self.set_speed(rpm);
         }
-        if ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut surface, units)).changed() {
+        if ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut surface, units)) {
             (self.surface_speed, self.typed_rpm) = (surface, false);
         }
         ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));

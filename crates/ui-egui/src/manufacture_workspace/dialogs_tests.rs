@@ -555,6 +555,61 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
 }
 
 #[test]
+fn a_speed_typed_stays_when_tab_goes_on_through_the_fields_after_it() {
+    let mut h = harness();
+    h.app.preferences.manufacture_units = "in".into();
+    let go = |h: &mut Harness, field: &str| {
+        h.step(&json!({"click": {"handle": format!("dialog:{}", tr(field))}})).unwrap();
+        h.frames(3);
+    };
+    let typed = |h: &mut Harness, field: &str, text: &str, tabs: usize| {
+        go(h, field);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": text})).unwrap();
+        h.frames(3);
+        for _ in 0..tabs {
+            h.step(&json!({"key": "Tab"})).unwrap();
+            h.frames(3);
+        }
+    };
+    // 7500 rev/min on half an inch is 981.7477 ft/min, worded 981.75: Tab through that field, and
+    // the next, types nothing in it.
+    ribbon(&mut h, "cam.tool.create");
+    typed(&mut h, "manufacture.tool_rpm", "7500", 3);
+    let form = tool_form(&mut h);
+    assert_eq!((form.speed(), form.typed_rpm), (7500.0, true));
+    press(&mut h, "Create");
+    assert_eq!(data(&mut h)["tools"][0]["overrides"]["rpm"], json!(7500.0));
+    // A surface speed typed takes over, and the speed follows it: 500 ft/min is 3820 rev/min.
+    ribbon(&mut h, "cam.tool.create");
+    typed(&mut h, "manufacture.tool_rpm", "7500", 1);
+    typed(&mut h, "manufacture.tool_surface_speed", "500", 1);
+    let form = tool_form(&mut h);
+    assert!(!form.typed_rpm && form.speed() == 3820.0 && (form.surface() - 152.4).abs() < 1e-9, "{} {}", form.speed(), form.surface());
+    press(&mut h, "Cancel");
+    // Nor does Tab type an operation's feed, or its speed: they go on following the tool. 0.0021 in
+    // on three teeth at 7512 rev/min is 47.3256 in/min, worded 47.33.
+    let mut tool = data(&mut h)["tools"][0].clone();
+    tool["overrides"]["rpm"] = json!(7512.0);
+    tool["cutting_data"][0]["chip_load"] = json!(0.0021 * 25.4);
+    h.app.run("cam.tool.edit", json!({"number": 1, "tool": tool})).unwrap();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    go(&mut h, "manufacture.face_spindle_speed");
+    for _ in 0..3 {
+        h.step(&json!({"key": "Tab"})).unwrap();
+        h.frames(3);
+    }
+    let form = face_form(&mut h);
+    assert!((form.feed / 25.4 - 47.3256).abs() < 1e-9 && form.rpm == 7512.0, "{} {}", form.rpm, form.feed / 25.4);
+    assert_eq!((form.typed_rpm, form.typed_feed), (false, false));
+    typed(&mut h, "manufacture.face_feed", "30", 1);
+    let form = face_form(&mut h);
+    assert!(form.typed_feed && (form.feed - 762.0).abs() < 1e-9, "{}", form.feed);
+}
+
+#[test]
 fn manufacture_is_in_inches_whatever_the_design_is_in_and_its_forms_send_the_sizes_they_show() {
     use crate::manufacture_workspace::units;
     let mut h = harness();
