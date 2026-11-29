@@ -2102,6 +2102,12 @@ pub use solidcraft_cam::{
     BUILTIN_MACHINES, BodyPart, Drawn, GENERIC_MILL, Machine, Placement, ToolShape, machine as manufacture_machine, measure as manufacture_measure,
 };
 
+/// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
+/// `None` while it can't be read as one.
+pub fn manufacture_tool_shape(tool: &Value) -> Option<ToolShape> {
+    serde_json::from_value::<Tool>(tool.clone()).ok().map(|tool| ToolShape::of(&tool))
+}
+
 /// Writes `bytes` to the file `path` in one step; a file already there is replaced only when
 /// `overwrite`. `what` names the content in the error.
 pub(super) fn write_file(cmd: &str, path: &str, bytes: &[u8], overwrite: bool, what: &str) -> Result<()> {
