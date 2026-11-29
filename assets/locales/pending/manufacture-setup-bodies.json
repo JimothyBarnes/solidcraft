@@ -1,0 +1,66 @@
+{
+  "en": {
+    "manufacture.setup_bodies": "Bodies",
+    "manufacture.setup_bodies_keep": "Keep these bodies",
+    "manufacture.setup_bodies_shown": "This setup machines every body that is shown. Hiding or showing one can move its zero and change its program. Choose the bodies above, or keep these.",
+    "manufacture.setup_body_gone": "{name} (not in the design)",
+    "manufacture.setup_body_hidden": "{name} (hidden)",
+    "manufacture.setup_no_body": "Choose at least one body to machine."
+  },
+  "ar": {
+    "manufacture.setup_bodies": "الأجسام",
+    "manufacture.setup_bodies_keep": "الاحتفاظ بهذه الأجسام",
+    "manufacture.setup_bodies_shown": "يشغّل هذا الإعداد كل جسم ظاهر. قد يؤدي إخفاء جسم أو إظهاره إلى تحريك نقطة الصفر وتغيير البرنامج. اختر الأجسام أعلاه، أو احتفظ بهذه.",
+    "manufacture.setup_body_gone": "{name} (غير موجود في التصميم)",
+    "manufacture.setup_body_hidden": "{name} (مخفي)",
+    "manufacture.setup_no_body": "اختر جسمًا واحدًا على الأقل لتشغيله."
+  },
+  "he": {
+    "manufacture.setup_bodies": "גופים",
+    "manufacture.setup_bodies_keep": "שמירת הגופים האלה",
+    "manufacture.setup_bodies_shown": "הגדרה זו מעבדת כל גוף מוצג. הסתרה או הצגה של גוף עלולה להזיז את נקודת האפס ולשנות את התוכנית. בחרו את הגופים למעלה, או שמרו את אלה.",
+    "manufacture.setup_body_gone": "{name} (לא בעיצוב)",
+    "manufacture.setup_body_hidden": "{name} (מוסתר)",
+    "manufacture.setup_no_body": "יש לבחור לפחות גוף אחד לעיבוד."
+  },
+  "ja": {
+    "manufacture.setup_bodies": "ボディ",
+    "manufacture.setup_bodies_keep": "これらのボディを保持",
+    "manufacture.setup_bodies_shown": "このセットアップは表示されているすべてのボディを加工します。ボディの表示を切り替えると、原点が動いたりプログラムが変わったりすることがあります。上でボディを選ぶか、今のボディを保持してください。",
+    "manufacture.setup_body_gone": "{name}（デザインにありません）",
+    "manufacture.setup_body_hidden": "{name}（非表示）",
+    "manufacture.setup_no_body": "加工するボディを1つ以上選んでください。"
+  },
+  "vi": {
+    "manufacture.setup_bodies": "Khối",
+    "manufacture.setup_bodies_keep": "Giữ các khối này",
+    "manufacture.setup_bodies_shown": "Thiết lập này gia công mọi khối đang hiển thị. Ẩn hoặc hiện một khối có thể làm dịch gốc và thay đổi chương trình. Hãy chọn các khối ở trên, hoặc giữ các khối này.",
+    "manufacture.setup_body_gone": "{name} (không có trong thiết kế)",
+    "manufacture.setup_body_hidden": "{name} (đang ẩn)",
+    "manufacture.setup_no_body": "Hãy chọn ít nhất một khối để gia công."
+  },
+  "zh": {
+    "manufacture.setup_bodies": "实体",
+    "manufacture.setup_bodies_keep": "保留这些实体",
+    "manufacture.setup_bodies_shown": "此设置会加工所有显示的实体。隐藏或显示实体可能会移动其零点并更改其程序。请在上方选择实体，或保留这些实体。",
+    "manufacture.setup_body_gone": "{name}（不在设计中）",
+    "manufacture.setup_body_hidden": "{name}（已隐藏）",
+    "manufacture.setup_no_body": "请至少选择一个要加工的实体。"
+  },
+  "de": {
+    "manufacture.setup_bodies": "Körper",
+    "manufacture.setup_bodies_keep": "Diese Körper behalten",
+    "manufacture.setup_bodies_shown": "Diese Aufspannung bearbeitet jeden eingeblendeten Körper. Einen aus- oder einzublenden kann ihren Nullpunkt verschieben und ihr Programm ändern. Oben die Körper auswählen oder diese behalten.",
+    "manufacture.setup_body_gone": "{name} (nicht im Entwurf)",
+    "manufacture.setup_body_hidden": "{name} (ausgeblendet)",
+    "manufacture.setup_no_body": "Mindestens einen Körper zum Bearbeiten auswählen."
+  },
+  "ko": {
+    "manufacture.setup_bodies": "바디",
+    "manufacture.setup_bodies_keep": "이 바디 유지",
+    "manufacture.setup_bodies_shown": "이 셋업은 표시된 모든 바디를 가공합니다. 바디를 숨기거나 표시하면 원점이 움직이고 프로그램이 바뀔 수 있습니다. 위에서 바디를 선택하거나 지금 바디를 유지하세요.",
+    "manufacture.setup_body_gone": "{name} (디자인에 없음)",
+    "manufacture.setup_body_hidden": "{name} (숨김)",
+    "manufacture.setup_no_body": "가공할 바디를 하나 이상 선택하세요."
+  }
+}

@@ -3373,6 +3373,104 @@ fn click_model(h: &mut Harness, at: [f64; 3]) {
 }
 
 #[test]
+fn a_setup_keeps_the_bodies_ticked_and_one_that_lists_none_goes_on_until_it_is_told_to() {
+    let mut h = harness();
+    // A block of 60 x 40 x 20, a jaw 40 high 10 mm beside it, and a third body that is hidden.
+    for (name, [x, y, z], at) in [("Block", [60, 40, 20], 0), ("Jaw", [20, 40, 40], 70), ("Spare", [10, 10, 10], 200)] {
+        let params = json!({"length": x, "width": y, "height": z, "corner": [at, 0, 0], "operation": "new", "body_name": name});
+        h.app.run("solid.box", params).unwrap();
+    }
+    let show = |h: &mut Harness, body: &str, visible: bool| {
+        h.app.run("browser.visibility", json!({"items": [body], "visible": visible})).unwrap();
+        h.frames(3);
+    };
+    show(&mut h, "Spare", false);
+    let ticked = |h: &mut Harness| -> Vec<String> { setup_form(h).bodies.iter().filter(|(_, on)| *on).map(|(body, _)| body.name.clone()).collect() };
+    let zero = |h: &mut Harness| {
+        let at = setup_form(h).placed.get().map(|(_, placed)| placed.origin).unwrap();
+        [at.x, at.y, at.z].map(|v| (v * 1e6).round() / 1e6)
+    };
+    let kept = |h: &mut Harness, setup: usize| data(h)["setups"][setup]["model_bodies"].clone();
+
+    // A new setup starts with the bodies shown. The stock is 1 mm over them, and the zero in the
+    // middle of its top: X from -1 to 91.
+    ribbon(&mut h, "cam.setup.create");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string(), "Jaw".to_string()], [45.0, 20.0, 41.0]));
+    assert!(h.widget("Spare (hidden)").is_some() && h.widget(tr("manufacture.setup_bodies_shown")).is_none());
+    // Without the jaw, X is from -1 to 61.
+    press(&mut h, "Jaw");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    // With none ticked it would be every body shown again: it says to choose one, and waits.
+    press(&mut h, "Block");
+    assert!(ticked(&mut h).is_empty() && h.widget(tr("manufacture.setup_no_body")).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"].clone()), ("setup", json!([])));
+    press(&mut h, "Block");
+    assert!(h.widget(tr("manufacture.setup_no_body")).is_none());
+    // Hidden and shown while the form is open, a body stays as it was ticked.
+    for visible in [false, true] {
+        show(&mut h, "Block", visible);
+        assert_eq!(ticked(&mut h), vec!["Block".to_string()], "shown: {visible}");
+    }
+    press(&mut h, "Create");
+    assert_eq!((open(&h), kept(&mut h, 0)), ("none", json!(["Block"])), "{:?}", h.app.status);
+    // Whatever is hidden or shown after that, it is the same setup.
+    let placed = h.app.run("cam.setup.measure", json!({"id": "setup-1"})).unwrap();
+    for (body, visible) in [("Jaw", false), ("Spare", true), ("Block", false), ("Block", true), ("Spare", false), ("Jaw", true)] {
+        show(&mut h, body, visible);
+        assert_eq!(h.app.run("cam.setup.measure", json!({"id": "setup-1"})).unwrap(), placed, "{body} shown: {visible}");
+    }
+
+    // One that lists none, as every setup made before: its form says so, and shows what it
+    // machines now, which goes with what is shown.
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    let edit = |h: &mut Harness, id: &str| {
+        let form = SetupForm::edit(&h.app, id).unwrap();
+        h.app.manufacture_workspace.dialog = Some(Dialog::Setup(form));
+        h.frames(3);
+    };
+    edit(&mut h, "setup-2");
+    assert!(h.widget(tr("manufacture.setup_bodies_shown")).is_some() && setup_form(&mut h).params().get("model_bodies").is_none());
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string(), "Jaw".to_string()], [45.0, 20.0, 41.0]));
+    show(&mut h, "Jaw", false);
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    show(&mut h, "Jaw", true);
+    // Another name leaves it listing none.
+    setup_form(&mut h).name = "Older".into();
+    h.frames(3);
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1), data(&mut h)["setups"][1]["name"].clone()), ("none", json!([]), json!("Older")));
+    // The simulation's window says it of that setup, once, and nothing of the one with a list.
+    let note = solidcraft_engine::cmd::manufacture_bodies_note(&h.app.session, "setup-2").unwrap();
+    assert_eq!(solidcraft_engine::cmd::manufacture_bodies_note(&h.app.session, "setup-1"), None);
+    ribbon(&mut h, "cam.simulate");
+    for (setup, times) in [(1, 1), (0, 0)] {
+        match h.app.manufacture_workspace.dialog.as_mut() {
+            Some(Dialog::Simulate(form)) => form.setup = setup,
+            _ => panic!("Simulate is not open"),
+        }
+        h.frames(3);
+        assert_eq!(h.widgets(&note).len(), times, "setup {setup}");
+    }
+    h.app.manufacture_workspace.dialog = None;
+    // Told to keep the ones it has, it lists them.
+    edit(&mut h, "setup-2");
+    press(&mut h, tr("manufacture.setup_bodies_keep"));
+    assert!(h.widget(tr("manufacture.setup_bodies_shown")).is_none());
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1)), ("none", json!(["Block", "Jaw"])), "{:?}", h.app.status);
+
+    // A body listed that is gone is shown, and can be taken out.
+    h.app.run("cam.setup.edit", json!({"id": "setup-2", "model_bodies": ["Block", "Gone"]})).unwrap();
+    edit(&mut h, "setup-2");
+    assert!(setup_form(&mut h).placed.result.is_err() && h.widget("Gone (not in the design)").is_some());
+    press(&mut h, "Gone (not in the design)");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1)), ("none", json!(["Block"])), "{:?}", h.app.status);
+}
+
+#[test]
 fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
     let mut h = harness();
     // The block of 60 x 40 x 20 with its holes, and a sketch with a point beside it.
