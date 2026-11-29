@@ -112,7 +112,14 @@ fn along(v: Vec3, axis: Vec3) -> bool {
 
 impl Setup {
     /// Places this setup on a model whose bodies to machine fill `model` (model coordinates).
+    /// One whose work origin was selected on the model is refused: see [`Setup::place_at`].
     pub fn place(&self, model: Bounds) -> Result<Placement> {
+        self.place_at(model, None)
+    }
+
+    /// [`Setup::place`], with where a work origin selected on the model (`model_point`) is now, in
+    /// model coordinates: whoever reads the model finds it. Any other origin takes no notice of it.
+    pub fn place_at(&self, model: Bounds, selected: Option<Vec3>) -> Result<Placement> {
         let what = format!("setup {}", self.id);
         let not_yet = |m: &str| Err(Error::BadValue(format!("{what}: {m} is not supported yet")));
         model.check(&format!("{what}: the model's box"))?;
@@ -158,7 +165,10 @@ impl Setup {
         let origin = match &self.wcs.origin {
             WcsOrigin::StockBox { anchor } => stock.anchor(*anchor),
             WcsOrigin::Explicit { point } => *point,
-            WcsOrigin::ModelPoint { .. } => return not_yet("a WCS origin at a model point"),
+            WcsOrigin::ModelPoint { .. } => match selected {
+                Some(p) if [p.x, p.y, p.z].iter().all(|v| v.abs() <= MAX_COORDINATE) => p,
+                _ => return Err(Error::BadValue(format!("{what}: the model point its work origin was selected at has not been found"))),
+            },
         };
         let stock = stock.moved(neg(origin));
         let model = model.moved(neg(origin));

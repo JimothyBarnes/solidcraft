@@ -14,7 +14,7 @@ use solidcraft_cam::{HeightFrom, HeightRef, Heights, measure};
 use solidcraft_doc::plugin_data::DATA;
 use solidcraft_geom::{Loop2Geom as _, PlaneGeom as _, Region2Geom as _, Seg2Geom as _};
 
-use super::CommandSpec;
+use super::{CommandSpec, cam_origin};
 use crate::plugin::storage::{self, StorageCaller};
 use crate::schema::cam::{
     CamData, CamDataParams, CamOpChamferParams, CamOpContourParams, CamOpDeleteParams, CamOpDrillParams, CamOpDuplicateParams, CamOpEditParams,
@@ -43,10 +43,10 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.tool.list", "Tool Library", crate::checked!("cam.tool.list", tool_list)).icon("library").noundo().read_only().doc_only()
         .contract(&TypedContract::<crate::schema::cam::CamToolListParams>::new()).output(output_schema_for::<crate::schema::cam::CamToolList>)
         .params("search?: words to look for in a tool's number (T3), name, kind and diameter, every one of them, in any case (default: every tool) → tools: [{number, name, kind, diameter, flutes, flute_length, overall_length, stick_out, operations: how many of the design's operations use it}] by number, lengths in mm; of: how many tools the design has"),
-    CommandSpec::new("cam.setup.create", "New Setup", crate::checked!("cam.setup.create", setup_create)).icon("cam_setup").doc_only()
+    CommandSpec::new("cam.setup.create", "New Setup", crate::checked!("cam.setup.create", setup_create)).icon("cam_setup")
         .contract(&TypedContract::<CamSetupCreateParams>::new()).output(output_schema_for::<CamSetupWritten>)
-        .params("name?, machine?: generic_mill (default, speeds to 10 000 rev/min) | haas_vf4ss (to 12 000), wcs?, work_offset?: 1-6 (G54-G59), stock?, model_bodies?, fixture_bodies?, safe_heights? → id; defaults: stock 1 mm over on the sides and top, WCS at the stock's top centre, G54, clearance 25 mm, retract 5 mm"),
-    CommandSpec::new("cam.setup.edit", "Edit Setup", crate::checked!("cam.setup.edit", setup_edit)).icon("edit").doc_only()
+        .params("name?, machine?: generic_mill (default, speeds to 10 000 rev/min) | haas_vf4ss (to 12 000), wcs?: {origin, orientation}, where the origin can be {kind: select} with corner: [x, y, z], edge: [x, y, z] (a round edge's center, a straight one's middle), both with body?, or sketch and point: it follows the model, and the setup is refused once that is lost, work_offset?: 1-6 (G54-G59), stock?, model_bodies?, fixture_bodies?, safe_heights? → id; defaults: stock 1 mm over on the sides and top, WCS at the stock's top centre, G54, clearance 25 mm, retract 5 mm"),
+    CommandSpec::new("cam.setup.edit", "Edit Setup", crate::checked!("cam.setup.edit", setup_edit)).icon("edit")
         .contract(&TypedContract::<CamSetupEditParams>::new()).output(output_schema_for::<CamSetupWritten>)
         .params("id, then any of name, machine (generic_mill | haas_vf4ss), wcs, work_offset, stock, model_bodies, fixture_bodies, safe_heights → replaces those fields"),
     CommandSpec::new("cam.setup.delete", "Delete Setup", crate::checked!("cam.setup.delete", setup_delete)).icon("delete").doc_only()
@@ -352,7 +352,7 @@ fn proposed_setup(cmd: &str, d: &ManufactureData, p: &Value) -> Result<Setup> {
 fn setup_create(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.setup.create";
     let mut d = load(s, CMD)?;
-    let setup = proposed_setup(CMD, &d, p)?;
+    let setup = proposed_setup(CMD, &d, &cam_origin::with_origin(s, CMD, p)?)?;
     let id = setup.id.clone();
     d.setups.push(setup);
     store(s, CMD, &d)?;
@@ -382,7 +382,7 @@ fn edited_setups(cmd: &str, d: &mut ManufactureData, p: &Value) -> Result<String
 fn setup_edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.setup.edit";
     let mut d = load(s, CMD)?;
-    let id = edited_setups(CMD, &mut d, p)?;
+    let id = edited_setups(CMD, &mut d, &cam_origin::with_origin(s, CMD, p)?)?;
     store(s, CMD, &d)?;
     reply(CMD, CamSetupWritten { id, setups: d.setups.len() })
 }
@@ -446,8 +446,7 @@ const SAME_HOLE: f64 = 1e-6;
 /// The holes a setup can drill (decision 0012 of the CAM work): the whole cylinder walls of its
 /// bodies along its Z that are open above, in its WCS, grouped by diameter, top and depth.
 fn holes(s: &Session, cmd: &str, setup: &Setup) -> Result<Vec<HoleGroup>> {
-    let (model, _) = model_box(s, cmd, setup)?;
-    let p = setup.place(model).map_err(|e| bad(cmd, e.to_string()))?;
+    let p = cam_origin::place(s, cmd, setup)?.placement;
     let found = with_bodies(s, cmd, setup, |bodies| {
         let mut all = Vec::new();
         for body in bodies {
@@ -543,8 +542,7 @@ pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcore_record::Vec3) ->
     const CMD: &str = "cam.setup.holes";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let groups = holes(s, CMD, setup).map_err(said)?;
     Ok(hole_picked(&groups, in_wcs(&p, at)))
 }
@@ -610,8 +608,7 @@ fn setup_outline(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamSetupOutlineParams = parse(CMD, "parameters", p)?;
     let d = load(s, CMD)?;
     let setup = d.setups.iter().find(|x| x.id == p.id).ok_or_else(|| bad(CMD, format!("the design has no setup '{}'", p.id)))?;
-    let (model, _) = model_box(s, CMD, setup)?;
-    let placement = setup.place(model).map_err(|e| bad(CMD, e.to_string()))?;
+    let placement = cam_origin::place(s, CMD, setup)?.placement;
     let (z, found) = outline_at(s, CMD, setup, &placement, p.z).map_err(|e| bad(CMD, e))?;
     let mut loops = Vec::with_capacity(found.len());
     for l in &found {
@@ -1004,8 +1001,7 @@ pub fn manufacture_chain_at(s: &Session, id: &str, at: [f64; 3]) -> std::result:
     const CMD: &str = "cam.op.contour";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     let point = solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] };
     with_bodies(s, CMD, setup, |bodies| {
@@ -1113,8 +1109,7 @@ fn passes_everywhere(region: &solidcore_record::Region2, widest: f64) -> f64 {
 
 /// The pockets the setup `setup` can cut, as a form or a script reads them.
 fn found_pockets(s: &Session, cmd: &str, setup: &Setup) -> std::result::Result<Vec<FoundPocket>, String> {
-    let (model, _) = model_box(s, cmd, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, cmd, setup).map_err(said)?.placement;
     let round = |v: f64| (v * 1e9).round() / 1e9;
     let mut out = Vec::new();
     for (at, pocket) in pockets_of(s, cmd, setup, &p, None)? {
@@ -1178,8 +1173,7 @@ pub fn manufacture_pocket_at(s: &Session, id: &str, at: solidcore_record::Vec3) 
     const CMD: &str = "cam.setup.pockets";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let found = pockets_of(s, CMD, setup, &p, None)?;
     Ok(super::cam_pockets::picked(found.iter().map(|(_, pocket)| pocket), in_wcs(&p, at), p.model.max.z))
 }
@@ -1233,8 +1227,7 @@ pub fn manufacture_opening_at(s: &Session, id: &str, at: solidcore_record::Vec3)
     const CMD: &str = "cam.setup.openings";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let found = found_regions(s, CMD, setup, &p)?;
     Ok(super::cam_pockets::picked(found.iter().map(|(_, (_, opening))| opening), in_wcs(&p, at), p.model.max.z))
 }
@@ -1246,8 +1239,7 @@ pub fn manufacture_slot_at(s: &Session, id: &str, at: solidcore_record::Vec3) ->
     const CMD: &str = "cam.setup.slots";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let found = found_regions(s, CMD, setup, &p)?;
     let slots = found.iter().map(|(_, (_, opening))| opening).filter(|opening| solidcraft_cam::slot_line(&opening.region).is_ok());
     Ok(super::cam_pockets::picked(slots, in_wcs(&p, at), p.model.max.z))
@@ -1309,8 +1301,7 @@ pub fn manufacture_sketches(s: &Session, id: &str) -> std::result::Result<Vec<cr
     const CMD: &str = "cam.op.engrave";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let world = s.world_state().map_err(|e| e.to_string())?;
     let mut found: Vec<crate::schema::cam::FoundSketch> = Vec::new();
     for sketch in &world.sketches {
@@ -1344,8 +1335,7 @@ fn chamfer_edges(s: &Session, params: &Value) -> std::result::Result<ChamferEdge
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
     let tool = d.tools.iter().find(|t| t.number == number).ok_or_else(|| format!("the design has no tool {number}"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let op = Operation {
         id: String::new(),
         name: String::new(),
@@ -1436,8 +1426,7 @@ pub fn manufacture_rim_at(s: &Session, params: &Value, at: solidcore_record::Vec
 /// The openings the setup `setup` has for an inside contour, as a form or a script reads them:
 /// the ones through the part, then its closed pockets, each kind the largest first.
 fn found_openings(s: &Session, cmd: &str, setup: &Setup) -> std::result::Result<Vec<FoundOpening>, String> {
-    let (model, _) = model_box(s, cmd, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, cmd, setup).map_err(said)?.placement;
     let round = |v: f64| (v * 1e9).round() / 1e9;
     Ok(found_regions(s, cmd, setup, &p)?
         .into_iter()
@@ -1497,8 +1486,7 @@ fn slots_of(
 /// part and its closed pockets that are slots (the operation's own test, so what is offered is
 /// what it cuts), the ones through the part first, each kind the largest first.
 fn found_slots(s: &Session, cmd: &str, setup: &Setup) -> std::result::Result<Vec<crate::schema::cam::FoundSlot>, String> {
-    let (model, _) = model_box(s, cmd, setup).map_err(said)?;
-    let p = setup.place(model).map_err(|e| e.to_string())?;
+    let p = cam_origin::place(s, cmd, setup).map_err(said)?.placement;
     // To a millionth of a micron, and a zero without a minus sign.
     let round = |v: f64| (v * 1e9).round() / 1e9 + 0.0;
     Ok(found_regions(s, cmd, setup, &p)?
@@ -1541,8 +1529,7 @@ fn setup_measure(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamSetupMeasureParams = parse(CMD, "parameters", p)?;
     let d = load(s, CMD)?;
     let setup = d.setups.iter().find(|x| x.id == p.id).ok_or_else(|| bad(CMD, format!("the design has no setup '{}'", p.id)))?;
-    let (model, bodies) = model_box(s, CMD, setup)?;
-    let placement = setup.place(model).map_err(|e| bad(CMD, e.to_string()))?;
+    let cam_origin::Placed { placement, bodies, model, note } = cam_origin::place(s, CMD, setup)?;
     reply(
         CMD,
         CamSetupMeasured {
@@ -1550,6 +1537,7 @@ fn setup_measure(s: &mut Session, p: &Value) -> Result<Value> {
             bodies,
             model_box: serde_json::to_value(model).map_err(|e| bad(CMD, e.to_string()))?,
             placement: serde_json::to_value(placement).map_err(|e| bad(CMD, e.to_string()))?,
+            notes: note.into_iter().collect(),
         },
     )
 }
@@ -1791,8 +1779,7 @@ fn tool_and_placement<'a>(
     let placement = match placed {
         Some(p) => *p,
         None => {
-            let (model, _) = model_box(s, cmd, setup)?;
-            let p = setup.place(model).map_err(|e| bad(cmd, e.to_string()))?;
+            let p = cam_origin::place(s, cmd, setup)?.placement;
             *placed = Some(p);
             p
         }
@@ -2252,8 +2239,7 @@ pub fn manufacture_view(s: &Session, setup: Option<&str>) -> std::result::Result
     const CMD: &str = "cam.view";
     let d = manufacture_data(&s.doc)?;
     let Some(setup) = setup.and_then(|id| d.setups.iter().find(|x| x.id == id)).or(d.setups.first()) else { return Ok(None) };
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let placement = setup.place(model).map_err(|e| e.to_string())?;
+    let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let mut placed = Some(placement);
     let mut at = None;
     let mut operations = Vec::new();
@@ -2335,19 +2321,20 @@ pub fn manufacture_setup_preview(s: &Session, command: &str, params: &Value) -> 
     let mut d = manufacture_data(&s.doc)?;
     let at = match command {
         "cam.setup.create" => {
-            let setup = proposed_setup(CMD, &d, given(params)).map_err(said)?;
+            let params = cam_origin::with_origin(s, CMD, given(params)).map_err(said)?;
+            let setup = proposed_setup(CMD, &d, &params).map_err(said)?;
             d.setups.push(setup);
             d.setups.len() - 1
         }
         "cam.setup.edit" => {
-            let id = edited_setups(CMD, &mut d, given(params)).map_err(said)?;
+            let params = cam_origin::with_origin(s, CMD, given(params)).map_err(said)?;
+            let id = edited_setups(CMD, &mut d, &params).map_err(said)?;
             d.setups.iter().position(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?
         }
         other => return Err(format!("`{other}` is not a command that makes or changes a setup")),
     };
     let setup = d.setups.get(at).ok_or_else(|| "the setup was not found again".to_string())?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let placement = setup.place(model).map_err(|e| e.to_string())?;
+    let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     // What saving it would check.
     d.validate().map_err(|e| e.to_string())?;
     Ok(placement)
@@ -2483,8 +2470,7 @@ pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::re
     const CMD: &str = "cam.simulate";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let (model, _) = model_box(s, CMD, setup).map_err(said)?;
-    let placement = setup.place(model).map_err(|e| e.to_string())?;
+    let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let size = placement.stock.size();
     let cell = cell.unwrap_or_else(|| (size.x.max(size.y) / SIMULATION_CELLS).clamp(SIMULATION_CELL.0, SIMULATION_CELL.1));
     let stock = solidcraft_cam::Simulation::new(placement.stock, cell, SIMULATION_TOLERANCE).map_err(|e| e.to_string())?;
@@ -2784,7 +2770,7 @@ fn op_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Where a setup's work origin is, in a sheet's words.
-fn origin_words(origin: &WcsOrigin) -> String {
+fn origin_words(s: &Session, origin: &WcsOrigin) -> String {
     match origin {
         WcsOrigin::StockBox { anchor } => {
             let level = match anchor.z {
@@ -2809,7 +2795,7 @@ fn origin_words(origin: &WcsOrigin) -> String {
             };
             format!("{place} of the stock's {level}")
         }
-        WcsOrigin::ModelPoint { reference } => format!("the model's point {reference}"),
+        WcsOrigin::ModelPoint { reference } => cam_origin::origin_words(s, reference),
         WcsOrigin::Explicit { point } => format!("X {} Y {} Z {} of the model", point.x, point.y, point.z),
     }
 }
@@ -2895,10 +2881,10 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let placement = match placed {
         Some(placement) => placement,
         None => {
-            let (model, _) = model_box(s, CMD, setup)?;
-            setup.place(model).map_err(|e| bad(CMD, e.to_string()))?
+            cam_origin::place(s, CMD, setup)?.placement
         }
     };
+    notes.extend(cam_origin::note(s, setup));
     // What the simulation found, in a line each: it is the last look before the machine.
     match manufacture_simulation(s, &setup.id, None) {
         Ok(done) => {
@@ -2959,7 +2945,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         units,
         material: setup.material.clone(),
         work_offset: setup.work_offset,
-        origin: origin_words(&setup.wcs.origin),
+        origin: origin_words(s, &setup.wcs.origin),
         placement,
         tools,
         operations,
@@ -3044,7 +3030,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // One program: the setup's operations in order, each starting where the one before ended.
     let mut program: Option<Toolpath> = None;
     let mut placed = None;
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().collect();
     // Where each operation starts in the program, with its name (decision 0029 of the CAM work).
     let mut starts: Vec<(usize, String)> = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
