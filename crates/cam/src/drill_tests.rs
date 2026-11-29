@@ -449,6 +449,8 @@ fn any_tool_drills_to_its_full_diameter_and_one_not_made_to_is_warned_of() {
             None => assert!(!full.notes.iter().any(|n| n.contains("not a drill")), "{:?}", full.notes),
         }
     }
+    // A dovetail is widest at its tip: its angle is no point.
+    assert_eq!(of(ToolKind::Dovetail, PI / 3.0, 0.0, 0.0).point_length(), 0.0);
     // Those the simulation can't show say so too; those made for holes are not warned of.
     for kind in [ToolKind::ThreadMill, ToolKind::SlotCutter, ToolKind::Dovetail, ToolKind::Lollipop] {
         let warning = drilling_warning(&of(kind, 0.0, 0.0, 0.0)).unwrap_or_default();

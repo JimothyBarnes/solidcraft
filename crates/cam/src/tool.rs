@@ -285,10 +285,11 @@ impl Tool {
     }
 
     /// How far above its tip the tool is as wide as its diameter, mm: the length of its point, less
-    /// what a flat at the tip takes off, or its corner's radius; 0 for a flat end.
+    /// what a flat at the tip takes off, or its corner's radius; 0 for a flat end. A dovetail's
+    /// angle is no point: it is widest at its tip.
     pub fn point_length(&self) -> f64 {
         let (g, radius) = (self.geometry, 0.5 * self.geometry.diameter);
-        if g.tip_angle > 0.0 {
+        if g.tip_angle > 0.0 && self.kind != ToolKind::Dovetail {
             (radius - 0.5 * g.tip_diameter).max(0.0) / (0.5 * g.tip_angle).tan()
         } else {
             g.corner_radius.clamp(0.0, radius.max(0.0))
