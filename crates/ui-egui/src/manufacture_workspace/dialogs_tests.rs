@@ -3719,8 +3719,11 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     press(&mut h, "Cancel");
 
     // Drill with only a face mill: it may drill, with a warning, and the new tool offered is a
-    // drill. Made there it is picked by hand, so the form keeps it whatever the holes' size.
+    // drill. Made there it is picked by hand, so the form keeps it whatever the holes' size. The
+    // block has no holes, so at points.
     ribbon(&mut h, "cam.op.drill");
+    drill_form(&mut h).geometry = POINTS_PICKED;
+    h.frames(3);
     let form = drill_form(&mut h);
     let warning = form.tools[form.tool].drilling_warning.clone().unwrap_or_default();
     assert!(form.tools.len() == 1 && warning.contains("tool 1 is a face mill, not a drill"), "{warning}");
