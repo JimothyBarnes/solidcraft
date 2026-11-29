@@ -2072,7 +2072,7 @@ fn an_inside_contour_goes_round_an_opening_read_from_the_model() {
     // in no opening; an inside contour needs its openings, and an outside one takes none.
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[-15, 0], [30, 0]]}}));
     let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-    assert!(why.contains("the openings are cut to different depths (Z -21 and Z -9 mm)"), "{why}");
+    assert!(why.contains("the openings are cut to different depths (Z -21 mm and Z -9 mm)"), "{why}");
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[45, 35]]}}));
     assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("X 45 mm Y 35 mm is on top of the part, not in an opening"));
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[70, 0]]}}));
