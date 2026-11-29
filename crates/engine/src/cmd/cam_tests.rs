@@ -637,6 +637,32 @@ fn a_feed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere()
 }
 
 #[test]
+fn an_inch_sheet_and_program_say_their_notes_in_inches_too() {
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
+    let fixed = json!({"origin": {"kind": "explicit", "point": [25.4, 0, 20]}, "orientation": {"kind": "model"}});
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "wcs": fixed}));
+    // The drilling goes 5 mm below the block: the simulation says so in mm.
+    let drill = json!({"holes": [[10, 10]], "depth": 25, "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": drill}));
+    // One deeper than its flutes is in the sheet with why it is left out.
+    let deep = json!({"holes": [[10, 10]], "depth": 60, "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": deep}));
+    let sheet = |s: &mut Session, units: &str| run(s, "cam.setup.sheet", json!({"setup": "setup-1", "units": units}));
+    let (mm, inch) = (sheet(&mut s, "mm"), sheet(&mut s, "inch"));
+    let (mm_page, inch_page) = (mm["html"].as_str().unwrap(), inch["html"].as_str().unwrap());
+    assert!(mm_page.contains("X 25.4 mm, Y 0 mm, Z 20 mm of the model") && !mm_page.contains(" in)"), "{mm_page}");
+    assert!(inch_page.contains("X 25.4 mm (1.000 in), Y 0 mm (0.000 in), Z 20 mm (0.7874 in) of the model"), "{inch_page}");
+    // 60 mm is 2.3622 in: why the second one can't be worked out.
+    assert!(mm_page.contains("60 mm deep, past") && inch_page.contains("60 mm (2.3622 in) deep, past"), "{inch_page}");
+    let below = |sheet: &Value| sheet["notes"].as_array().unwrap().iter().any(|n| n.as_str().unwrap().contains("below the bottom of the stock"));
+    assert!(below(&mm) && below(&inch), "{} {}", mm["notes"], inch["notes"]);
+    let said = inch["notes"].to_string();
+    assert!(said.contains(" mm (") && said.matches(" mm ").count() == said.matches(" mm (").count(), "{said}");
+    assert!(!mm["notes"].to_string().contains(" in)"), "{}", mm["notes"]);
+}
+
+#[test]
 fn commands_that_measure_the_model_bring_it_up_to_date_first() {
     // A setup is placed on the bodies' exact boxes, so measuring it, working out a toolpath and
     // posting read the evaluated model: the engine finishes a stale model (one left behind by a

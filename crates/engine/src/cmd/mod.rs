@@ -250,6 +250,7 @@ pub(crate) use measure_sel::shape_of;
 pub(crate) use measure_shape::Shape;
 pub(crate) use point_cloud::filters as point_cloud_filters;
 pub(crate) use script::step_params;
+pub use solidcraft_cam::with_inches as manufacture_with_inches;
 #[cfg(test)]
 mod kernel_heal_tests;
 mod panels;

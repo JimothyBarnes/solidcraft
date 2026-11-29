@@ -466,8 +466,21 @@ fn preview_note(editing: &Option<Edited>) -> &'static str {
 /// A command's refusal, or why a preview has nothing to show, in the form.
 fn refusal(ui: &mut egui::Ui, why: Option<&str>) {
     if let Some(why) = why.filter(|why| !why.is_empty()) {
-        ui_kit::text(ui, why, ui_kit::Text::Error("manufacture_refusal"));
+        let why = in_units(ui, why);
+        ui_kit::text(ui, &why, ui_kit::Text::Error("manufacture_refusal"));
     }
+}
+
+/// Where [`show`] keeps the units the forms are in, for what is drawn in them.
+fn units_memory() -> egui::Id {
+    egui::Id::unique("sc_manufacture_units")
+}
+
+/// Something the engine says, which is in mm, as it is shown: with the inches too where the forms
+/// are in inches or feet (decision 0051 of the CAM work).
+fn in_units<'a>(ui: &egui::Ui, said: &'a str) -> std::borrow::Cow<'a, str> {
+    let units = ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default();
+    if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(said).into() } else { said.into() }
 }
 
 /// What a form's parameters would make, worked out again when they or the design change.
@@ -1646,7 +1659,8 @@ impl FaceForm {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_face_engine_note"));
+                    let note = in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_face_engine_note"));
                 }
                 ui_kit::text(ui, tr("manufacture.face_note"), ui_kit::Text::Note("manufacture_face_note"));
                 if ready {
@@ -2278,7 +2292,8 @@ impl DrillForm {
                 }
                 let notes = self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default();
                 for note in notes.iter().filter(|note| Some(*note) != warning.as_ref()) {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_drill_engine_note"));
+                    let note = in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_drill_engine_note"));
                 }
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
@@ -2570,7 +2585,8 @@ impl PostForm {
                 // pane that runs off the end, never the warning or what the operations had to say.
                 if let Some((_, program)) = self.worked.get() {
                     for note in &program.notes {
-                        ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_post_program_note"));
+                        let note = in_units(ui, note);
+                        ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_post_program_note"));
                     }
                     let lines = solidcraft_ui_text::format("manufacture.post_program_lines", &[("lines", &program.lines.to_string())]);
                     ui_kit::text(ui, &lines, ui_kit::Text::Note("manufacture_post_program_lines"));
@@ -2678,7 +2694,8 @@ impl Posted {
                 ui_kit::text(ui, &written, ui_kit::Text::Report("manufacture_posted_lines", false));
                 ui_kit::text(ui, &checked, ui_kit::Text::Note("manufacture_posted_checked"));
                 for note in &self.notes {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_posted_note"));
+                    let note = in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_posted_note"));
                 }
                 ui_kit::status_line(ui, tr("manufacture.post_warning"), ui_kit::StatusTone::Warning);
             });
@@ -2810,6 +2827,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let (units, decimals) = (super::units(app), app.preferences.length_decimals);
+    ctx.data_mut(|d| d.insert_temp(units_memory(), units.clone()));
     let kept = match dialog {
         Dialog::Tool(form) => form.show(app, ctx, &units, decimals).map(Dialog::Tool),
         Dialog::Library(form) => form.show(app, ctx, &units, decimals).map(Dialog::Library),

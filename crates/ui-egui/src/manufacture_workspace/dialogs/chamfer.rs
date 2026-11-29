@@ -513,7 +513,8 @@ impl ChamferForm {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_chamfer_engine_note"));
+                    let note = super::in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_chamfer_engine_note"));
                 }
                 // Edges picked say what they are in their own hint.
                 let note = match self.edges {

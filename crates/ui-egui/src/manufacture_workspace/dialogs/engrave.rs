@@ -288,7 +288,8 @@ impl EngraveForm {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_engrave_engine_note"));
+                    let note = super::in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_engrave_engine_note"));
                 }
                 ui_kit::text(ui, tr("manufacture.engrave_note"), ui_kit::Text::Note("manufacture_engrave_note"));
                 if ready {

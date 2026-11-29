@@ -535,7 +535,8 @@ impl PocketForm {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_pocket_engine_note"));
+                    let note = super::in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_pocket_engine_note"));
                 }
                 // What the pockets picked are: rings for those with a wall all round, passes along
                 // the walls for those open at a side.
