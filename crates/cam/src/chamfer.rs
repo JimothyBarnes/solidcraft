@@ -421,7 +421,7 @@ impl ChamferOp {
                 })
                 .collect();
             if !outside.is_empty() {
-                let moved = moved_at_least(&outside, -shape.offset).map_err(|e| Error::BadValue(format!("the edges picked at Z {top}: {e}")))?;
+                let moved = moved_at_least(&outside, -shape.offset).map_err(|e| Error::BadValue(format!("the edges picked at Z {top} mm: {e}")))?;
                 for region in &moved {
                     rounds.push((round(&region.outer, &moved, self.direction, nowhere, lead)?, top));
                 }
@@ -432,8 +432,8 @@ impl ChamferOp {
                 ChamferWall::Outside(_) => None,
             }) {
                 let air = Region2 { outer: air.outer.ccw(), holes: air.holes.iter().map(|island| island.ccw().reversed()).collect() };
-                let within =
-                    moved_at_least(std::slice::from_ref(&air), shape.offset).map_err(|e| Error::BadValue(format!("a rim picked at Z {top}: {e}")))?;
+                let within = moved_at_least(std::slice::from_ref(&air), shape.offset)
+                    .map_err(|e| Error::BadValue(format!("a rim picked at Z {top} mm: {e}")))?;
                 if within.is_empty() {
                     narrow += 1;
                 }

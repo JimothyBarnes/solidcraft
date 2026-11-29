@@ -312,7 +312,7 @@ fn an_island_near_a_wall_leaves_one_ring_that_runs_along_both() {
     let done = pocketed(&PocketOp { stepover: Some(3.3), ..one([0.0, -20.0]) }, &[pocket(&wall, &islands)]).unwrap();
     check(&done, &wall, &islands, -7.0);
     // The tool can't go round either island, and that is said: what it can't reach stays.
-    assert!(done.notes.len() == 1 && done.notes[0].contains("tool 2 does not pass everywhere in the pocket at X 0 Y -20"), "{:?}", done.notes);
+    assert!(done.notes.len() == 1 && done.notes[0].contains("tool 2 does not pass everywhere in the pocket at X 0 mm Y -20 mm"), "{:?}", done.notes);
     // Where it does pass everywhere, nothing is noted: one island with 12 mm on its tightest side.
     let roomy = vec![rect(18.0, -5.0, 28.0, 5.0)];
     assert!(pocketed(&one([0.0, 20.0]), &[pocket(&wall, &roomy)]).unwrap().notes.is_empty());
@@ -551,7 +551,7 @@ fn what_cannot_be_pocketed_is_refused_with_the_reason() {
     // A pocket too narrow for the tool says how wide it is: 8 mm here.
     let narrow = pocket(&rect(-30.0, -4.0, 30.0, 4.0), &[]);
     let e = pocketed(&one([0.0, 0.0]), &[narrow]).unwrap_err().to_string();
-    assert!(e.contains("tool 2 (10 mm across) does not fit") && e.contains("about 8.0") && e.contains("X 0 Y 0"), "{e}");
+    assert!(e.contains("tool 2 (10 mm across) does not fit") && e.contains("about 8.0") && e.contains("X 0 mm Y 0 mm"), "{e}");
     // A pocket deeper than the flutes reach.
     let deep = PocketShape { floor: -23.0, ..pocket(&wall, &[]) };
     let e = pocketed(&one([0.0, 0.0]), &[deep]).unwrap_err().to_string();
@@ -945,7 +945,7 @@ fn a_finishing_pass_is_cut_level_by_level_where_the_rings_did_not_go() {
     assert_eq!((done.levels.clone(), done.finish_levels.clone()), (vec![vec![-3.5, -7.0]], vec![vec![-3.5, -7.0]]));
     assert!(
         done.notes.len() == 1
-            && done.notes[0].contains("the pocket at X 0 Y 0 with 0.3 mm left on its walls")
+            && done.notes[0].contains("the pocket at X 0 mm Y 0 mm with 0.3 mm left on its walls")
             && done.notes[0].contains("a cut as wide as tool 2"),
         "{:?}",
         done.notes
@@ -991,7 +991,7 @@ fn a_finishing_pass_is_cut_level_by_level_where_the_rings_did_not_go() {
     let plain = pocketed(&one([0.0, 0.0]), &[pocket(&roomed, &[])]).unwrap();
     assert!((furthest(&plain, -7.0) - 59.0).abs() <= 1e-4 && plain.notes.iter().any(|n| n.contains("does not pass everywhere")), "{:?}", plain.notes);
     let e = pocketed(&PocketOp { finish: Some(0.3), ..one([0.0, 0.0]) }, &[pocket(&roomed, &[])]).unwrap_err().to_string();
-    assert!(e.contains("the pocket at X 0 Y 0") && e.contains("has nowhere to start there") && e.contains("0.3 mm"), "{e}");
+    assert!(e.contains("the pocket at X 0 mm Y 0 mm") && e.contains("has nowhere to start there") && e.contains("0.3 mm"), "{e}");
 }
 
 #[test]
@@ -1276,7 +1276,7 @@ fn rest_machining_cuts_whole_what_the_wider_tool_never_came_to() {
     let finished = pocketed(&PocketOp { rest: Some(20.0), finish: Some(0.3), ..one([0.0, 0.0]) }, &[circle]).unwrap();
     assert!(finished.rest == vec![Vec::<f64>::new()] && close(finished.finishing[0][0], 50.0 * PI), "{:?} {:?}", finished.rest, finished.finishing);
     assert!(
-        finished.notes.iter().any(|n| n.contains("a 20 mm tool leaves nothing in the pocket at X 0 Y 0 for tool 2 to cut")),
+        finished.notes.iter().any(|n| n.contains("a 20 mm tool leaves nothing in the pocket at X 0 mm Y 0 mm for tool 2 to cut")),
         "{:?}",
         finished.notes
     );

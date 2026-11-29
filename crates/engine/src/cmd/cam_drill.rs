@@ -80,7 +80,7 @@ pub(super) fn holes_of(
     for p in &drill.picked {
         let Some((g, h)) = super::cam::hole_picked(&groups, super::cam::in_wcs(placement, point(p))) else {
             return Err(format!(
-                "the hole picked at X {:.3} Y {:.3} Z {:.3} is not there now: no hole the setup can drill has its wall or bottom there; pick it again",
+                "the hole picked at X {:.3} mm Y {:.3} mm Z {:.3} mm is not there now: no hole the setup can drill has its wall or bottom there; pick it again",
                 p[0], p[1], p[2]
             ));
         };

@@ -296,7 +296,7 @@ impl DrillOp {
             let which = if holes.iter().all(|h| deep(h) == deep(&deepest)) {
                 "the holes go".to_string()
             } else {
-                format!("the deepest hole (X {:.3} Y {:.3}) goes", deepest.at[0], deepest.at[1])
+                format!("the deepest hole (X {:.3} mm Y {:.3} mm) goes", deepest.at[0], deepest.at[1])
             };
             return bad(format!("{which} {} mm deep, past tool {}'s {} mm of flutes: chips would pack", deep(&deepest), tool.number, g.flute_length));
         }

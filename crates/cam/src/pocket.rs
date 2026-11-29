@@ -398,7 +398,7 @@ impl PocketOp {
         if shapes.len() != self.pockets.len() {
             return bad(format!("{} pockets were read from the model for the operation's {} points", shapes.len(), self.pockets.len()));
         }
-        let names: Vec<String> = self.pockets.iter().map(|at| format!("the pocket at X {} Y {}", at[0], at[1])).collect();
+        let names: Vec<String> = self.pockets.iter().map(|at| format!("the pocket at X {} mm Y {} mm", at[0], at[1])).collect();
         self.toolpath_named(start, tool, placement, material, shapes, &names)
     }
 

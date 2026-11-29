@@ -76,6 +76,36 @@ pub fn with_inches(text: &str) -> String {
     out
 }
 
+/// `text` with the numbers in it that have more than six decimals (a length worked out, with all
+/// its digits: `54.61546500581353`) to four, where that leaves something of them. Shorter ones,
+/// as they were typed or meant, stay, and so do one in a name and one with an exponent.
+pub fn tidied(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let (before, from) = rest.split_at(at);
+        let end = from.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(from.len());
+        let (number, after) = from.split_at(end);
+        out.push_str(before);
+        let in_a_name = out.chars().next_back().is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+            || after.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
+        // A full stop after it is the sentence's, not the number's.
+        let digits = number.trim_end_matches('.');
+        let long = digits.split_once('.').is_some_and(|(_, decimals)| decimals.len() > 6 && !decimals.contains('.'));
+        let short = digits.parse::<f64>().ok().filter(|_| long && !in_a_name).map(|value| trimmed(value, 4, 0)).filter(|text| text != "0");
+        match short {
+            Some(short) => {
+                out.push_str(&short);
+                out.push_str(number.get(digits.len()..).unwrap_or_default());
+            }
+            None => out.push_str(number),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The number `text` ends with, when it is one on its own (not the end of a name).
 fn last_number(text: &str) -> Option<f64> {
     let from = text.char_indices().rev().take_while(|(_, c)| c.is_ascii_digit() || *c == '.').last()?.0;
@@ -162,6 +192,35 @@ impl From<Tolerance> for f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_with_all_their_digits_are_tidied_and_no_others() {
+        for (long, short) in [
+            ("the holes go 54.61546500581353 mm deep", "the holes go 54.6155 mm deep"),
+            ("-3.00000000000001 mm (12.3456789).", "-3 mm (12.3457)."),
+            ("It is 1.23456789. Next 2.5000000.", "It is 1.2346. Next 2.5."),
+            // Six decimals or fewer are as they were meant, and nothing becomes 0.
+            ("0.000984 in, 0.0005 mm, 1000000.032", "0.000984 in, 0.0005 mm, 1000000.032"),
+            ("0.00000001 mm, 0.00004999 mm", "0.00000001 mm, 0.00004999 mm"),
+            // A name, an exponent, a version: not a number on its own.
+            (
+                "T1.23456789, 1.23456789e-7, v_1.23456789, 1.2.3456789, 1.23456789mm",
+                "T1.23456789, 1.23456789e-7, v_1.23456789, 1.2.3456789, 1.23456789mm",
+            ),
+            ("", ""),
+            ("\u{e9}1.23456789 \u{e9} 1.23456789\u{e9}", "\u{e9}1.23456789 \u{e9} 1.23456789\u{e9}"),
+        ] {
+            assert_eq!(tidied(long), short, "{long}");
+            assert_eq!(tidied(short), short, "given twice: {long}");
+        }
+        for odd in ["9".repeat(5000) + ".12345678", "1.".repeat(5000), ".".repeat(5000) + "1.12345678", "1.2345678 ".repeat(2000)] {
+            let tidy = tidied(&odd);
+            assert_eq!(tidied(&tidy), tidy, "{}", &odd[..20]);
+        }
+        // And then the inches: 54.6155 / 25.4 is 2.1502.
+        assert_eq!(with_inches(&tidied("54.61546500581353 mm")), "54.6155 mm (2.1502 in)");
+        assert_eq!(with_inches("X 12.700 mm Y -25.400 mm Z 0.000 mm"), "X 12.700 mm (0.500 in) Y -25.400 mm (-1.000 in) Z 0.000 mm (0.000 in)");
+    }
 
     #[test]
     fn inches_go_after_each_length_and_feed_in_mm() {

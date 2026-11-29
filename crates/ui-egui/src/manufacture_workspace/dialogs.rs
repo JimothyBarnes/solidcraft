@@ -478,9 +478,10 @@ fn units_memory() -> egui::Id {
 
 /// Something the engine says, which is in mm, as it is shown: with the inches too where the forms
 /// are in inches or feet (decision 0051 of the CAM work).
-fn in_units<'a>(ui: &egui::Ui, said: &'a str) -> std::borrow::Cow<'a, str> {
+fn in_units(ui: &egui::Ui, said: &str) -> String {
     let units = ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default();
-    if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(said).into() } else { said.into() }
+    let tidy = solidcraft_engine::cmd::manufacture_tidied(said);
+    if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy }
 }
 
 /// What a form's parameters would make, worked out again when they or the design change.

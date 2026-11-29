@@ -192,7 +192,7 @@ impl SlotOp {
         let mut tool_at: Option<Vec2> = None;
         for (shape, at) in shapes.iter().zip(&self.slots) {
             // The point as given, but for a zero that is written with a minus sign.
-            let what = format!("the slot at X {} Y {}", at[0] + 0.0, at[1] + 0.0);
+            let what = format!("the slot at X {} mm Y {} mm", at[0] + 0.0, at[1] + 0.0);
             let m = slot_line(&shape.region).map_err(|why| Error::BadValue(format!("{what}: {why}")))?;
             if g.diameter > m.width + SAME {
                 return bad(format!(
