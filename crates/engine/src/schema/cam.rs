@@ -495,7 +495,7 @@ pub struct CamOpDrillParams {
     pub setup: String,
     #[serde(default)]
     pub name: Option<String>,
-    /// One of the design's tool numbers: a drill, spot drill, reamer, tap or flat end mill.
+    /// One of the design's tool numbers: any tool may drill, and one not made to is warned of.
     pub tool: u32,
     /// `{holes: [[x, y], …] in the WCS from one top | picked: [[x, y, z], …] a point on each
     /// hole's wall or floor in model coordinates, holes of any size each from its own top (to its

@@ -75,7 +75,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("setup: id, name?, tool: one of the design's numbers, toolpath: {start, moves} in mm and mm/min → id of the new operation"),
     CommandSpec::new("cam.op.drill", "Drill", crate::checked!("cam.op.drill", op_drill)).icon("cam_drill").doc_only()
         .contract(&TypedContract::<CamOpDrillParams>::new()).output(output_schema_for::<CamOpWritten>)
-        .params("setup: id, name?, tool: a drill, spot drill, reamer, tap or flat end mill, drill: {holes: [[x, y]] in the WCS from one top, or picked: [[x, y, z]] a point on the wall or floor of each hole, in model coordinates, holes of any size each from its own top (to its own bottom unless depth is given), or points: [[x, y, z]] in model coordinates, each drilled from its own height; depth, cycle ({type: drill, dwell} | {type: peck | chip_break, peck} | {type: ream, dwell}: fed in and fed back out, for a reamer; a tap's is {type: tap, pitch}, its own pitch, and it takes a speed and no feed), order?, top? (holes only), depth_to?, r_above?: each hole's R plane above its own top, between?: the tool crosses at the highest R plane or the clearance height, rpm?, feed?} → id of the new operation; its toolpath is worked out when asked for"),
+        .params("setup: id, name?, tool: any (one that is no drill, spot drill, reamer or tap comes with a warning in notes), drill: {holes: [[x, y]] in the WCS from one top, or picked: [[x, y, z]] a point on the wall or floor of each hole, in model coordinates, holes of any size each from its own top (to its own bottom unless depth is given), or points: [[x, y, z]] in model coordinates, each drilled from its own height; depth, cycle ({type: drill, dwell} | {type: peck | chip_break, peck} | {type: ream, dwell}: fed in and fed back out, for a reamer; a tap's is {type: tap, pitch}, its own pitch, and it takes a speed and no feed), order?, top? (holes only), depth_to?, r_above?: each hole's R plane above its own top, between?: the tool crosses at the highest R plane or the clearance height, rpm?, feed?} → id of the new operation; its toolpath is worked out when asked for"),
     CommandSpec::new("cam.op.face", "Face", crate::checked!("cam.op.face", op_face)).icon("cam_face").doc_only()
         .contract(&TypedContract::<CamOpFaceParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a face mill, flat end mill or bull-nose end mill, face?: {top?, bottom?, stepdown?, stepover?, clear?, pattern?: zig_zag | one_way, rpm?, feed?} → id of the new operation: the stock's top down to the model's top in straight passes along X"),
@@ -2144,6 +2144,15 @@ pub struct ToolChoice {
     pub reams: bool,
     /// The speed of its own an operation starts from, rev/min, when it has one.
     pub rpm: Option<f64>,
+    /// Whether it has a feed of its own to start from: its numbers, a feed, or a tap's pitch.
+    pub fed: bool,
+    /// Whether it is a drill, and not another tool that can make a hole.
+    pub drills: bool,
+    /// Whether Drill may start with it by itself (a drill, a spot drill or a flat end mill); any
+    /// other is there to be picked.
+    pub starts_holes: bool,
+    /// What to check before it goes straight down, when it is not made to.
+    pub drilling_warning: Option<String>,
 }
 
 /// The design's tools that can do `operation` (`face`, `drill`, `contour`, `bore`, `pocket` or `chamfer`), for a form to offer; every
@@ -2188,9 +2197,17 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             number: t.number,
             name: t.name.clone(),
             diameter: t.geometry.diameter,
-            pitch: pitch(t).or((t.kind == solidcraft_cam::ToolKind::ThreadMill).then_some(t.geometry.thread_pitch)),
+            // To Drill a thread mill is a tool like any other, and only a tap has a pitch to cut at.
+            pitch: pitch(t).or((t.kind == solidcraft_cam::ToolKind::ThreadMill && operation != "drill").then_some(t.geometry.thread_pitch)),
             reams: t.kind == solidcraft_cam::ToolKind::Reamer,
             rpm: t.overrides.rpm,
+            fed: !t.cutting_data.is_empty() || t.overrides.feed.is_some() || t.kind == solidcraft_cam::ToolKind::Tap,
+            drills: t.kind == solidcraft_cam::ToolKind::Drill,
+            starts_holes: matches!(
+                t.kind,
+                solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill
+            ),
+            drilling_warning: solidcraft_cam::drilling_warning(t),
         })
         .collect()
 }

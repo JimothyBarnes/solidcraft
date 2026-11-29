@@ -534,6 +534,17 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
         let form = face_form(&mut h);
         assert!(form.worked.get().is_none() && (form.rpm, form.typed_rpm) == (rpm, false), "T{}: {}", tool + 1, form.rpm);
     }
+    // Nor is the feed of a tool that has one left there for a tool that has none.
+    press(&mut h, "Cancel");
+    add_mill(&mut h, true);
+    ribbon(&mut h, "cam.op.face");
+    face_form(&mut h).tool = 2;
+    h.frames(3);
+    assert!(face_form(&mut h).worked.get().is_some() && face_form(&mut h).feed > 0.0);
+    face_form(&mut h).tool = 0;
+    h.frames(3);
+    let form = face_form(&mut h);
+    assert!(form.worked.get().is_none() && (form.rpm, form.feed) == (5000.0, 0.0), "{} {}", form.rpm, form.feed);
     // A feed typed is all it waits for; the speed is the tool's still, and not the operation's.
     let form = face_form(&mut h);
     (form.feed, form.typed_feed) = (600.0, true);
@@ -552,6 +563,115 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
     let tool = form.params("mm")["tool"].clone();
     assert!(tool["overrides"]["rpm"].is_null());
     assert_eq!((&tool["cutting_data"][0]["surface_speed"], &tool["cutting_data"][0]["chip_load"]), (&json!(200.0), &json!(0.05)));
+}
+
+#[test]
+fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_first() {
+    let tool = |diameter: f64, drills: bool, fed: bool| ToolChoice {
+        number: 1,
+        name: String::new(),
+        diameter,
+        pitch: None,
+        reams: false,
+        rpm: None,
+        fed,
+        drills,
+        starts_holes: true,
+        drilling_warning: None,
+    };
+    // Four as wide, the drill with no feed of its own; one wider and one narrower.
+    let tools = [
+        tool(6.0, false, false),
+        tool(6.0, false, true),
+        tool(6.0, false, true),
+        tool(6.0, true, false),
+        tool(8.0, false, false),
+        tool(4.0, false, false),
+    ];
+    let of = |places: &[usize]| places.iter().map(|&at| (at, &tools[at])).collect::<Vec<_>>();
+    for (places, first) in [(&[0, 1, 2, 3][..], 3), (&[0, 1, 2], 1), (&[2, 1, 0], 1), (&[0], 0)] {
+        assert_eq!(of(places).into_iter().max_by(wider).map(|(at, _)| at), Some(first), "{places:?}");
+        assert_eq!(of(places).into_iter().min_by(narrower).map(|(at, _)| at), Some(first), "{places:?}");
+    }
+    // The width comes first.
+    assert_eq!(of(&[0, 1, 2, 3, 4, 5]).into_iter().max_by(wider).map(|(at, _)| at), Some(4));
+    assert_eq!(of(&[0, 1, 2, 3, 4, 5]).into_iter().min_by(narrower).map(|(at, _)| at), Some(5));
+
+    // Drill, for holes of 6: the drill, and neither of the end mills as wide listed round it.
+    let mut h = harness();
+    holed(&mut h);
+    for kind in ["flat_end_mill", "drill", "flat_end_mill", "ball_end_mill"] {
+        add_tool(&mut h, kind, 6.0);
+    }
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let form = drill_form(&mut h);
+    assert_eq!((form.tools.len(), form.tool, form.tools[form.tool].drills), (4, 1, true));
+    assert!(form.worked.get().is_some() && form.tools[form.tool].drilling_warning.is_none());
+    // Any of them may be picked, and drills; one not made to says what to check, once.
+    for (tool, kind) in [(0, "a flat end mill"), (3, "a ball end mill")] {
+        (drill_form(&mut h).tool, drill_form(&mut h).picked_tool) = (tool, true);
+        h.frames(3);
+        let form = drill_form(&mut h);
+        let warning = form.tools[tool].drilling_warning.clone().unwrap_or_default();
+        assert!(warning.contains(&format!("tool {} is {kind}, not a drill", tool + 1)), "{warning}");
+        let notes = form.worked.get().map(|(_, preview)| preview.notes.clone()).unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
+        assert_eq!(notes.iter().filter(|note| **note == warning).count(), 1, "{notes:?}");
+        assert!(h.widget(&warning).is_some());
+    }
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(4)), "{:?}", h.app.status);
+}
+
+#[test]
+fn a_tool_that_can_not_be_worked_out_shows_no_other_tools_speed_or_feed() {
+    let mut h = harness();
+    holed(&mut h);
+    for kind in ["flat_end_mill", "ball_end_mill"] {
+        add_tool(&mut h, kind, 6.0);
+    }
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let numbers = |h: &mut Harness| (drill_form(h).rpm, drill_form(h).feed);
+    let of_the_first = numbers(&mut h);
+    assert!(drill_form(&mut h).worked.get().is_some() && of_the_first.0 > 0.0 && of_the_first.1 > 0.0, "{of_the_first:?}");
+    // Past its flutes it can't be worked out, and its own numbers stay.
+    let depth = drill_form(&mut h).depth;
+    (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (500.0, true);
+    h.frames(3);
+    assert!(drill_form(&mut h).worked.trouble().is_some_and(|why| why.contains("flutes")), "{:?}", drill_form(&mut h).worked.trouble());
+    assert_eq!(numbers(&mut h), of_the_first);
+    // Nor can the other, which has a feed too: the numbers are not its own, and do not stay.
+    (drill_form(&mut h).tool, drill_form(&mut h).picked_tool) = (1, true);
+    h.frames(3);
+    let form = drill_form(&mut h);
+    assert!(form.tools[1].fed && form.worked.get().is_none());
+    assert_eq!(numbers(&mut h), (0.0, 0.0));
+    // A depth it can go to: its own.
+    drill_form(&mut h).depth = depth;
+    h.frames(3);
+    assert!(drill_form(&mut h).worked.get().is_some() && drill_form(&mut h).feed > 0.0, "{:?}", drill_form(&mut h).worked.trouble());
+}
+
+#[test]
+fn drill_starts_with_a_tool_made_for_holes_when_there_is_one_and_takes_a_thread_mill_for_no_tap() {
+    let mut h = harness();
+    holed(&mut h);
+    // Holes of 6: a ball end mill fits them best, and a narrower drill is made for them.
+    add_tool(&mut h, "ball_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    assert_eq!(drill_form(&mut h).tool, 0, "the only one");
+    press(&mut h, "Cancel");
+    add_tool(&mut h, "drill", 5.0);
+    add_tool(&mut h, "thread_mill", 4.0);
+    ribbon(&mut h, "cam.op.drill");
+    assert_eq!((drill_form(&mut h).tools.len(), drill_form(&mut h).tool), (3, 1));
+    // A thread mill has a pitch, but it is no tap: it has no tap cycle here.
+    let form = drill_form(&mut h);
+    (form.tool, form.picked_tool) = (2, true);
+    h.frames(3);
+    assert_eq!((drill_form(&mut h).tap(), drill_form(&mut h).params()["drill"]["cycle"]["type"].clone()), (None, json!("drill")));
 }
 
 #[test]
@@ -3598,10 +3718,16 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     assert_eq!(data(&mut h)["tools"].as_array().map(Vec::len), Some(1), "nothing was made");
     press(&mut h, "Cancel");
 
-    // Drill with no tool that drills: a drill, made and picked by hand, so the form keeps it
-    // whatever the holes' size.
+    // Drill with only a face mill: it may drill, with a warning, and the new tool offered is a
+    // drill. Made there it is picked by hand, so the form keeps it whatever the holes' size. The
+    // block has no holes, so at points.
     ribbon(&mut h, "cam.op.drill");
-    assert!(h.widget(tr("manufacture.no_tool_for_drill")).is_some());
+    drill_form(&mut h).geometry = POINTS_PICKED;
+    h.frames(3);
+    let form = drill_form(&mut h);
+    let warning = form.tools[form.tool].drilling_warning.clone().unwrap_or_default();
+    assert!(form.tools.len() == 1 && warning.contains("tool 1 is a face mill, not a drill"), "{warning}");
+    assert!(h.widget(&warning).is_some() && h.widget(tr("manufacture.no_tool_for_drill")).is_none());
     press(&mut h, tr("manufacture.new_tool"));
     let kind = match h.app.manufacture_workspace.dialog.as_ref() {
         Some(Dialog::Tool(form)) => KINDS[form.kind].0,

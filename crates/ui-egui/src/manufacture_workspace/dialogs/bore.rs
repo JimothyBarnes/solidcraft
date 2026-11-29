@@ -116,9 +116,8 @@ impl BoreForm {
     /// tenths of the hole at most), else the narrowest there is, which then says why it does
     /// not fit.
     fn fitting_tool(&self, diameter: f64) -> usize {
-        let by_width = |a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)| a.1.diameter.total_cmp(&b.1.diameter);
-        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * diameter + 1e-6).max_by(by_width);
-        fits.or(self.tools.iter().enumerate().min_by(by_width)).map_or(0, |(at, _)| at)
+        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * diameter + 1e-6).max_by(super::wider);
+        fits.or(self.tools.iter().enumerate().min_by(super::narrower)).map_or(0, |(at, _)| at)
     }
 
     /// The `cam.op.bore` parameters: a point in each hole of the group (its centre), and where
@@ -176,8 +175,9 @@ impl BoreForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {

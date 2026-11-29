@@ -315,15 +315,34 @@ fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool 
     if imperial(units) { scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, " ft/min") } else { scaled_field(ui, speed, 1.0, 10_000.0, " m/min") }
 }
 
-/// The speed an operation's form shows, none typed, while it can't be worked out (no feed for the
-/// stock yet, nothing picked): the tool's own, when it has one. Else the one shown stays, unless
-/// it is the own speed of another tool, chosen before.
-fn speed_unworked(tools: &[ToolChoice], tool: usize, shown: f64) -> f64 {
-    match tools.get(tool).and_then(|tool| tool.rpm) {
-        Some(own) => own,
-        None if tools.iter().any(|tool| tool.rpm == Some(shown)) => 0.0,
-        None => shown,
-    }
+/// The speed and feed an operation's form shows while it can't be worked out (nothing picked yet, a
+/// tool with no feed), those not `typed` (speed, feed) of the ones `shown`. They stay only while
+/// the tool is the one they were worked out for (`last`, its number) and has a feed of its own
+/// to come back to, so no tool shows another's. The speed is the tool's own, when it has one.
+fn unworked(tools: &[ToolChoice], tool: usize, last: Option<u64>, typed: (bool, bool), shown: (f64, f64)) -> (f64, f64) {
+    let chosen = tools.get(tool);
+    let stay = chosen.is_some_and(|tool| tool.fed && last == Some(u64::from(tool.number)));
+    let (speed, feed) = if stay { shown } else { (0.0, 0.0) };
+    let speed = chosen.and_then(|tool| tool.rpm).unwrap_or(speed);
+    (if typed.0 { shown.0 } else { speed }, if typed.1 { shown.1 } else { feed })
+}
+
+/// Which of two tools as wide a form starts with, each with its place in the form's list: a drill
+/// (where the form makes holes) before another tool, one with a feed of its own before one
+/// without, then the one listed first. The greater is the one.
+fn preferred(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    let rank = |tool: &(usize, &ToolChoice)| (tool.1.drills, tool.1.fed, std::cmp::Reverse(tool.0));
+    rank(a).cmp(&rank(b))
+}
+
+/// For `max_by`: the widest tool, and of those as wide the [`preferred`] one.
+fn wider(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    a.1.diameter.total_cmp(&b.1.diameter).then_with(|| preferred(a, b))
+}
+
+/// For `min_by`: the narrowest tool, and of those as narrow the [`preferred`] one.
+fn narrower(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    a.1.diameter.total_cmp(&b.1.diameter).then_with(|| preferred(b, a))
 }
 
 /// An operation's spindle speed and cutting feed rows; whether each was typed just now.
@@ -370,11 +389,13 @@ fn refusal(ui: &mut egui::Ui, why: Option<&str>) {
 struct Worked<T> {
     key: Option<u64>,
     result: Result<T, String>,
+    /// The number of the tool it was last worked out with, for an operation's form.
+    tool: Option<u64>,
 }
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, result: Err(String::new()) }
+        Worked { key: None, result: Err(String::new()), tool: None }
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
@@ -390,6 +411,9 @@ impl<T> Worked<T> {
         }
         self.key = Some(key);
         self.result = make();
+        if self.result.is_ok() {
+            self.tool = params.get("tool").and_then(Value::as_u64);
+        }
         true
     }
 
@@ -1329,8 +1353,9 @@ impl FaceForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
@@ -1670,10 +1695,11 @@ impl DrillForm {
     /// reamer finishes a hole another tool has made, and whether a hole is to be tapped or
     /// reamed is not the model's to say.
     fn fitting_tool(&self, diameter: f64) -> usize {
-        let by_width = |a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)| a.1.diameter.total_cmp(&b.1.diameter);
-        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams);
-        let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(by_width);
-        fits.or(drills().min_by(by_width)).map_or(0, |(at, _)| at)
+        // Of the tools made for it, when there are any: the others are there to be picked.
+        let made_for_it = self.tools.iter().any(|tool| tool.starts_holes);
+        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams && (tool.starts_holes || !made_for_it));
+        let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(wider);
+        fits.or(drills().min_by(narrower)).map_or(0, |(at, _)| at)
     }
 
     /// The pitch of the tool picked, when it is a tap.
@@ -1798,8 +1824,9 @@ impl DrillForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
@@ -1981,6 +2008,11 @@ impl DrillForm {
                 ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_drill_tool", &mut self.tool, &tool_labels);
                 new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
                 self.picked_tool |= self.tool != tool;
+                // Any tool may drill; one not made to says what to check.
+                let warning = self.tools.get(self.tool).and_then(|tool| tool.drilling_warning.clone());
+                if let Some(warning) = &warning {
+                    ui_kit::status_line(ui, warning, ui_kit::StatusTone::Warning);
+                }
                 // A tap is wider than the hole it threads, and cuts with its own cycle at its pitch.
                 let tap = self.tools.get(self.tool).and_then(|tool| tool.pitch);
                 let wider = narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
@@ -2032,7 +2064,8 @@ impl DrillForm {
                 if let Some(time) = &time {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                let notes = self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default();
+                for note in notes.iter().filter(|note| Some(*note) != warning.as_ref()) {
                     ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_drill_engine_note"));
                 }
                 if ready {

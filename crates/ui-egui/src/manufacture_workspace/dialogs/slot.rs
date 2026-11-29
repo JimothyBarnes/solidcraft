@@ -191,10 +191,9 @@ impl SlotForm {
     /// The tool that suits `slots`: the widest that is no wider than the narrowest of them, so
     /// that it goes into every one; else the narrowest there is, which then says why it does not.
     fn fitting_tool(&self, slots: &[&FoundSlot]) -> usize {
-        let by_width = |a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)| a.1.diameter.total_cmp(&b.1.diameter);
         let narrowest = slots.iter().map(|slot| slot.width).fold(f64::INFINITY, f64::min);
-        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= narrowest + 1e-6).max_by(by_width);
-        fits.or(self.tools.iter().enumerate().min_by(by_width)).map_or(0, |(at, _)| at)
+        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= narrowest + 1e-6).max_by(super::wider);
+        fits.or(self.tools.iter().enumerate().min_by(super::narrower)).map_or(0, |(at, _)| at)
     }
 
     /// Whether the tool picked is wider than one of the slots picked.
@@ -259,8 +258,9 @@ impl SlotForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
