@@ -306,6 +306,17 @@ fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> egui:
     if imperial(units) { scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, " ft/min") } else { scaled_field(ui, speed, 1.0, 10_000.0, " m/min") }
 }
 
+/// The speed an operation's form shows, none typed, while it can't be worked out (no feed for the
+/// stock yet, nothing picked): the tool's own, when it has one. Else the one shown stays, unless
+/// it is the own speed of another tool, chosen before.
+fn speed_unworked(tools: &[ToolChoice], tool: usize, shown: f64) -> f64 {
+    match tools.get(tool).and_then(|tool| tool.rpm) {
+        Some(own) => own,
+        None if tools.iter().any(|tool| tool.rpm == Some(shown)) => 0.0,
+        None => shown,
+    }
+}
+
 /// An operation's spindle speed and cutting feed rows; whether each was typed just now.
 fn speed_and_feed(ui: &mut egui::Ui, rpm: &mut f64, feed: &mut f64, units: &str) -> (bool, bool) {
     let rpm = ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed();
@@ -500,6 +511,7 @@ impl ToolForm {
             KINDS.iter().position(|k| Some(k.0) == base["kind"].as_str()).ok_or_else(|| tr("manufacture.edit_unsupported_tool").to_string())?;
         let coolant = COOLANTS.iter().position(|c| Some(c.0) == base["coolant"].as_str()).unwrap_or(0);
         let data = tool.cutting_data.first();
+        let inch = imperial(&super::units(app));
         Ok(ToolForm {
             number,
             name: tool.name.clone(),
@@ -516,8 +528,8 @@ impl ToolForm {
             pitch: if tool.geometry.thread_pitch > 0.0 { tool.geometry.thread_pitch } else { 1.0 },
             coolant,
             material: data.map(|c| c.material.clone()).unwrap_or_default(),
-            surface_speed: data.map_or(200.0, |c| c.surface_speed),
-            chip_load: data.map_or(0.05, |c| c.chip_load),
+            surface_speed: data.map_or(if inch { 198.12 } else { 200.0 }, |c| c.surface_speed),
+            chip_load: data.map_or(if inch { 0.0508 } else { 0.05 }, |c| c.chip_load),
             rpm: tool.overrides.rpm.unwrap_or(0.0),
             typed_rpm: tool.overrides.rpm.is_some(),
             editing: Some(Edited { id: json!(number), title: format!("T{number} {}", tool.name), base }),
@@ -750,6 +762,10 @@ impl ToolForm {
         ui_kit::row(ui, tr("manufacture.tool_flute_length"), |ui| ui_kit::length_field(ui, &mut self.flute_length, units, decimals));
         ui_kit::row(ui, tr("manufacture.tool_overall_length"), |ui| ui_kit::length_field(ui, &mut self.overall_length, units, decimals));
         ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants);
+        ui.add_space(6.0);
+        ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
+        ui_kit::text(ui, tr("manufacture.tool_cutting_data_note"), ui_kit::Text::Note("manufacture_tool_cutting_data_note"));
+        ui_kit::text_row(ui, tr_label("Material"), &mut self.material, tr("manufacture.tool_material_hint"));
         // Its own speed, for any material: 0 takes it back to the surface speed's.
         let mut rpm = self.speed();
         if ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed() {
@@ -757,10 +773,6 @@ impl ToolForm {
         }
         let note = if self.typed_rpm { "manufacture.tool_rpm_typed_note" } else { "manufacture.tool_rpm_note" };
         ui_kit::text(ui, tr(note), ui_kit::Text::Note("manufacture_tool_rpm_note"));
-        ui.add_space(6.0);
-        ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
-        ui_kit::text(ui, tr("manufacture.tool_cutting_data_note"), ui_kit::Text::Note("manufacture_tool_cutting_data_note"));
-        ui_kit::text_row(ui, tr_label("Material"), &mut self.material, tr("manufacture.tool_material_hint"));
         ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut self.surface_speed, units));
         ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));
     }
@@ -1341,6 +1353,9 @@ impl FaceForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
                 self.rpm = preview.rpm.round();
@@ -1807,6 +1822,9 @@ impl DrillForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
                 self.rpm = preview.rpm.round();

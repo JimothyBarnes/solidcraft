@@ -1,6 +1,6 @@
 {
   "en": {
-    "manufacture.tool_rpm": "Default spindle speed",
+    "manufacture.tool_rpm": "Default RPM",
     "manufacture.tool_rpm_note": "From the surface speed below. Type a speed to use it in any material.",
     "manufacture.tool_rpm_typed_note": "Used in any material, in place of the surface speed below. Type 0 to go by that again."
   },

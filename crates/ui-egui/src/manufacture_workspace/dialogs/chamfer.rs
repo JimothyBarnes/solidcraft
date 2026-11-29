@@ -324,6 +324,9 @@ impl ChamferForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
                 self.rpm = preview.rpm.round();

@@ -529,6 +529,9 @@ impl ContourForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             self.kept_along = preview.numbers.get("along").and_then(Value::as_bool) == Some(true);
             if !self.typed_rpm {

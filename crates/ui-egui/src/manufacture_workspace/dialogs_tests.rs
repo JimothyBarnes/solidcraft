@@ -500,7 +500,30 @@ fn a_tool_is_made_with_a_speed_of_its_own_and_pictured_beside_its_fields() {
     // An operation starts from it. With no cutting data a typed feed is all it needs.
     block(&mut h);
     h.app.run("cam.setup.create", json!({})).unwrap();
-    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1, "face": {"feed": 600.0}})).unwrap();
+    // Its form shows it at once, with no feed yet to work the operation out with. T2 has no
+    // speed of its own, and does not show T1's.
+    add_tool(&mut h, "flat_end_mill", 20.0);
+    assert!(data(&mut h)["tools"][1]["overrides"]["rpm"].is_null());
+    ribbon(&mut h, "cam.op.contour");
+    let form = contour_form(&mut h);
+    assert!(form.worked.get().is_none() && (form.rpm, form.typed_rpm) == (5000.0, false), "{}", form.rpm);
+    press(&mut h, "Cancel");
+    ribbon(&mut h, "cam.op.face");
+    for (tool, rpm) in [(0, 5000.0), (1, 0.0), (0, 5000.0)] {
+        face_form(&mut h).tool = tool;
+        h.frames(3);
+        let form = face_form(&mut h);
+        assert!(form.worked.get().is_none() && (form.rpm, form.typed_rpm) == (rpm, false), "T{}: {}", tool + 1, form.rpm);
+    }
+    // A feed typed is all it waits for; the speed is the tool's still, and not the operation's.
+    let form = face_form(&mut h);
+    (form.feed, form.typed_feed) = (600.0, true);
+    h.frames(3);
+    assert!(face_form(&mut h).worked.get().is_some() && face_form(&mut h).rpm == 5000.0);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let kept = data(&mut h)["setups"][0]["operations"][0]["operation"]["face"].clone();
+    assert_eq!((&kept["rpm"], &kept["feed"]), (&Value::Null, &json!(600.0)));
     let made = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
     assert_eq!((&made["numbers"]["rpm"], &made["numbers"]["feed"]), (&json!(5000.0), &json!(600.0)));
     // Changed, it is the tool's speed until it is taken away; a feed of its own stays.

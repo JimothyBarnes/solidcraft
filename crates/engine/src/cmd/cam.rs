@@ -2142,6 +2142,8 @@ pub struct ToolChoice {
     pub pitch: Option<f64>,
     /// Whether it is a reamer: its holes are fed in and fed back out unless told otherwise.
     pub reams: bool,
+    /// The speed of its own an operation starts from, rev/min, when it has one.
+    pub rpm: Option<f64>,
 }
 
 /// The design's tools that can do `operation` (`face`, `drill`, `contour`, `bore`, `pocket` or `chamfer`), for a form to offer; every
@@ -2188,6 +2190,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             diameter: t.geometry.diameter,
             pitch: pitch(t).or((t.kind == solidcraft_cam::ToolKind::ThreadMill).then_some(t.geometry.thread_pitch)),
             reams: t.kind == solidcraft_cam::ToolKind::Reamer,
+            rpm: t.overrides.rpm,
         })
         .collect()
 }
