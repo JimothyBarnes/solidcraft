@@ -1,7 +1,7 @@
 //! Spindle speed and feeds for one operation (decision 0009): the operation's own numbers where
 //! it gives them, otherwise the tool's cutting data for the setup's stock material.
 
-use crate::tool::{Engagement, FeedWarning, Tool};
+use crate::tool::{Engagement, FeedWarning, Tool, ToolKind};
 use crate::toolpath::MAX_FEED;
 use crate::{Error, Result};
 
@@ -40,6 +40,17 @@ pub(crate) fn op_feeds(
     if let (Some(rpm), Some(feed)) = (rpm, feed) {
         return Ok(OpFeeds { rpm, feed, plunge_feed: feed * TYPED_PLUNGE_FACTOR, ramp_feed: feed * TYPED_PLUNGE_FACTOR, notes: Vec::new() });
     }
+    // A feed given alone, with no cutting data for the stock: the tool's own speed goes with it.
+    let has_data = tool.cutting_data.iter().any(|c| c.material == material.unwrap_or(""));
+    if let (None, Some(feed), Some(own)) = (rpm, feed, tool.overrides.rpm)
+        && !has_data
+        && tool.kind != ToolKind::Tap
+    {
+        tool.validate()?;
+        let notes = if own > max_rpm { vec![describe(&FeedWarning::SpindleCapped { wanted: own, max: max_rpm })] } else { Vec::new() };
+        let slower = feed * TYPED_PLUNGE_FACTOR;
+        return Ok(OpFeeds { rpm: own.min(max_rpm), feed, plunge_feed: slower, ramp_feed: slower, notes });
+    }
     let sf = tool.speeds_feeds(material.unwrap_or(""), engagement, max_rpm).map_err(|e| {
         if material.is_none() { Error::BadValue(format!("{e}: give the setup its stock material, or the operation its rpm and feed")) } else { e }
     })?;
@@ -70,3 +81,7 @@ fn describe(w: &FeedWarning) -> String {
         FeedWarning::ChipTooThick { chip, intended } => format!("the chip is {chip:.4} mm, much thicker than the {intended:.4} mm intended"),
     }
 }
+
+#[cfg(test)]
+#[path = "feeds_tests.rs"]
+mod tests;

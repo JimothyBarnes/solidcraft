@@ -475,6 +475,42 @@ fn an_inch_design_is_shown_and_started_in_inches() {
 }
 
 #[test]
+fn a_tool_is_made_with_a_speed_of_its_own_and_pictured_beside_its_fields() {
+    let mut h = harness();
+    ribbon(&mut h, "cam.tool.create");
+    // Until one is typed the speed shown is the surface speed's, 200 m/min on 10 mm, and follows
+    // the diameter; the tool keeps none.
+    assert_eq!((tool_form(&mut h).speed(), tool_form(&mut h).typed_rpm), (6366.0, false));
+    assert!(tool_form(&mut h).params("mm")["tool"]["overrides"]["rpm"].is_null());
+    assert!(h.widget(tr("manufacture.tool_rpm")).is_some() && h.widget(tr("manufacture.tool_rpm_note")).is_some());
+    tool_form(&mut h).diameter = 20.0;
+    assert_eq!(tool_form(&mut h).speed(), 3183.0);
+    tool_form(&mut h).diameter = 0.0;
+    assert_eq!(tool_form(&mut h).speed(), 0.0);
+    // The tool stands beside its fields, also while a size makes no tool.
+    h.frames(3);
+    let pictured = |h: &mut Harness| h.step(&json!({"move": {"handle": "manufacture:tool:picture"}})).is_ok();
+    assert!(pictured(&mut h));
+    let form = tool_form(&mut h);
+    (form.diameter, form.rpm, form.typed_rpm) = (10.0, 5000.0, true);
+    h.frames(3);
+    assert!(pictured(&mut h) && h.widget(tr("manufacture.tool_rpm_typed_note")).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["tools"][0]["overrides"].clone()), ("none", json!({"rpm": 5000.0, "feed": null})));
+    // An operation starts from it. With no cutting data a typed feed is all it needs.
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1, "face": {"feed": 600.0}})).unwrap();
+    let made = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
+    assert_eq!((&made["numbers"]["rpm"], &made["numbers"]["feed"]), (&json!(5000.0), &json!(600.0)));
+    // Changed, it is the tool's speed until it is taken away; a feed of its own stays.
+    let mut form = ToolForm::edit(&h.app, 1).unwrap();
+    assert_eq!((form.speed(), form.typed_rpm), (5000.0, true));
+    (form.rpm, form.typed_rpm) = (0.0, false);
+    assert!(form.params("mm")["tool"]["overrides"]["rpm"].is_null());
+}
+
+#[test]
 fn manufacture_is_in_inches_whatever_the_design_is_in_and_its_forms_send_the_sizes_they_show() {
     use crate::manufacture_workspace::units;
     let mut h = harness();

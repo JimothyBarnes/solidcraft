@@ -217,8 +217,22 @@ impl LibraryForm {
 /// A tool's outline, as the simulation cuts and checks with it, lying on its side with its tip
 /// at the left: what cuts, the shank and the holder, each in its colour, to one scale both ways.
 fn outline(ui: &mut egui::Ui, shape: &ToolShape) {
-    let t = Tokens::get();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ui_kit::row_height() * OUTLINE_ROWS), egui::Sense::hover());
+    paint_outline(ui, rect, shape, false);
+}
+
+/// The same outline standing in `size`, its tip at the bottom as in the spindle: beside Add Tool's
+/// fields, as they are typed.
+pub(super) fn standing_outline(ui: &mut egui::Ui, shape: &ToolShape, size: egui::Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    crate::scenario::publish_handle("manufacture:tool:picture", rect.center());
+    paint_outline(ui, rect, shape, true);
+}
+
+/// Draws a tool's outline in `rect`, to one scale both ways: lying with its tip at the left, or
+/// `standing` with its tip at the bottom.
+fn paint_outline(ui: &egui::Ui, rect: egui::Rect, shape: &ToolShape, standing: bool) {
+    let t = Tokens::get();
     // What cuts and the shank are solid; the holder is see-through, as the viewport draws it.
     let parts = [
         (&shape.cutting, t.manipulator, t.body_edge),
@@ -233,11 +247,15 @@ fn outline(ui: &mut egui::Ui, shape: &ToolShape) {
         return;
     }
     let margin = f64::from(t.space_8);
-    let scale = ((f64::from(rect.width()) - 2.0 * margin) / longest).min((0.5 * f64::from(rect.height()) - margin) / widest);
+    let (along, across) = if standing { (rect.height(), rect.width()) } else { (rect.width(), rect.height()) };
+    let scale = ((f64::from(along) - 2.0 * margin) / longest).min((0.5 * f64::from(across) - margin) / widest);
     if !(scale > 0.0 && scale.is_finite()) {
         return;
     }
-    let at = |out: f64, above: f64| egui::pos2(rect.left() + (margin + above * scale) as f32, rect.center().y + (out * scale) as f32);
+    let at = |out: f64, above: f64| {
+        let (out, above) = ((out * scale) as f32, (margin + above * scale) as f32);
+        if standing { egui::pos2(rect.center().x + out, rect.bottom() - above) } else { egui::pos2(rect.left() + above, rect.center().y + out) }
+    };
     let painter = ui.painter_at(rect);
     for (part, fill, edge) in parts {
         // One piece between two rings of the outline, on both sides of the axis.

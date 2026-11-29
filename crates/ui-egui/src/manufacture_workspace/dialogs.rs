@@ -19,7 +19,7 @@ use solidcraft_engine::cmd::{
     CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
     OperationPreview, Placement, ProgramPreview, Simulated, ToolAt, ToolChoice, manufacture_data, manufacture_hole_at, manufacture_hole_depth,
     manufacture_holes, manufacture_library, manufacture_measure, manufacture_post_folder, manufacture_post_library, manufacture_preview,
-    manufacture_program, manufacture_setup_preview, manufacture_tools,
+    manufacture_program, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number, unit_scale};
 use solidcraft_ui_text::{tr, tr_label};
@@ -241,6 +241,9 @@ fn machine_labels() -> Vec<String> {
 const PROGRAM_EXTENSIONS: [&str; 4] = ["nc", "tap", "gcode", "txt"];
 /// The fastest spindle and feed a field takes; the commands have the last word.
 const MAX_RPM: f64 = 1_000_000.0;
+/// How wide Add Tool is, in form cards, and the tool's picture beside its fields.
+const TOOL_CARDS: f32 = 2.0;
+const TOOL_PICTURE: f32 = 0.45;
 const MAX_FEED: f64 = 1_000_000.0;
 
 /// The command's word of a choice, the first when the index is out of range.
@@ -428,6 +431,10 @@ pub(crate) struct ToolForm {
     pub surface_speed: f64,
     /// mm a tooth.
     pub chip_load: f64,
+    /// The speed operations start from with it, in any material, rev/min, once typed. Until then
+    /// they go by the surface speed, and so does what is shown ([`ToolForm::speed`]).
+    pub rpm: f64,
+    pub typed_rpm: bool,
     /// The tool being changed, when the form changes one.
     editing: Option<Edited>,
     pub error: Option<String>,
@@ -476,6 +483,8 @@ impl ToolForm {
             // 650 ft/min and 0.002 in a tooth, or 200 m/min and 0.05 mm.
             surface_speed: if inch { 198.12 } else { 200.0 },
             chip_load: if inch { 0.0508 } else { 0.05 },
+            rpm: 0.0,
+            typed_rpm: false,
             editing: None,
             error: None,
         }
@@ -509,9 +518,20 @@ impl ToolForm {
             material: data.map(|c| c.material.clone()).unwrap_or_default(),
             surface_speed: data.map_or(200.0, |c| c.surface_speed),
             chip_load: data.map_or(0.05, |c| c.chip_load),
+            rpm: tool.overrides.rpm.unwrap_or(0.0),
+            typed_rpm: tool.overrides.rpm.is_some(),
             editing: Some(Edited { id: json!(number), title: format!("T{number} {}", tool.name), base }),
             error: None,
         })
+    }
+
+    /// The tool's speed, rev/min: the one typed, else what its surface speed is at its diameter.
+    pub fn speed(&self) -> f64 {
+        if self.typed_rpm {
+            return self.rpm;
+        }
+        let rpm = self.surface_speed * 1000.0 / (std::f64::consts::PI * self.diameter);
+        if rpm.is_finite() { rpm.clamp(0.0, MAX_RPM).round() } else { 0.0 }
     }
 
     fn pointed(&self) -> bool {
@@ -541,7 +561,7 @@ impl ToolForm {
 
     /// The `cam.tool.create` parameters, the tool named in the design's `units` when no name is
     /// typed; or `cam.tool.edit`'s, the tool as the design keeps it with the form's fields put in
-    /// (its holder, offsets, other materials' cutting data and typed-in speeds stay as they are).
+    /// (its holder, offsets, other materials' cutting data and a feed of its own stay as they are).
     pub fn params(&self, units: &str) -> Value {
         let kind = word(&KINDS, self.kind);
         let name = match self.name.trim() {
@@ -575,7 +595,7 @@ impl ToolForm {
                 "length_offset": self.number, "diameter_offset": self.number,
                 "coolant": word(&COOLANTS, self.coolant),
                 "cutting_data": cutting_data,
-                "overrides": {"rpm": null, "feed": null}
+                "overrides": {"rpm": self.typed_rpm.then_some(self.rpm), "feed": null}
             }});
         };
         let mut tool = edited.base.clone();
@@ -636,6 +656,7 @@ impl ToolForm {
             (false, None) => data.push(json!({"material": shown["material"], "surface_speed": shown["surface_speed"], "chip_load": shown["chip_load"], "plunge_factor": 0.5, "ramp_factor": 0.5})),
         }
         tool["cutting_data"] = Value::Array(data);
+        tool["overrides"]["rpm"] = json!(self.typed_rpm.then_some(self.rpm));
         json!({"number": edited.id, "tool": tool})
     }
 
@@ -659,51 +680,35 @@ impl ToolForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ToolForm> {
-        let (kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_tool_create");
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_tool"), "cam_tool", &title)
             .placed(pivot, at)
+            .cards(TOOL_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, true, |ui| {
-                ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""));
-                let usual_name = self.usual_name(units);
-                ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &usual_name);
-                let kind = self.kind;
-                ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds);
-                if self.kind != kind && !self.typed_flutes {
-                    self.flutes = self.usual_flutes();
+                // The tool as it is typed stands beside its fields, where there is room for both.
+                let t = solidcraft_theme::Tokens::get();
+                let picture = TOOL_PICTURE * t.form_card_width;
+                let fields = ui.available_width() - picture - t.space_12;
+                if fields < t.form_card_width {
+                    self.fields(ui, units, decimals);
+                } else {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = t.space_12;
+                        let beside = ui
+                            .vertical(|ui| {
+                                ui.set_width(fields);
+                                self.fields(ui, units, decimals);
+                            })
+                            .response
+                            .rect;
+                        if let Some(shape) = manufacture_tool_shape(&self.params(units)["tool"]) {
+                            library::standing_outline(ui, &shape, egui::vec2(picture, beside.height()));
+                        }
+                    });
                 }
-                if self.kind != kind && !self.typed_tip_angle {
-                    self.tip_angle = self.usual_tip_angle();
-                }
-                ui_kit::row(ui, tr("ui.diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals));
-                if word(&KINDS, self.kind) == "bull_nose_end_mill" {
-                    ui_kit::row(ui, tr("manufacture.tool_corner_radius"), |ui| ui_kit::length_field(ui, &mut self.corner_radius, units, decimals));
-                }
-                if self.pointed() {
-                    self.typed_tip_angle |=
-                        ui_kit::row(ui, tr("manufacture.tool_tip_angle"), |ui| ui_kit::angle_field(ui, &mut self.tip_angle)).changed();
-                }
-                if word(&KINDS, self.kind) == "chamfer_mill" {
-                    ui_kit::row(ui, tr("manufacture.tool_tip_flat"), |ui| ui_kit::length_field(ui, &mut self.tip_flat, units, decimals));
-                }
-                if matches!(word(&KINDS, self.kind), "tap" | "thread_mill") {
-                    ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals));
-                }
-                if ui_kit::row(ui, tr("manufacture.tool_flutes"), |ui| ui_kit::whole_number_field(ui, &mut self.flutes, 1..=1000, "")).changed() {
-                    self.typed_flutes = true;
-                }
-                ui_kit::row(ui, tr("manufacture.tool_flute_length"), |ui| ui_kit::length_field(ui, &mut self.flute_length, units, decimals));
-                ui_kit::row(ui, tr("manufacture.tool_overall_length"), |ui| ui_kit::length_field(ui, &mut self.overall_length, units, decimals));
-                ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants);
-                ui.add_space(6.0);
-                ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
-                ui_kit::text(ui, tr("manufacture.tool_cutting_data_note"), ui_kit::Text::Note("manufacture_tool_cutting_data_note"));
-                ui_kit::text_row(ui, tr_label("Material"), &mut self.material, tr("manufacture.tool_material_hint"));
-                ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut self.surface_speed, units));
-                ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));
                 refusal(ui, self.error.as_deref());
             });
         match action {
@@ -711,6 +716,53 @@ impl ToolForm {
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }
+    }
+
+    fn fields(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
+        let (kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
+        ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""));
+        let usual_name = self.usual_name(units);
+        ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &usual_name);
+        let kind = self.kind;
+        ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds);
+        if self.kind != kind && !self.typed_flutes {
+            self.flutes = self.usual_flutes();
+        }
+        if self.kind != kind && !self.typed_tip_angle {
+            self.tip_angle = self.usual_tip_angle();
+        }
+        ui_kit::row(ui, tr("ui.diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals));
+        if word(&KINDS, self.kind) == "bull_nose_end_mill" {
+            ui_kit::row(ui, tr("manufacture.tool_corner_radius"), |ui| ui_kit::length_field(ui, &mut self.corner_radius, units, decimals));
+        }
+        if self.pointed() {
+            self.typed_tip_angle |= ui_kit::row(ui, tr("manufacture.tool_tip_angle"), |ui| ui_kit::angle_field(ui, &mut self.tip_angle)).changed();
+        }
+        if word(&KINDS, self.kind) == "chamfer_mill" {
+            ui_kit::row(ui, tr("manufacture.tool_tip_flat"), |ui| ui_kit::length_field(ui, &mut self.tip_flat, units, decimals));
+        }
+        if matches!(word(&KINDS, self.kind), "tap" | "thread_mill") {
+            ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals));
+        }
+        if ui_kit::row(ui, tr("manufacture.tool_flutes"), |ui| ui_kit::whole_number_field(ui, &mut self.flutes, 1..=1000, "")).changed() {
+            self.typed_flutes = true;
+        }
+        ui_kit::row(ui, tr("manufacture.tool_flute_length"), |ui| ui_kit::length_field(ui, &mut self.flute_length, units, decimals));
+        ui_kit::row(ui, tr("manufacture.tool_overall_length"), |ui| ui_kit::length_field(ui, &mut self.overall_length, units, decimals));
+        ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants);
+        // Its own speed, for any material: 0 takes it back to the surface speed's.
+        let mut rpm = self.speed();
+        if ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed() {
+            (self.rpm, self.typed_rpm) = (rpm, rpm > 0.0);
+        }
+        let note = if self.typed_rpm { "manufacture.tool_rpm_typed_note" } else { "manufacture.tool_rpm_note" };
+        ui_kit::text(ui, tr(note), ui_kit::Text::Note("manufacture_tool_rpm_note"));
+        ui.add_space(6.0);
+        ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
+        ui_kit::text(ui, tr("manufacture.tool_cutting_data_note"), ui_kit::Text::Note("manufacture_tool_cutting_data_note"));
+        ui_kit::text_row(ui, tr_label("Material"), &mut self.material, tr("manufacture.tool_material_hint"));
+        ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut self.surface_speed, units));
+        ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));
     }
 }
 
