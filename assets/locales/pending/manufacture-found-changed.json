@@ -1,0 +1,26 @@
+{
+  "en": {
+    "manufacture.found_changed": "What is found on the model changed while this form was open. Check what is picked before you create this."
+  },
+  "ar": {
+    "manufacture.found_changed": "تغيّر ما يُعثر عليه في النموذج بينما كانت هذه النافذة مفتوحة. تحقق مما هو محدد قبل الإنشاء."
+  },
+  "he": {
+    "manufacture.found_changed": "מה שנמצא במודל השתנה בזמן שהטופס היה פתוח. בדקו מה נבחר לפני היצירה."
+  },
+  "ja": {
+    "manufacture.found_changed": "このフォームを開いている間に、モデルから見つかるものが変わりました。作成する前に、何が選択されているか確認してください。"
+  },
+  "vi": {
+    "manufacture.found_changed": "Những gì tìm thấy trên mô hình đã thay đổi khi biểu mẫu này đang mở. Hãy kiểm tra những gì đang được chọn trước khi tạo."
+  },
+  "zh": {
+    "manufacture.found_changed": "此窗体打开期间，在模型上找到的内容已更改。创建之前请检查选取了什么。"
+  },
+  "de": {
+    "manufacture.found_changed": "Was am Modell gefunden wird, hat sich geändert, während dieses Formular offen war. Vor dem Erstellen prüfen, was gewählt ist."
+  },
+  "ko": {
+    "manufacture.found_changed": "이 양식이 열려 있는 동안 모델에서 찾은 항목이 바뀌었습니다. 만들기 전에 무엇이 선택되어 있는지 확인하세요."
+  }
+}

@@ -237,7 +237,9 @@ impl SlotForm {
                 self.suited_to = None;
             }
             let choices = self.slots().len() + usize::from(self.offers_all()) + usize::from(!self.picks.is_empty());
-            self.slot = self.slot.min(choices.saturating_sub(1));
+            if self.found.get().is_some() {
+                self.slot = self.slot.min(choices.saturating_sub(1));
+            }
             let suited = self.suited_to.as_ref().is_some_and(|(choice, picks)| *choice == self.slot && *picks == self.picks);
             if !suited && !self.picked().is_empty() {
                 // Other slots: their own bottom again, and the tool that suits them.
@@ -452,6 +454,7 @@ impl SlotForm {
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_slot_preview_note"));
                 }
+                super::found_changed(ui, &self.found);
                 refusal(ui, self.error.as_deref().or(self.found.trouble()).or(self.worked.trouble()));
             });
         if new_tool {

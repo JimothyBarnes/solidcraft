@@ -3570,15 +3570,16 @@ fn form_params(h: &Harness) -> Value {
 }
 
 #[test]
-fn what_is_picked_in_a_form_stays_while_only_the_selection_changes() {
+fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_says_so() {
     // A point 2 mm down the far side of a hole's wall, as it is seen from the corner.
     let wall = |x: f64, y: f64, diameter: f64| {
         let across = std::f64::consts::FRAC_1_SQRT_2 * 0.5 * diameter;
         [x - across, y + across, 18.0]
     };
     let mut lost: Vec<String> = Vec::new();
-    // Picks one thing of several with a click at `at`, and has the app select a body and let it
-    // go: that changes nothing in the design, so the form has to cut what it did.
+    // Picks one thing of several with a click at `at`, and has the app select a body, let it go,
+    // hide it and show it: the design is as it was, so the form has to cut what it did. (A
+    // setup that lists no bodies machines the ones that are shown: hidden, there is nothing to find.)
     let mut check = |h: &mut Harness, at: [f64; 3]| {
         let form = open(h);
         h.frames(3);
@@ -3587,13 +3588,26 @@ fn what_is_picked_in_a_form_stays_while_only_the_selection_changes() {
         let picked = form_params(h);
         assert_ne!(picked, first, "{form}: the click picks one thing of several");
         let body = h.app.session.model.state().bodies[0].name.clone();
-        for (command, params) in [("select.set", json!({"items": [{"type": "body", "name": body}]})), ("select.clear", json!({}))] {
-            let before = h.app.session.revision;
+        for (what, command, params) in [
+            ("selecting", "select.set", json!({"items": [{"type": "body", "name": body}]})),
+            ("letting go", "select.clear", json!({})),
+            ("hiding", "browser.visibility", json!({"items": [body], "visible": false})),
+            ("showing", "browser.visibility", json!({"items": [body], "visible": true})),
+        ] {
             h.app.run(command, params).unwrap();
             h.frames(3);
-            if form_params(h) != picked {
-                lost.push(format!("{form} after {command} (revision {before} to {})", h.app.session.revision));
+            if what != "hiding" && form_params(h) != picked {
+                lost.push(format!("{form}: what was picked, after {what}"));
             }
+        }
+        if h.widget(tr("manufacture.found_changed")).is_some() {
+            lost.push(format!("{form}: says that what is found changed, and it did not"));
+        }
+        // A block beside the part is machined too: the zero moves, and everything found with it.
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 5, "corner": [200, 0, 0], "body_name": "Beside"})).unwrap();
+        h.frames(3);
+        if h.widget(tr("manufacture.found_changed")).is_none() {
+            lost.push(format!("{form}: does not say that what is found changed"));
         }
         press(h, "Cancel");
     };
@@ -3640,6 +3654,16 @@ fn what_is_picked_in_a_form_stays_while_only_the_selection_changes() {
     ribbon(&mut h, "cam.op.drill");
     check(&mut h, wall(50.0, 30.0, 6.0));
 
+    // The same hole where holes of any size are picked, of which there are none at first.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.drill");
+    drill_form(&mut h).geometry = HOLES_PICKED;
+    check(&mut h, wall(50.0, 30.0, 6.0));
+
     // One of two holes of 14, bored; then one of two drilled for M10, threaded.
     let mut h = harness();
     block(&mut h);
@@ -3665,7 +3689,7 @@ fn what_is_picked_in_a_form_stays_while_only_the_selection_changes() {
     from_the_corner(&mut h);
     panel_menu(&mut h, "DRILLING", "cam.op.thread");
     check(&mut h, wall(45.0, 20.0, 8.4));
-    assert!(lost.is_empty(), "lost what was picked: {lost:#?}");
+    assert!(lost.is_empty(), "{lost:#?}");
 }
 
 #[test]
@@ -3695,12 +3719,18 @@ fn what_is_picked_in_a_form_goes_when_the_setup_or_what_is_found_changes() {
     h.frames(3);
     assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (2, Some(0)));
     assert_eq!(contour_form(&mut h).openings(), found);
+    assert!(h.widget(tr("manufacture.found_changed")).is_none(), "another setup was chosen in the form");
     // A third hole cut while one is picked: what is found is another list.
     click_model(&mut h, high);
     assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (1, Some(1)));
     h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [15, 20, -5], "operation": "cut"})).unwrap();
     h.frames(3);
     assert_eq!((contour_form(&mut h).openings().len(), contour_form(&mut h).picked().len(), lit(&h)), (3, 3, Some(0)));
+    assert!(h.widget(tr("manufacture.found_changed")).is_some());
+    // Round the outside none of them is cut, and there is nothing to say of them.
+    contour_form(&mut h).side = 0;
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.found_changed")).is_none());
 }
 
 #[test]

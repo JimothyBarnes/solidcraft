@@ -492,6 +492,11 @@ struct Worked<T> {
     asked: Option<u64>,
     /// [`Worked::get`]'s number: the key it last came out different for.
     number: u64,
+    /// [`Worked::find`]'s list as it last was, while there is none (the bodies are hidden, say).
+    last: Option<T>,
+    /// Whether that list changed with nothing else asked for: what is picked in it may be
+    /// something else now.
+    changed: bool,
     result: Result<T, String>,
     /// The number of the tool it was last worked out with, for an operation's form.
     tool: Option<u64>,
@@ -499,7 +504,7 @@ struct Worked<T> {
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, asked: None, number: 0, result: Err(String::new()), tool: None }
+        Worked { key: None, asked: None, number: 0, last: None, changed: false, result: Err(String::new()), tool: None }
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
@@ -520,7 +525,8 @@ impl<T> Worked<T> {
     /// [`Worked::refresh`] for a list of things found on the model, which what is picked in a form
     /// are places in. The design's revision also goes up when only the selection or what is shown
     /// changes (`Session::refresh_display`): the same list, found for the same design and
-    /// parameters, is the list there was. Its number stays, and so does what is picked in it.
+    /// parameters, is the list there was, also when for a while there was none. Its number stays,
+    /// and so does what is picked in it. Whether there is another list.
     fn find(&mut self, app: &SolveApp, params: &Value, make: impl FnOnce() -> Result<T, String>) -> bool
     where
         T: PartialEq,
@@ -529,13 +535,26 @@ impl<T> Worked<T> {
         if self.key == Some(key) {
             return false;
         }
-        let found = make();
         self.key = Some(key);
-        if self.asked == Some(asked) && self.result == found {
-            return false;
+        let found = make();
+        if self.asked != Some(asked) {
+            (self.asked, self.number, self.last, self.changed) = (Some(asked), key, None, false);
+            self.result = found;
+            return true;
         }
-        (self.asked, self.number, self.result) = (Some(asked), key, found);
-        true
+        let before = std::mem::replace(&mut self.result, found).ok().or_else(|| self.last.take());
+        match &self.result {
+            Err(_) => {
+                self.last = before;
+                false
+            }
+            Ok(list) if before.as_ref() == Some(list) => false,
+            Ok(_) => {
+                self.changed |= before.is_some();
+                self.number = key;
+                true
+            }
+        }
     }
 
     /// `params` of the open design as a number, and with the design's revision as another.
@@ -556,6 +575,14 @@ impl<T> Worked<T> {
 
     fn trouble(&self) -> Option<&str> {
         self.result.as_ref().err().map(String::as_str)
+    }
+}
+
+/// Says that what is `found` on the model changed under the open form, which may have let go of
+/// what was picked, or have something else picked in its place.
+fn found_changed<T>(ui: &mut egui::Ui, found: &Worked<T>) {
+    if found.changed {
+        ui_kit::status_line(ui, tr("manufacture.found_changed"), ui_kit::StatusTone::Warning);
     }
 }
 
@@ -2033,7 +2060,7 @@ impl DrillForm {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
-            if self.group >= self.groups().len() {
+            if self.found.get().is_some() && self.group >= self.groups().len() {
                 self.group = 0;
             }
             if self.geometry == HOLES_PICKED {
@@ -2338,6 +2365,10 @@ impl DrillForm {
                 }
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
+                }
+                // Points picked are drilled where they are, whatever is found.
+                if self.geometry != POINTS_PICKED {
+                    found_changed(ui, &self.found);
                 }
                 refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
             });
