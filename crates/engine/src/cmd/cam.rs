@@ -2198,8 +2198,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             name: t.name.clone(),
             diameter: t.geometry.diameter,
             // To Drill a thread mill is a tool like any other, and only a tap has a pitch to cut at.
-            pitch: pitch(t)
-                .or((t.kind == solidcraft_cam::ToolKind::ThreadMill && operation != "drill").then_some(t.geometry.thread_pitch)),
+            pitch: pitch(t).or((t.kind == solidcraft_cam::ToolKind::ThreadMill && operation != "drill").then_some(t.geometry.thread_pitch)),
             reams: t.kind == solidcraft_cam::ToolKind::Reamer,
             rpm: t.overrides.rpm,
             fed: !t.cutting_data.is_empty() || t.overrides.feed.is_some() || t.kind == solidcraft_cam::ToolKind::Tap,
