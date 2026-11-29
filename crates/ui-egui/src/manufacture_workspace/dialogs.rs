@@ -302,7 +302,8 @@ fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, step: f6
     // or when Tab goes through it, which counts as a change. One worked out from another field can
     // be past the limit, if only while that one is being typed (a feed a tooth at the 1 rev/min
     // that 12000 starts with). The command refuses one that is too much.
-    let response = ui_kit::number_field(ui, &mut shown, 0.0..=(most * per).max(shown), step, suffix);
+    let most = (most * per).max(before);
+    let response = ui_kit::number_field(ui, &mut shown, 0.0..=most, step, suffix);
     let typed = response.changed() && (shown - before).abs() > WORDED * step;
     if typed {
         *held = shown / per;
