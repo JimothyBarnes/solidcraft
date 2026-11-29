@@ -2137,6 +2137,8 @@ pub struct ToolChoice {
     pub name: String,
     /// Its cutting diameter, mm.
     pub diameter: f64,
+    /// Its flutes, 1 or more: the teeth its feed a tooth is for.
+    pub flutes: u32,
     /// Its thread's pitch, mm, when it is a tap (it cuts holes with the tap cycle at this pitch)
     /// or a thread mill.
     pub pitch: Option<f64>,
@@ -2197,6 +2199,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             number: t.number,
             name: t.name.clone(),
             diameter: t.geometry.diameter,
+            flutes: t.flutes.max(1),
             // To Drill a thread mill is a tool like any other, and only a tap has a pitch to cut at.
             pitch: pitch(t).or((t.kind == solidcraft_cam::ToolKind::ThreadMill && operation != "drill").then_some(t.geometry.thread_pitch)),
             reams: t.kind == solidcraft_cam::ToolKind::Reamer,

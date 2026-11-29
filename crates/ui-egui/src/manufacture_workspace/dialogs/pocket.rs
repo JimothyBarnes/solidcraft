@@ -75,6 +75,8 @@ pub(crate) struct PocketForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<super::HeldFeed>,
     /// The pocketing these parameters would make.
     pub(super) worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -127,6 +129,7 @@ impl PocketForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -244,7 +247,7 @@ impl PocketForm {
         set_or_clear(&mut pocket, "finish", (self.finish > 0.0).then_some(self.finish));
         set_or_clear(&mut pocket, "rest", (self.rest > 0.0).then_some(self.rest));
         set_or_clear(&mut pocket, "rpm", self.typed_rpm.then_some(self.rpm));
-        set_or_clear(&mut pocket, "feed", self.typed_feed.then_some(self.feed));
+        set_or_clear(&mut pocket, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
         super::with_heights(
             &self.heights,
             json!({
@@ -284,21 +287,25 @@ impl PocketForm {
         self.leave = self.leave.max(0.0);
         self.finish = self.finish.max(0.0);
         self.rest = self.rest.max(0.0);
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.pocket", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.pocket", &params)) {
+                return;
             }
-            if !self.typed_feed {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
             }
         }
     }
@@ -515,7 +522,8 @@ impl PocketForm {
                     ui_kit::text(ui, tr("manufacture.pocket_rest_note"), ui_kit::Text::Note("manufacture_pocket_rest_note"));
                 }
                 self.heights.show(ui, units, decimals);
-                let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                let (rpm, feed) =
+                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
                 if let Some((levels, rings)) = &worked_out {

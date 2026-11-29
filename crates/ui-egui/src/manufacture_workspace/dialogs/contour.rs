@@ -147,6 +147,8 @@ pub(crate) struct ContourForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<super::HeldFeed>,
     /// Where the setup sits on the model: the part's bottom is read from it. (Boxed: it is the
     /// largest thing here, and the form is one of several kept in one enum.)
     placed: Worked<Box<Placement>>,
@@ -225,6 +227,7 @@ impl ContourForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             placed: Worked::new(),
             worked: Worked::new(),
             drawn_setup: None,
@@ -461,7 +464,7 @@ impl ContourForm {
             kept.remove("tabs");
         }
         set_or_clear(&mut contour, "rpm", self.typed_rpm.then_some(self.rpm));
-        set_or_clear(&mut contour, "feed", self.typed_feed.then_some(self.feed));
+        set_or_clear(&mut contour, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
         super::with_heights(
             &self.heights,
             json!({
@@ -523,22 +526,26 @@ impl ContourForm {
         }
         self.passes = self.passes.clamp(1, MOST_PASSES);
         (self.leave, self.lead) = (self.leave.max(0.0), self.lead.max(0.0));
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.contour", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            self.kept_along = preview.numbers.get("along").and_then(Value::as_bool) == Some(true);
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.contour", &params)) {
+                return;
             }
-            if !self.typed_feed {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                self.kept_along = preview.numbers.get("along").and_then(Value::as_bool) == Some(true);
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
             }
         }
     }
@@ -763,7 +770,8 @@ impl ContourForm {
                     }
                 }
                 self.heights.show(ui, units, decimals);
-                let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                let (rpm, feed) =
+                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
                 if let Some(levels) = &levels {

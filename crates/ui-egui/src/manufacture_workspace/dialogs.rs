@@ -241,8 +241,11 @@ fn machine_labels() -> Vec<String> {
 const PROGRAM_EXTENSIONS: [&str; 4] = ["nc", "tap", "gcode", "txt"];
 /// The fastest spindle and feed a field takes; the commands have the last word.
 const MAX_RPM: f64 = 1_000_000.0;
-/// A speed or feed is worded to two decimals: how far that can be from the number itself.
+/// A field stepping by 1 words its number to two decimals (by 0.001, to five): how far that can
+/// be from the number itself, for each 1 of the step.
 const WORDED: f64 = 0.0051;
+/// The largest feed a tooth or a revolution a field takes, mm.
+const MAX_EACH: f64 = 100.0;
 /// What a tool's one set of settings is kept under, where the format has a material's name: it is
 /// shown nowhere, and they are used whatever the stock is.
 const ANY_MATERIAL: &str = "any";
@@ -288,15 +291,15 @@ fn plain_length(mm: f64, units: &str) -> String {
 /// hair off never rewrites what is being typed (as `ui_kit::angle_field` does for radians).
 /// Whether a number was typed or dragged: going through the field with Tab gives its number back
 /// as it is worded, without its last digits, which changes nothing and types nothing.
-fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, suffix: &str) -> bool {
+fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, step: f64, suffix: &str) -> bool {
     let memory = ui.next_auto_id().with("manufacture_scaled_field");
     let mut shown = *held * per;
     if let Some(last) = ui.data(|d| d.get_temp::<f64>(memory)).filter(|last| (last - shown).abs() <= 1e-9 * last.abs().max(1.0)) {
         shown = last;
     }
     let before = shown;
-    let response = ui_kit::number_field(ui, &mut shown, 0.0..=most * per, 1.0, suffix);
-    let typed = response.changed() && (shown - before).abs() > WORDED;
+    let response = ui_kit::number_field(ui, &mut shown, 0.0..=most * per, step, suffix);
+    let typed = response.changed() && (shown - before).abs() > WORDED * step;
     if typed {
         *held = shown / per;
         ui.data_mut(|d| d.insert_temp(memory, shown));
@@ -307,12 +310,23 @@ fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, suffix: 
 /// A feed held in mm/min, typed in the unit shown, a minute.
 fn feed_field(ui: &mut egui::Ui, feed: &mut f64, units: &str) -> bool {
     let (per, unit) = unit_scale(units);
-    scaled_field(ui, feed, per, MAX_FEED, &format!(" {unit}/min"))
+    scaled_field(ui, feed, per, MAX_FEED, 1.0, &format!(" {unit}/min"))
+}
+
+/// A feed held in mm a tooth or (`turn`) a revolution, typed in the unit shown.
+fn each_field(ui: &mut egui::Ui, each: &mut f64, units: &str, turn: bool) -> bool {
+    let (per, unit) = unit_scale(units);
+    let step = if imperial(units) { 0.0001 } else { 0.001 };
+    scaled_field(ui, each, per, MAX_EACH, step, &format!(" {unit}{}", if turn { "/rev" } else { "" }))
 }
 
 /// A surface speed held in m/min, typed in feet a minute where the design is in inches or feet.
 fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool {
-    if imperial(units) { scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, " ft/min") } else { scaled_field(ui, speed, 1.0, 10_000.0, " m/min") }
+    if imperial(units) {
+        scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, 1.0, " ft/min")
+    } else {
+        scaled_field(ui, speed, 1.0, 10_000.0, 1.0, " m/min")
+    }
 }
 
 /// The speed and feed an operation's form shows while it can't be worked out (nothing picked yet, a
@@ -345,11 +359,67 @@ fn narrower(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ord
     a.1.diameter.total_cmp(&b.1.diameter).then_with(|| preferred(b, a))
 }
 
-/// An operation's spindle speed and cutting feed rows; whether each was typed just now.
-fn speed_and_feed(ui: &mut egui::Ui, rpm: &mut f64, feed: &mut f64, units: &str) -> (bool, bool) {
-    let rpm = ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed();
-    let feed = ui_kit::row(ui, tr("manufacture.face_feed"), |ui| feed_field(ui, feed, units));
-    (rpm, feed)
+/// A feed typed for each tooth (for Drill, each revolution): it is held when the speed or the tool
+/// changes, and the feed a minute follows (decision 0045 of the CAM work).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HeldFeed {
+    /// mm a tooth (a revolution).
+    each: f64,
+    /// The teeth (revolutions) a minute the feed a minute is for: 0 while there is no speed.
+    a_minute: f64,
+}
+
+impl HeldFeed {
+    /// Brings the feed a minute to `a_minute` teeth (revolutions). It stays as it is, to the last
+    /// digit, while they are the same, and where no feed is held.
+    fn follow(held: &mut Option<HeldFeed>, feed: &mut f64, a_minute: f64) {
+        if let Some(held) = held
+            && held.a_minute != a_minute
+        {
+            held.a_minute = a_minute;
+            *feed = held.each * a_minute;
+        }
+    }
+}
+
+/// The flutes of the tool chosen, 1 while there is none.
+fn flutes(tools: &[ToolChoice], tool: usize) -> f64 {
+    tools.get(tool).map_or(1.0, |tool| f64::from(tool.flutes.max(1)))
+}
+
+/// The feed a minute an operation is given: the one typed, or none. One typed for each tooth is
+/// none while there is no speed to make a feed a minute of it.
+fn given_feed(typed: bool, held: Option<HeldFeed>, feed: f64) -> Option<f64> {
+    (typed && held.is_none_or(|held| held.a_minute > 0.0)).then_some(feed)
+}
+
+/// An operation's spindle speed and feed rows; whether the speed and the feed were typed just now.
+/// With the tool's `flutes` the feed is shown a minute and a tooth, each following the other, and
+/// without (Drill) a revolution alone. The one typed last is held (decision 0045 of the CAM work).
+fn speed_and_feed(
+    ui: &mut egui::Ui,
+    rpm: &mut f64,
+    (feed, held): (&mut f64, &mut Option<HeldFeed>),
+    flutes: Option<f64>,
+    units: &str,
+) -> (bool, bool) {
+    let speed = ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed();
+    let a_minute = *rpm * flutes.unwrap_or(1.0);
+    HeldFeed::follow(held, feed, a_minute);
+    let mut typed = false;
+    if flutes.is_some() && ui_kit::row(ui, tr("manufacture.face_feed"), |ui| feed_field(ui, feed, units)) {
+        (*held, typed) = (None, true);
+    }
+    let mut each = match held {
+        Some(held) => held.each,
+        None if a_minute > 0.0 => *feed / a_minute,
+        None => 0.0,
+    };
+    let label = tr(if flutes.is_some() { "manufacture.tool_chip_load" } else { "manufacture.feed_per_rev" });
+    if ui_kit::row(ui, label, |ui| each_field(ui, &mut each, units, flutes.is_none())) {
+        (*held, *feed, typed) = (Some(HeldFeed { each, a_minute }), each * a_minute, true);
+    }
+    (speed, typed)
 }
 
 /// Sets a number an operation keeps, or takes it out so the command's own default applies.
@@ -1219,6 +1289,8 @@ pub(crate) struct FaceForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<HeldFeed>,
     /// The facing these parameters would make.
     worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -1279,6 +1351,7 @@ impl FaceForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -1331,7 +1404,7 @@ impl FaceForm {
         set_or_clear(&mut face, "stepover", self.typed_stepover.then_some(self.stepover));
         set_or_clear(&mut face, "stepdown", self.multiple_depths.then_some(self.stepdown));
         set_or_clear(&mut face, "rpm", self.typed_rpm.then_some(self.rpm));
-        set_or_clear(&mut face, "feed", self.typed_feed.then_some(self.feed));
+        set_or_clear(&mut face, "feed", given_feed(self.typed_feed, self.feed_held, self.feed));
         with_heights(
             &self.heights,
             json!({
@@ -1348,21 +1421,25 @@ impl FaceForm {
         if !self.typed_stepover {
             self.stepover = self.tools.get(self.tool).map_or(self.stepover, |t| 0.7 * t.diameter);
         }
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.face", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * flutes(&self.tools, self.tool));
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.face", &params)) {
+                return;
             }
-            if !self.typed_feed {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
             }
         }
     }
@@ -1442,7 +1519,8 @@ impl FaceForm {
                     ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals));
                 }
                 self.heights.show(ui, units, decimals);
-                let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                let (rpm, feed) =
+                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
                 if let Some(time) = &time {
@@ -1549,6 +1627,8 @@ pub(crate) struct DrillForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<HeldFeed>,
     /// The drilling these parameters would make.
     worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -1600,6 +1680,7 @@ impl DrillForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -1757,7 +1838,7 @@ impl DrillForm {
         };
         set_or_clear(&mut drill, "rpm", self.typed_rpm.then_some(self.rpm));
         // A tap's feed is its pitch times its speed: never typed.
-        set_or_clear(&mut drill, "feed", (self.typed_feed && self.tap().is_none()).then_some(self.feed));
+        set_or_clear(&mut drill, "feed", given_feed(self.typed_feed && self.tap().is_none(), self.feed_held, self.feed));
         with_heights(
             &self.heights,
             json!({
@@ -1819,21 +1900,30 @@ impl DrillForm {
                 self.cycle = 0;
             }
         }
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.drill", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm);
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.drill", &params)) {
+                return;
             }
-            if !self.typed_feed || self.tap().is_some() {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                // A tap's feed is its pitch's, and not the one typed for a drill.
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
+                // Drilling holds its feed a revolution, also one an operation was kept with.
+                if self.typed_feed && self.feed_held.is_none() && self.rpm > 0.0 {
+                    self.feed_held = Some(HeldFeed { each: self.feed / self.rpm, a_minute: self.rpm });
+                }
             }
         }
     }
@@ -2052,12 +2142,13 @@ impl DrillForm {
                         ui_kit::number_field(ui, &mut self.rpm, 0.0..=MAX_RPM, 10.0, " rpm")
                     })
                     .changed();
-                    let (per, unit) = unit_scale(units);
-                    ui_kit::value_row(ui, tr("manufacture.face_feed"), &format!("{:.2} {unit}/min", self.feed * per));
+                    let (_, unit) = unit_scale(units);
+                    let pitch = format!("{} {unit}/rev", length_number(tap.unwrap_or(0.0), units, decimals));
+                    ui_kit::value_row(ui, tr("manufacture.feed_per_rev"), &pitch);
                     ui_kit::text(ui, tr("manufacture.drill_tap_feed"), ui_kit::Text::Note("manufacture_drill_tap_feed"));
                 } else {
                     self.heights.show(ui, units, decimals);
-                    let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                    let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), None, units);
                     self.typed_rpm |= rpm;
                     self.typed_feed |= feed;
                 }

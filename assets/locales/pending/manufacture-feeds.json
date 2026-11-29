@@ -1,0 +1,26 @@
+{
+  "en": {
+    "manufacture.feed_per_rev": "Feed per revolution"
+  },
+  "ar": {
+    "manufacture.feed_per_rev": "التغذية لكل دورة"
+  },
+  "he": {
+    "manufacture.feed_per_rev": "קידמה לסיבוב"
+  },
+  "ja": {
+    "manufacture.feed_per_rev": "1回転あたりの送り"
+  },
+  "vi": {
+    "manufacture.feed_per_rev": "Lượng chạy dao mỗi vòng"
+  },
+  "zh": {
+    "manufacture.feed_per_rev": "每转进给"
+  },
+  "de": {
+    "manufacture.feed_per_rev": "Vorschub pro Umdrehung"
+  },
+  "ko": {
+    "manufacture.feed_per_rev": "회전당 이송"
+  }
+}
