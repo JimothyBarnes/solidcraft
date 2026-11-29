@@ -823,6 +823,59 @@ fn faced(h: &mut Harness) {
 }
 
 #[test]
+fn the_browsers_eyes_show_and_hide_toolpaths_and_nothing_else() {
+    let mut h = harness();
+    faced(&mut h);
+    let eye = |h: &mut Harness, row: &str| {
+        h.step(&json!({"click": {"handle": format!("eye:{row}")}})).unwrap_or_else(|e| panic!("{row}: {e}"));
+        h.frames(3);
+    };
+    let lines = |h: &Harness| scene::counts(&h.app).2;
+    let (before, kept) = (h.app.session.revision, data(&mut h));
+    assert_eq!(lines(&h), 11);
+    // The facing's eye hides its toolpath, and shows it again.
+    eye(&mut h, "Face 1 (T1)");
+    assert_eq!(lines(&h), 0);
+    eye(&mut h, "Face 1 (T1)");
+    assert_eq!(lines(&h), 11);
+    // The setup's hides them all; one shown of them turns it on again, and it then hides them all.
+    h.app.run("cam.op.duplicate", json!({"id": "op-1"})).unwrap();
+    h.frames(3);
+    let both = lines(&h);
+    assert!(both > 11, "{both}");
+    eye(&mut h, "Setup 1 (G54)");
+    assert_eq!(lines(&h), 0);
+    eye(&mut h, "Face 1 (T1)");
+    assert_eq!(lines(&h), 11);
+    eye(&mut h, "Setup 1 (G54)");
+    assert_eq!(lines(&h), 0);
+    // It is only the picture: the program still has both, and the design is as it was.
+    let posted = h.app.run("cam.post", json!({"setup": "setup-1", "post": "haas_mill"})).unwrap();
+    assert!(posted["text"].as_str().is_some_and(|text| text.matches("(FACE 1").count() == 2), "{}", posted["text"]);
+    h.app.run("cam.op.delete", json!({"id": "op-2"})).unwrap();
+    assert_eq!(data(&mut h)["setups"], kept["setups"]);
+    assert!(h.app.session.revision > before);
+    // An operation out of the program has no toolpath drawn, so it has no eye, nor has its setup.
+    eye(&mut h, "Setup 1 (G54)");
+    assert_eq!(lines(&h), 11);
+    h.app.run("cam.op.edit", json!({"id": "op-1", "suppressed": true})).unwrap();
+    h.frames(3);
+    for row in ["Face 1 (T1)", "Setup 1 (G54)"] {
+        assert!(h.step(&json!({"click": {"handle": format!("eye:{row}")}})).is_err(), "{row}");
+    }
+    // One made after a hidden one is deleted shows, whatever its id.
+    h.app.run("cam.op.edit", json!({"id": "op-1", "suppressed": false})).unwrap();
+    h.frames(3);
+    eye(&mut h, "Face 1 (T1)");
+    assert_eq!(lines(&h), 0);
+    h.app.run("cam.op.delete", json!({"id": "op-1"})).unwrap();
+    h.frames(3);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    h.frames(3);
+    assert_eq!(lines(&h), 11);
+}
+
+#[test]
 fn the_browser_edits_and_deletes_what_its_rows_stand_for() {
     let mut h = harness();
     faced(&mut h);

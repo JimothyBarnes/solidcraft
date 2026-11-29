@@ -56,6 +56,21 @@ pub(crate) fn units_preference(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Whether the viewport draws the toolpath of the operation `id` of the open design.
+pub(crate) fn toolpath_visible(app: &SolveApp, id: &str) -> bool {
+    !app.manufacture_workspace.hidden_toolpaths.contains(&(app.session.uid, id.to_string()))
+}
+
+/// Draws the toolpath of the operation `id` of the open design, or leaves it out.
+pub(crate) fn show_toolpath(app: &mut SolveApp, id: &str, visible: bool) {
+    let key = (app.session.uid, id.to_string());
+    if visible {
+        app.manufacture_workspace.hidden_toolpaths.remove(&key);
+    } else {
+        app.manufacture_workspace.hidden_toolpaths.insert(key);
+    }
+}
+
 /// How the workspace menu shows Manufacture.
 pub(crate) const STYLE: crate::ui_kit::WorkspaceStyle = crate::ui_kit::WorkspaceStyle {
     slug: "manufacture",
@@ -82,6 +97,10 @@ pub struct State {
     previous_tab: Option<String>,
     /// The setup the viewport draws, by id; the design's first when `None` or gone.
     pub(crate) active_setup: Option<String>,
+    /// The operations whose toolpaths the viewport leaves out, each with the open design it is in
+    /// (`Session::uid`): what the browser's eyes hide. Only the picture: it is not kept in the
+    /// design, and the simulation and the program have every operation.
+    hidden_toolpaths: std::collections::BTreeSet<(u64, String)>,
     /// What the viewport draws of it, kept until the design changes.
     pub(crate) scene: std::sync::Mutex<scene::Cache>,
     /// The open form (Add Tool, Import Tools, New Setup, Face, Drill, Post Process), if any.

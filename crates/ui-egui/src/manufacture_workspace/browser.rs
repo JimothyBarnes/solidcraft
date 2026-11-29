@@ -2,7 +2,8 @@
 //! its tools, read from the design's Manufacture data. It only reads; every change is a `cam.*`
 //! command. A row's menu has Edit (its form, also a double click) and Delete (its command); an
 //! operation's has a copy, out of the program and back in, and earlier and later in its setup's
-//! order as well.
+//! order as well. The eyes of the active setup and its operations, whose toolpaths are the ones
+//! drawn, show and hide those: only the picture, not what is simulated or posted.
 use egui::Id;
 use serde_json::{Value, json};
 use solidcraft_theme::Tokens;
@@ -46,6 +47,14 @@ fn operation_menu(id: &str, suppressed: bool, place: usize, count: usize, duplic
     ]
 }
 
+/// What a click on the row's eye, or a drag over it, sets it to.
+fn eye_set(events: &[Event]) -> Option<bool> {
+    events.iter().rev().find_map(|event| match event {
+        Event::Eye { visible, .. } => Some(*visible),
+        _ => None,
+    })
+}
+
 /// Notes what a row's events ask of the thing the row stands for.
 fn asked(events: Vec<Event>, target: impl Fn() -> Target, asks: &mut Vec<Ask>) {
     for event in events {
@@ -82,17 +91,29 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         .find(|s| app.manufacture_workspace.active_setup.as_deref() == Some(s.id.as_str()))
         .or(data.setups.first())
         .map(|s| s.id.clone());
+    // An operation that is gone is not hidden: one made later can have its id.
+    let uid = app.session.uid;
+    let kept = |id: &String| data.setups.iter().flat_map(|s| &s.operations).any(|op| op.id == *id);
+    app.manufacture_workspace.hidden_toolpaths.retain(|(design, id)| *design != uid || kept(id));
+    let mut eyes: Vec<(String, bool)> = Vec::new();
     let mut asks = Vec::new();
     let duplicate = app.tr("manufacture.duplicate").to_string();
     for setup in &data.setups {
         let key = format!("manufacture:browser:setup:{}", setup.id);
         let label = format!("{} (G{})", setup.name, 53 + u32::from(setup.work_offset));
         let is_active = active.as_deref() == Some(setup.id.as_str());
-        let item = Row { icon: "cam_setup", label: &label, name: true, radio: Some(is_active), ..Row::default() };
+        // The active setup's toolpaths are the ones drawn. Its eye is on while any of them shows,
+        // and sets them all; one out of the program has none.
+        let drawn: Vec<&str> = setup.operations.iter().filter(|op| is_active && !op.suppressed).map(|op| op.id.as_str()).collect();
+        let eye = (!drawn.is_empty()).then(|| drawn.iter().any(|id| super::toolpath_visible(app, id)));
+        let item = Row { icon: "cam_setup", label: &label, name: true, radio: Some(is_active), eye, ..Row::default() };
         let entries = || menu("cam.setup.delete", json!({"id": setup.id}));
         let (open, events) = branch(app, rows, &key, item, true, NodeMenu::Items(&entries));
         if events.iter().any(|event| matches!(event, Event::Activate(_))) {
             app.manufacture_workspace.active_setup = Some(setup.id.clone());
+        }
+        if let Some(visible) = eye_set(&events) {
+            eyes.extend(drawn.iter().map(|id| (id.to_string(), visible)));
         }
         asked(events, || Target::Setup(setup.id.clone()), &mut asks);
         if is_active && let Some(why) = super::scene::trouble(app) {
@@ -104,8 +125,13 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                 let label = format!("{} (T{})", op.name, op.tool);
                 let entries = || operation_menu(&op.id, op.suppressed, place, setup.operations.len(), &duplicate);
                 // An operation left out of the program is listed faintly.
-                let item = Row { depth: 1, icon: operation_icon(&op.operation), label: &label, name: true, dim: op.suppressed, ..Row::default() };
+                let eye = drawn.contains(&op.id.as_str()).then(|| super::toolpath_visible(app, &op.id));
+                let item =
+                    Row { depth: 1, icon: operation_icon(&op.operation), label: &label, name: true, dim: op.suppressed, eye, ..Row::default() };
                 let out = row(rows, &key, item, NodeMenu::Items(&entries));
+                if let Some(visible) = eye_set(&out.events) {
+                    eyes.push((op.id.clone(), visible));
+                }
                 asked(out.events, || Target::Operation(op.id.clone()), &mut asks);
                 // An operation whose toolpath can't be worked out says why, where it is listed.
                 if is_active && let Some(why) = super::scene::operation_trouble(app, &op.id) {
@@ -128,6 +154,9 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         }
     }
     rows.ui().add_space(t.space_4);
+    for (id, visible) in eyes {
+        super::show_toolpath(app, &id, visible);
+    }
     for ask in asks {
         match ask {
             Ask::Edit(target) => super::dialogs::edit(app, &target),

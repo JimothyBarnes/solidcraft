@@ -53,6 +53,7 @@ pub(crate) fn key(app: &SolveApp) -> u64 {
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.manufacture_workspace.active_setup.hash(&mut h);
+    app.manufacture_workspace.hidden_toolpaths.hash(&mut h);
     form(app).map(|(key, _)| key).hash(&mut h);
     h.finish().max(1)
 }
@@ -124,6 +125,10 @@ pub(crate) fn draw(app: &SolveApp, sc: &mut GpuScene) {
             placed(sc, &view.placement, simulated.is_none());
             // The stock as it is left is the picture of the toolpaths: they are not drawn over it.
             for operation in view.operations.iter().filter(|operation| Some(operation.id.as_str()) != changing && simulated.is_none()) {
+                // Its eye in the browser is off.
+                if !super::toolpath_visible(app, &operation.id) {
+                    continue;
+                }
                 if let Ok(pieces) = &operation.pieces {
                     toolpath(sc, &view.placement, pieces, &mut left);
                 }
