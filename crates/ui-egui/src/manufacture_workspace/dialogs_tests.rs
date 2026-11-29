@@ -534,6 +534,17 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
         let form = face_form(&mut h);
         assert!(form.worked.get().is_none() && (form.rpm, form.typed_rpm) == (rpm, false), "T{}: {}", tool + 1, form.rpm);
     }
+    // Nor is the feed of a tool that has one left there for a tool that has none.
+    add_mill(&mut h, true);
+    press(&mut h, "Cancel");
+    ribbon(&mut h, "cam.op.face");
+    face_form(&mut h).tool = 2;
+    h.frames(3);
+    assert!(face_form(&mut h).worked.get().is_some() && face_form(&mut h).feed > 0.0);
+    face_form(&mut h).tool = 0;
+    h.frames(3);
+    let form = face_form(&mut h);
+    assert!(form.worked.get().is_none() && (form.rpm, form.feed) == (5000.0, 0.0), "{} {}", form.rpm, form.feed);
     // A feed typed is all it waits for; the speed is the tool's still, and not the operation's.
     let form = face_form(&mut h);
     (form.feed, form.typed_feed) = (600.0, true);
@@ -552,6 +563,48 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
     let tool = form.params("mm")["tool"].clone();
     assert!(tool["overrides"]["rpm"].is_null());
     assert_eq!((&tool["cutting_data"][0]["surface_speed"], &tool["cutting_data"][0]["chip_load"]), (&json!(200.0), &json!(0.05)));
+}
+
+#[test]
+fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_first() {
+    let tool = |diameter: f64, drills: bool, fed: bool| ToolChoice {
+        number: 1,
+        name: String::new(),
+        diameter,
+        pitch: None,
+        reams: false,
+        rpm: None,
+        fed,
+        drills,
+    };
+    // Four as wide, the drill with no feed of its own; one wider and one narrower.
+    let tools = [
+        tool(6.0, false, false),
+        tool(6.0, false, true),
+        tool(6.0, false, true),
+        tool(6.0, true, false),
+        tool(8.0, false, false),
+        tool(4.0, false, false),
+    ];
+    let of = |places: &[usize]| places.iter().map(|&at| (at, &tools[at])).collect::<Vec<_>>();
+    for (places, first) in [(&[0, 1, 2, 3][..], 3), (&[0, 1, 2], 1), (&[2, 1, 0], 1), (&[0], 0)] {
+        assert_eq!(of(places).into_iter().max_by(wider).map(|(at, _)| at), Some(first), "{places:?}");
+        assert_eq!(of(places).into_iter().min_by(narrower).map(|(at, _)| at), Some(first), "{places:?}");
+    }
+    // The width comes first.
+    assert_eq!(of(&[0, 1, 2, 3, 4, 5]).into_iter().max_by(wider).map(|(at, _)| at), Some(4));
+    assert_eq!(of(&[0, 1, 2, 3, 4, 5]).into_iter().min_by(narrower).map(|(at, _)| at), Some(5));
+
+    // Drill, for holes of 6: the drill, and neither of the end mills as wide listed round it.
+    let mut h = harness();
+    holed(&mut h);
+    for kind in ["flat_end_mill", "drill", "flat_end_mill"] {
+        add_tool(&mut h, kind, 6.0);
+    }
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let form = drill_form(&mut h);
+    assert_eq!((form.tools.len(), form.tool, form.tools[form.tool].drills), (3, 1, true));
 }
 
 #[test]

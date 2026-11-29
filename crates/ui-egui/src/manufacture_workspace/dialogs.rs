@@ -315,15 +315,37 @@ fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool 
     if imperial(units) { scaled_field(ui, speed, 1.0 / 0.3048, 10_000.0, " ft/min") } else { scaled_field(ui, speed, 1.0, 10_000.0, " m/min") }
 }
 
-/// The speed an operation's form shows, none typed, while it can't be worked out (no feed for the
-/// stock yet, nothing picked): the tool's own, when it has one. Else the one shown stays, unless
-/// it is the own speed of another tool, chosen before.
-fn speed_unworked(tools: &[ToolChoice], tool: usize, shown: f64) -> f64 {
-    match tools.get(tool).and_then(|tool| tool.rpm) {
+/// The speed and feed an operation's form shows while it can't be worked out (nothing picked yet, a
+/// tool with no feed), those not `typed` (speed, feed) of the ones `shown`. The speed is the
+/// tool's own, when it has one, and never the own speed of a tool chosen before. A feed stays only
+/// for a tool that has one of its own to come back to.
+fn unworked(tools: &[ToolChoice], tool: usize, typed: (bool, bool), shown: (f64, f64)) -> (f64, f64) {
+    let chosen = tools.get(tool);
+    let speed = match chosen.and_then(|tool| tool.rpm) {
         Some(own) => own,
-        None if tools.iter().any(|tool| tool.rpm == Some(shown)) => 0.0,
-        None => shown,
-    }
+        None if tools.iter().any(|tool| tool.rpm == Some(shown.0)) => 0.0,
+        None => shown.0,
+    };
+    let feed = if chosen.is_some_and(|tool| tool.fed) { shown.1 } else { 0.0 };
+    (if typed.0 { shown.0 } else { speed }, if typed.1 { shown.1 } else { feed })
+}
+
+/// Which of two tools as wide a form starts with, each with its place in the form's list: a drill
+/// (where the form makes holes) before another tool, one with a feed of its own before one
+/// without, then the one listed first. The greater is the one.
+fn preferred(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    let rank = |tool: &(usize, &ToolChoice)| (tool.1.drills, tool.1.fed, std::cmp::Reverse(tool.0));
+    rank(a).cmp(&rank(b))
+}
+
+/// For `max_by`: the widest tool, and of those as wide the [`preferred`] one.
+fn wider(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    a.1.diameter.total_cmp(&b.1.diameter).then_with(|| preferred(a, b))
+}
+
+/// For `min_by`: the narrowest tool, and of those as narrow the [`preferred`] one.
+fn narrower(a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)) -> std::cmp::Ordering {
+    a.1.diameter.total_cmp(&b.1.diameter).then_with(|| preferred(b, a))
 }
 
 /// An operation's spindle speed and cutting feed rows; whether each was typed just now.
@@ -1329,8 +1351,9 @@ impl FaceForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
@@ -1670,10 +1693,9 @@ impl DrillForm {
     /// reamer finishes a hole another tool has made, and whether a hole is to be tapped or
     /// reamed is not the model's to say.
     fn fitting_tool(&self, diameter: f64) -> usize {
-        let by_width = |a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)| a.1.diameter.total_cmp(&b.1.diameter);
         let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams);
-        let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(by_width);
-        fits.or(drills().min_by(by_width)).map_or(0, |(at, _)| at)
+        let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(wider);
+        fits.or(drills().min_by(narrower)).map_or(0, |(at, _)| at)
     }
 
     /// The pitch of the tool picked, when it is a tap.
@@ -1798,8 +1820,9 @@ impl DrillForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {

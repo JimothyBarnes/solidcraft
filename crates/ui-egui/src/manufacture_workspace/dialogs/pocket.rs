@@ -214,12 +214,11 @@ impl PocketForm {
     /// (through their necks, round their islands), so each is cleared whole; when none does, the
     /// widest that fits in them all; else the narrowest there is.
     fn fitting_tool(&self, pockets: &[&FoundPocket]) -> usize {
-        let by_width = |a: &(usize, &ToolChoice), b: &(usize, &ToolChoice)| a.1.diameter.total_cmp(&b.1.diameter);
-        let narrower = |than: f64| self.tools.iter().enumerate().filter(move |(_, tool)| tool.diameter < than - 1e-6).max_by(by_width);
+        let narrower = |than: f64| self.tools.iter().enumerate().filter(move |(_, tool)| tool.diameter < than - 1e-6).max_by(super::wider);
         let least = |of: fn(&FoundPocket) -> f64| pockets.iter().map(|pocket| of(pocket)).fold(f64::INFINITY, f64::min);
         narrower(least(|pocket| pocket.passes))
             .or(narrower(least(|pocket| pocket.widest)))
-            .or(self.tools.iter().enumerate().min_by(by_width))
+            .or(self.tools.iter().enumerate().min_by(super::narrower))
             .map_or(0, |(at, _)| at)
     }
 
@@ -290,8 +289,9 @@ impl PocketForm {
             return;
         }
         self.error = None;
-        if self.worked.result.is_err() && !self.typed_rpm {
-            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        if self.worked.result.is_err() {
+            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
