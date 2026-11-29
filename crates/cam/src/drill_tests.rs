@@ -199,12 +199,13 @@ fn feeds_given_or_derived_and_capped_are_said_so() {
     mill.cutting_data[0].chip_load = 0.05;
     let d = drilled(&op(vec![[0.0, 0.0]], 5.0), &mill).unwrap();
     assert!(close(d.feed, 0.5 * 0.15 * RPM), "{}", d.feed);
-    // No material on the setup and nothing typed in: the error says both ways out.
+    // The tool's numbers are used whatever the material; with none, the error says both ways out.
     let placement = placed();
-    let e = op(vec![[0.0, 0.0]], 5.0).toolpath(None, &drill10(), &placement, None).unwrap_err().to_string();
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
-    let e = op(vec![[0.0, 0.0]], 5.0).toolpath(None, &drill10(), &placement, Some("steel")).unwrap_err().to_string();
-    assert!(e.contains("no cutting data for 'steel'"), "{e}");
+    let of = |material: Option<&str>| op(vec![[0.0, 0.0]], 5.0).toolpath(None, &drill10(), &placement, material).unwrap();
+    assert!(of(None) == of(Some("aluminium")) && of(Some("steel")) == of(Some("aluminium")));
+    let plain = Tool { cutting_data: vec![], ..drill10() };
+    let e = op(vec![[0.0, 0.0]], 5.0).toolpath(None, &plain, &placement, None).unwrap_err().to_string();
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
 }
 
 #[test]

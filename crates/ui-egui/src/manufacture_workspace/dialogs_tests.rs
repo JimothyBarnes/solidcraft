@@ -131,17 +131,29 @@ fn post_form(h: &mut Harness) -> &mut PostForm {
 }
 
 /// The 20 mm, four-flute end mill of the engine's facing tests, made with Add Tool: 200 m/min and
-/// 0.05 mm a tooth in aluminium unless `material` is empty.
-fn add_mill(h: &mut Harness, material: &str) {
+/// 0.05 mm a tooth, or with no numbers of its own (a tool made by a command can have none).
+fn add_mill(h: &mut Harness, numbers: bool) {
     ribbon(h, "cam.tool.create");
     let form = tool_form(h);
     form.diameter = 20.0;
     form.flutes = 4;
     form.flute_length = 30.0;
     form.overall_length = 100.0;
-    form.material = material.into();
     press(h, "Create");
     assert_eq!(open(h), "none", "{:?}", h.app.status);
+    if !numbers {
+        let last = data(h)["tools"].as_array().and_then(|tools| tools.last()).and_then(|t| t["number"].as_u64()).unwrap();
+        without_numbers(h, last);
+    }
+}
+
+/// Takes the numbers from the design's tool `number`, but for a speed of its own.
+fn without_numbers(h: &mut Harness, number: u64) {
+    let tools = data(h)["tools"].clone();
+    let mut tool = tools.as_array().and_then(|tools| tools.iter().find(|t| t["number"] == json!(number))).cloned().unwrap();
+    tool["cutting_data"] = json!([]);
+    h.app.run("cam.tool.edit", json!({"number": number, "tool": tool})).unwrap();
+    h.frames(2);
 }
 
 #[test]
@@ -154,7 +166,7 @@ fn a_part_goes_from_a_tool_to_a_saved_program_through_the_forms() {
     assert_eq!((form.number, form.diameter, form.flutes), (1, 10.0, 3));
     press(&mut h, "Cancel");
     assert_eq!((open(&h), data(&mut h)["tools"].clone()), ("none", json!([])));
-    add_mill(&mut h, "aluminium");
+    add_mill(&mut h, true);
     let tool = data(&mut h)["tools"][0].clone();
     assert_eq!(
         (tool["number"].as_u64(), tool["name"].as_str(), tool["kind"].as_str()),
@@ -166,21 +178,12 @@ fn a_part_goes_from_a_tool_to_a_saved_program_through_the_forms() {
     );
     assert_eq!(
         tool["cutting_data"],
-        json!([{"material": "aluminium", "surface_speed": 200.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}])
+        json!([{"material": "any", "surface_speed": 200.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}])
     );
 
-    // New Setup takes the material the tool has data for, and draws the stock round the block
+    // New Setup draws the stock round the block
     // before the setup exists: six sides, twelve edges and the origin's three arms.
     ribbon(&mut h, "cam.setup.create");
-    assert_eq!(setup_form(&mut h).material, "aluminium");
-    assert!(!setup_form(&mut h).material_unknown());
-    // A material no tool has data for is pointed out while it is typed, and is still allowed.
-    setup_form(&mut h).material = "Aluminium ".into();
-    h.frames(3);
-    assert!(setup_form(&mut h).material_unknown() && h.widget(tr("manufacture.setup_material_unknown")).is_some());
-    setup_form(&mut h).material = " aluminium ".into();
-    h.frames(3);
-    assert!(!setup_form(&mut h).material_unknown() && h.widget(tr("manufacture.setup_material_unknown")).is_none());
     assert_eq!(scene::counts(&h.app), (12, 15, 0));
     assert!(h.widget("62.00 × 42.00 × 21.00 mm").is_some(), "1 mm over the 60 x 40 x 20 block on the sides and on top");
     assert!(h.widget(tr("manufacture.preview_note")).is_some(), "what is drawn is marked as a preview");
@@ -193,7 +196,7 @@ fn a_part_goes_from_a_tool_to_a_saved_program_through_the_forms() {
     press(&mut h, "Create");
     assert_eq!((open(&h), h.app.manufacture_workspace.active_setup.as_deref()), ("none", Some("setup-1")));
     let setup = data(&mut h)["setups"][0].clone();
-    assert_eq!((setup["name"].as_str(), setup["material"].as_str(), setup["work_offset"].as_u64()), (Some("Setup 1"), Some("aluminium"), Some(1)));
+    assert_eq!((setup["name"].as_str(), setup["material"].as_str(), setup["work_offset"].as_u64()), (Some("Setup 1"), None, Some(1)));
     assert_eq!(scene::counts(&h.app), (12, 15, 0));
 
     // Face shows the speed and feed the tool's data gives (200 m/min on 20 mm is 3183.1 rev/min,
@@ -293,12 +296,12 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     assert!(h.widget(tr("manufacture.no_tool_for_face")).is_some());
     press(&mut h, "Cancel");
     // A tool with no cutting data: Face has no speed or feed to show, and says the two ways out.
-    add_mill(&mut h, "");
+    add_mill(&mut h, false);
     ribbon(&mut h, "cam.op.face");
     let form = face_form(&mut h);
     assert_eq!((form.rpm, form.feed), (0.0, 0.0));
     let why = form.worked.trouble().unwrap_or_default().to_string();
-    assert!(why.contains("stock material") && why.contains("rpm and feed") && !why.starts_with("operation"), "{why:?}");
+    assert!(why.contains("give the tool its speed") && why.contains("rpm and feed") && !why.starts_with("operation"), "{why:?}");
     assert!(h.widget(&why).is_some());
     assert_eq!(scene::counts(&h.app), (12, 15, 0), "no toolpath to draw yet");
     press(&mut h, "Create");
@@ -336,10 +339,9 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
 fn what_is_not_typed_in_face_follows_the_tool() {
     let mut h = harness();
     block(&mut h);
-    add_mill(&mut h, "aluminium");
-    // A second tool: the form's own 10 mm, three-flute end mill, with the same cutting data.
+    add_mill(&mut h, true);
+    // A second tool: the form's own 10 mm, three-flute end mill, with the same numbers.
     ribbon(&mut h, "cam.tool.create");
-    tool_form(&mut h).material = "aluminium".into();
     press(&mut h, "Create");
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     ribbon(&mut h, "cam.op.face");
@@ -391,11 +393,14 @@ fn what_is_not_typed_in_face_follows_the_tool() {
 fn add_tool_writes_the_tool_each_kind_needs() {
     let mut h = harness();
     let form = ToolForm::new(&h.app);
-    // An end mill has no corner radius and no tip angle; no material typed, no cutting data.
+    // An end mill has no corner radius and no tip angle, and is kept with the numbers shown.
     let flat = form.params("mm")["tool"].clone();
     assert_eq!((flat["name"].as_str(), flat["kind"].as_str()), (Some("10 mm Flat end mill"), Some("flat_end_mill")));
     assert_eq!((flat["geometry"]["corner_radius"].as_f64(), flat["geometry"]["tip_angle"].as_f64()), (Some(0.0), Some(0.0)));
-    assert_eq!((flat["cutting_data"].clone(), flat["length_offset"].as_u64(), flat["diameter_offset"].as_u64()), (json!([]), Some(1), Some(1)));
+    assert_eq!(
+        (flat["cutting_data"].clone(), flat["length_offset"].as_u64(), flat["diameter_offset"].as_u64()),
+        (json!([{"material": "any", "surface_speed": 200.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}]), Some(1), Some(1))
+    );
     // 22 mm of flute and 10 more out of the holder.
     assert_eq!(flat["holder"], json!({"stick_out": 32.0, "segments": []}));
     let of = |kind: &str, change: &dyn Fn(&mut ToolForm)| {
@@ -424,17 +429,16 @@ fn add_tool_writes_the_tool_each_kind_needs() {
     assert!((chamfer["geometry"]["tip_angle"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
     assert_eq!((chamfer["name"].as_str(), chamfer["geometry"]["tip_diameter"].as_f64()), (Some("10 mm Chamfer mill"), Some(1.0)));
     assert_eq!(drill["geometry"]["tip_diameter"], json!(0.0));
-    // A name typed is kept; cutting data comes with a material.
+    // A name typed is kept, and so are the numbers.
     let named = of("flat_end_mill", &|f| {
         f.name = "  Rougher ".into();
-        f.material = " steel ".into();
         f.surface_speed = 120.0;
         f.chip_load = 0.04;
     });
     assert_eq!(named["name"], "Rougher");
     assert_eq!(
         named["cutting_data"],
-        json!([{"material": "steel", "surface_speed": 120.0, "chip_load": 0.04, "plunge_factor": 0.5, "ramp_factor": 0.5}])
+        json!([{"material": "any", "surface_speed": 120.0, "chip_load": 0.04, "plunge_factor": 0.5, "ramp_factor": 0.5}])
     );
     // Every kind offered is a tool the command takes as the form first shows it, at the next free number.
     for (i, (kind, _)) in KINDS.iter().enumerate() {
@@ -475,35 +479,50 @@ fn an_inch_design_is_shown_and_started_in_inches() {
 }
 
 #[test]
-fn a_tool_is_made_with_a_speed_of_its_own_and_pictured_beside_its_fields() {
+fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
+    use std::f64::consts::PI;
     let mut h = harness();
     ribbon(&mut h, "cam.tool.create");
-    // Until one is typed the speed shown is the surface speed's, 200 m/min on 10 mm, and follows
-    // the diameter; the tool keeps none.
-    assert_eq!((tool_form(&mut h).speed(), tool_form(&mut h).typed_rpm), (6366.0, false));
-    assert!(tool_form(&mut h).params("mm")["tool"]["overrides"]["rpm"].is_null());
-    assert!(h.widget(tr("manufacture.tool_rpm")).is_some() && h.widget(tr("manufacture.tool_rpm_note")).is_some());
+    // The speed and the surface speed are one number at the tool's diameter, and the one typed
+    // last is held: 200 m/min on 10 mm, then on 20; then 5000 rev/min on 10, then on 20.
+    let both = |h: &mut Harness| (tool_form(h).speed(), (tool_form(h).surface() * 1e6).round() / 1e6);
+    assert_eq!(both(&mut h), (6366.0, 200.0));
     tool_form(&mut h).diameter = 20.0;
-    assert_eq!(tool_form(&mut h).speed(), 3183.0);
-    tool_form(&mut h).diameter = 0.0;
-    assert_eq!(tool_form(&mut h).speed(), 0.0);
-    // The tool stands beside its fields, also while a size makes no tool.
-    h.frames(3);
-    let pictured = |h: &mut Harness| h.step(&json!({"move": {"handle": "manufacture:tool:picture"}})).is_ok();
-    assert!(pictured(&mut h));
-    let form = tool_form(&mut h);
-    (form.diameter, form.rpm, form.typed_rpm) = (10.0, 5000.0, true);
-    h.frames(3);
-    assert!(pictured(&mut h) && h.widget(tr("manufacture.tool_rpm_typed_note")).is_some());
+    assert_eq!(both(&mut h), (3183.0, 200.0));
+    tool_form(&mut h).set_speed(5000.0);
+    assert_eq!(both(&mut h), (5000.0, (100.0 * PI * 1e6).round() / 1e6));
+    tool_form(&mut h).diameter = 10.0;
+    assert_eq!(both(&mut h), (5000.0, (50.0 * PI * 1e6).round() / 1e6));
+    tool_form(&mut h).set_speed(0.0);
+    assert_eq!(both(&mut h), (6366.0, 200.0));
+    // The tool stands beside its fields, also while a size makes no tool; there is no material.
+    for diameter in [0.0, 10.0] {
+        tool_form(&mut h).diameter = diameter;
+        h.frames(3);
+        assert!(h.step(&json!({"move": {"handle": "manufacture:tool:picture"}})).is_ok(), "{diameter}");
+    }
+    assert!(h.widget(tr("manufacture.tool_rpm")).is_some() && h.widget(tr_label("Material")).is_none());
+    tool_form(&mut h).set_speed(5000.0);
     press(&mut h, "Create");
-    assert_eq!((open(&h), data(&mut h)["tools"][0]["overrides"].clone()), ("none", json!({"rpm": 5000.0, "feed": null})));
-    // An operation starts from it. With no cutting data a typed feed is all it needs.
+    let made = data(&mut h)["tools"][0].clone();
+    assert_eq!((open(&h), made["overrides"].clone()), ("none", json!({"rpm": 5000.0, "feed": null})));
+    assert!((made["cutting_data"][0]["surface_speed"].as_f64().unwrap() - 50.0 * PI).abs() < 1e-9, "{made}");
+
+    // Operations start from its numbers, in a setup of any material or none: 0.05 mm on three
+    // teeth at its 5000 rev/min.
     block(&mut h);
     h.app.run("cam.setup.create", json!({})).unwrap();
-    // Its form shows it at once, with no feed yet to work the operation out with. T2 has no
-    // speed of its own, and does not show T1's.
-    add_tool(&mut h, "flat_end_mill", 20.0);
-    assert!(data(&mut h)["tools"][1]["overrides"]["rpm"].is_null());
+    for material in ["", "steel"] {
+        h.app.run("cam.setup.edit", json!({"id": "setup-1", "material": material})).unwrap();
+        ribbon(&mut h, "cam.op.face");
+        let form = face_form(&mut h);
+        assert!(form.worked.get().is_some() && form.rpm == 5000.0 && (form.feed - 750.0).abs() < 1e-9, "{material:?}: {} {}", form.rpm, form.feed);
+        press(&mut h, "Cancel");
+    }
+    // A tool with a speed of its own and no more (one made by a command): each form shows it at
+    // once, with no feed yet to work it out with. T2 has neither, and does not show T1's.
+    without_numbers(&mut h, 1);
+    add_mill(&mut h, false);
     ribbon(&mut h, "cam.op.contour");
     let form = contour_form(&mut h);
     assert!(form.worked.get().is_none() && (form.rpm, form.typed_rpm) == (5000.0, false), "{}", form.rpm);
@@ -524,13 +543,15 @@ fn a_tool_is_made_with_a_speed_of_its_own_and_pictured_beside_its_fields() {
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     let kept = data(&mut h)["setups"][0]["operations"][0]["operation"]["face"].clone();
     assert_eq!((&kept["rpm"], &kept["feed"]), (&Value::Null, &json!(600.0)));
-    let made = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
-    assert_eq!((&made["numbers"]["rpm"], &made["numbers"]["feed"]), (&json!(5000.0), &json!(600.0)));
-    // Changed, it is the tool's speed until it is taken away; a feed of its own stays.
+    let numbers = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap()["numbers"].clone();
+    assert_eq!((&numbers["rpm"], &numbers["feed"]), (&json!(5000.0), &json!(600.0)));
+    // Changed, it is the tool's speed until it is taken away, and the numbers shown are kept.
     let mut form = ToolForm::edit(&h.app, 1).unwrap();
     assert_eq!((form.speed(), form.typed_rpm), (5000.0, true));
-    (form.rpm, form.typed_rpm) = (0.0, false);
-    assert!(form.params("mm")["tool"]["overrides"]["rpm"].is_null());
+    form.set_speed(0.0);
+    let tool = form.params("mm")["tool"].clone();
+    assert!(tool["overrides"]["rpm"].is_null());
+    assert_eq!((&tool["cutting_data"][0]["surface_speed"], &tool["cutting_data"][0]["chip_load"]), (&json!(200.0), &json!(0.05)));
 }
 
 #[test]
@@ -716,7 +737,6 @@ fn add_tool(h: &mut Harness, kind: &str, diameter: f64) {
     form.diameter = diameter;
     (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
     (form.flute_length, form.overall_length) = (40.0, 90.0);
-    form.material = "aluminium".into();
     assert!(form.accept(&mut h.app).is_none(), "{:?}", h.app.status);
 }
 
@@ -966,10 +986,7 @@ fn the_browser_edits_and_deletes_what_its_rows_stand_for() {
     h.frames(3);
     assert_eq!(open(&h), "setup");
     let form = setup_form(&mut h);
-    assert_eq!(
-        (form.name.as_str(), form.material.as_str(), form.side, form.top, form.bottom, form.origin, form.work_offset),
-        ("Setup 1", "aluminium", 1.0, 1.0, 0.0, 0, 0)
-    );
+    assert_eq!((form.name.as_str(), form.side, form.top, form.bottom, form.origin, form.work_offset), ("Setup 1", 1.0, 1.0, 0.0, 0, 0));
     form.top = 3.0;
     form.work_offset = 1;
     h.frames(3);
@@ -993,10 +1010,7 @@ fn the_browser_edits_and_deletes_what_its_rows_stand_for() {
     row_menu(&mut h, "T1 20 mm Flat end mill", "manufacture.edit");
     assert_eq!(open(&h), "tool");
     let form = tool_form(&mut h);
-    assert_eq!(
-        (form.number, form.name.as_str(), form.diameter, form.flutes, form.material.as_str()),
-        (1, "20 mm Flat end mill", 20.0, 3, "aluminium")
-    );
+    assert_eq!((form.number, form.name.as_str(), form.diameter, form.flutes), (1, "20 mm Flat end mill", 20.0, 3));
     form.flutes = 4;
     form.name = "Rougher".into();
     press(&mut h, "OK");
@@ -1063,7 +1077,7 @@ fn a_form_changes_only_what_it_shows() {
         same
     });
     let setup = SetupForm::edit(&h.app, "setup-1").unwrap().params();
-    assert_eq!((setup["id"].as_str(), setup["name"].as_str(), setup["material"].as_str()), (Some("setup-1"), Some("Top"), Some("aluminium")));
+    assert_eq!((setup["id"].as_str(), setup["name"].as_str(), setup.get("material")), (Some("setup-1"), Some("Top"), None));
     assert_eq!((setup["stock"].clone(), setup["wcs"].clone()), (kept["setups"][0]["stock"].clone(), kept["setups"][0]["wcs"].clone()));
     // The safe heights it shows are the setup's own as kept; the bodies it does not show are not given.
     assert_eq!(setup["safe_heights"], kept["setups"][0]["safe_heights"]);
@@ -1224,7 +1238,7 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     // With the 20 mm end mill (T2) the form shows what the engine works out, nothing typed: down
     // to the block's bottom (Z -21 under 1 mm of stock), in steps of at most half the tool, at
     // the speed and feed of the tool's data for a cut as wide as the tool.
-    add_mill(&mut h, "aluminium");
+    add_mill(&mut h, true);
     ribbon(&mut h, "cam.op.contour");
     let rpm = 200_000.0 / (20.0 * PI);
     let form = contour_form(&mut h);
@@ -1304,7 +1318,7 @@ fn contour_says_why_it_would_cut_into_the_part_and_its_form_changes_only_what_it
     // A 20 x 20 foot under a 40 x 40 cap: round the foot's outline the tool would cut the cap.
     h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 10, "corner": [10, 10, 0], "body_name": "Part"})).unwrap();
     h.app.run("solid.box", json!({"length": 40, "width": 40, "height": 10, "corner": [0, 0, 10], "operation": "join", "targets": ["Part"]})).unwrap();
-    add_mill(&mut h, "aluminium");
+    add_mill(&mut h, true);
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     ribbon(&mut h, "cam.op.contour");
     let form = contour_form(&mut h);
@@ -1712,7 +1726,7 @@ fn the_setup_sheet_is_saved_where_the_save_prompt_says() {
     // The block faced with the 20 mm end mill: the button asks where to save, and the page for
     // the setup the viewport draws is written there. No form opens.
     block(&mut h);
-    add_mill(&mut h, "aluminium");
+    add_mill(&mut h, true);
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
     ribbon(&mut h, "cam.setup.sheet");
@@ -3316,7 +3330,6 @@ fn thread_mill_offers_the_holes_and_suggests_the_thread_they_are_drilled_for() {
     tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
     (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (7.0, 1.5, 22.0, 60.0);
     (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
-    tool.material = "aluminium".into();
     assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
     let made = data(&mut h)["tools"][0].clone();
     assert_eq!((made["kind"].clone(), made["geometry"]["thread_pitch"].clone()), (json!("thread_mill"), json!(1.5)));
@@ -3498,13 +3511,12 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     ribbon(&mut h, "cam.op.face");
     assert!(h.widget(tr("manufacture.no_tool_for_face")).is_some() && h.widget(tr("manufacture.new_tool")).is_some());
     press(&mut h, tr("manufacture.new_tool"));
-    // Add Tool, set to a face mill 50 mm across with cutting data for the setup's aluminium, in
-    // the form's place.
+    // Add Tool, set to a face mill 50 mm across, in the form's place.
     let tool = match h.app.manufacture_workspace.dialog.as_ref() {
         Some(Dialog::Tool(form)) => form,
         _ => panic!("Add Tool is not open: {}", open(&h)),
     };
-    assert_eq!((KINDS[tool.kind].0, tool.diameter, tool.material.as_str(), tool.number), ("face_mill", 50.0, "aluminium", 1));
+    assert_eq!((KINDS[tool.kind].0, tool.diameter, tool.number), ("face_mill", 50.0, 1));
     press(&mut h, "Create");
     // Back in Face, with the face mill picked: its toolpath is worked out from it.
     assert_eq!(open(&h), "face", "{:?}", h.app.status);

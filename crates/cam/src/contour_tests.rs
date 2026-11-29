@@ -514,9 +514,10 @@ fn what_cannot_be_contoured_is_refused_with_the_reason() {
         ],
     };
     assert!(with(&[curved]).contains("only lines and arcs"));
-    // No material and nothing typed in: the error names both ways out.
-    let e = ContourOp::default().toolpath(None, &mill20(), &block(), None, &[polygon(&BLOCK)]).unwrap_err().to_string();
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
+    // No numbers on the tool and none typed in: the error names both ways out.
+    let plain = Tool { cutting_data: vec![], ..mill20() };
+    let e = ContourOp::default().toolpath(None, &plain, &block(), None, &[polygon(&BLOCK)]).unwrap_err().to_string();
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
 }
 
 #[test]

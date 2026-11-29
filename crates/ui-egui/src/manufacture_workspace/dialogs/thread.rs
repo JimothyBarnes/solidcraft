@@ -48,7 +48,7 @@ pub(crate) struct ThreadForm {
     /// Which of [`HANDS`].
     pub hand: usize,
     /// Spindle speed, rev/min, and the feed at the cutting edge, mm/min: what the tool's
-    /// cutting data gives for the setup's stock material, until typed.
+    /// cutting data gives for it, until typed.
     pub rpm: f64,
     pub feed: f64,
     pub typed_rpm: bool,
@@ -372,8 +372,8 @@ impl ThreadForm {
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });
         if new_tool {
-            let (kind, setup) = ("thread_mill", self.setups.get(self.setup).map(|s| s.id.clone()));
-            super::new_tool_for(app, super::Dialog::Thread(self), kind, setup.as_deref());
+            let kind = "thread_mill";
+            super::new_tool_for(app, super::Dialog::Thread(self), kind);
             return None;
         }
         match action {

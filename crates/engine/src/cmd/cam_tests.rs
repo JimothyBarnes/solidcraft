@@ -41,6 +41,18 @@ fn refused(s: &mut Session, id: &str, params: Value) -> String {
     }
 }
 
+/// Takes the numbers (the cutting data and any speed of its own) from the design's tool `number`:
+/// the tool as it was.
+fn without_numbers(s: &mut Session, number: u64) -> Value {
+    let tools = run(s, "cam.data", json!({}))["data"]["tools"].clone();
+    let was = tools.as_array().and_then(|tools| tools.iter().find(|t| t["number"] == json!(number))).cloned().unwrap();
+    let mut tool = was.clone();
+    tool["cutting_data"] = json!([]);
+    tool["overrides"] = json!({"rpm": null, "feed": null});
+    run(s, "cam.tool.edit", json!({"number": number, "tool": tool}));
+    was
+}
+
 /// A design with tool 1, the default setup and the hand-made bracket toolpath.
 fn shop() -> Session {
     let mut s = Session::default();
@@ -257,12 +269,19 @@ fn a_drill_operation_follows_its_setup_and_says_what_it_needs() {
     assert!(near(&run(&mut s, "cam.setup.measure", json!({"id": "setup-1"}))["placement"]["origin"], [30.0, 20.0, 25.0]));
     let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
     assert_eq!((t["numbers"]["bottom"].as_f64(), t["numbers"]["r"].as_f64()), (Some(-15.0), Some(5.0)));
-    // No material: the error names the two ways out; giving one back fixes it.
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": ""}));
+    // The tool's numbers are used whatever the setup's material is, or with none.
+    let as_it_was = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    for material in ["", "steel", "aluminium"] {
+        run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": material}));
+        assert_eq!(run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"], as_it_was["numbers"], "{material:?}");
+    }
+    // A tool with none: the error names the two ways out; giving it its numbers back fixes it.
+    let number = run(&mut s, "cam.data", json!({}))["data"]["setups"][0]["operations"][0]["tool"].as_u64().unwrap();
+    let with_its_numbers = without_numbers(&mut s, number);
     let e = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
-    assert!(refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "rs274"})).contains("stock material"));
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": "aluminium"}));
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
+    assert!(refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "rs274"})).contains("give the tool its speed"));
+    run(&mut s, "cam.tool.edit", json!({"number": number, "tool": with_its_numbers}));
     run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
     // A tool that can't drill, a tool the design lacks, bad holes: refused, nothing added.
     run(&mut s, "cam.tool.create", json!({"tool": tool(1)}));
@@ -510,18 +529,18 @@ fn a_form_previews_an_operation_before_it_is_made() {
         assert!(said.contains(expect), "{command} {params}: {said:?} does not say {expect:?}");
         assert!(!said.starts_with("operation") && !said.contains("cam.preview"), "{said}");
     }
-    // Without a stock material the tool's data can't be used: the two ways out are named, and a
-    // speed and feed typed in is one of them.
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": ""}));
+    // A tool with no numbers of its own: the two ways out are named, and a speed and feed typed in
+    // is one of them.
+    let with_its_numbers = without_numbers(&mut s, 4);
     let said = why(&s, "cam.op.face", json!({"setup": "setup-1", "tool": 4}));
-    assert!(said.contains("stock material") && said.contains("rpm and feed") && !said.starts_with("operation"), "{said}");
+    assert!(said.contains("give the tool its speed") && said.contains("rpm and feed") && !said.starts_with("operation"), "{said}");
     assert!(preview(&s, "cam.op.face", json!({"setup": "setup-1", "tool": 4, "face": {"rpm": 5000, "feed": 1200}})).is_ok());
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": "aluminium"}));
+    run(&mut s, "cam.tool.edit", json!({"number": 4, "tool": with_its_numbers}));
     // A preview adds nothing to the design.
     assert_eq!(run(&mut s, "cam.data", json!({})), before);
     // One of the design's own operations still says which it is.
     run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 4}));
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": ""}));
+    without_numbers(&mut s, 4);
     assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("operation op-1 (Face 1): "));
 }
 

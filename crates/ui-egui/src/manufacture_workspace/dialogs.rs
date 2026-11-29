@@ -241,6 +241,9 @@ fn machine_labels() -> Vec<String> {
 const PROGRAM_EXTENSIONS: [&str; 4] = ["nc", "tap", "gcode", "txt"];
 /// The fastest spindle and feed a field takes; the commands have the last word.
 const MAX_RPM: f64 = 1_000_000.0;
+/// What a tool's one set of settings is kept under, where the format has a material's name: it is
+/// shown nowhere, and they are used whatever the stock is.
+const ANY_MATERIAL: &str = "any";
 /// How wide Add Tool is, in form cards, and the tool's picture beside its fields.
 const TOOL_CARDS: f32 = 2.0;
 const TOOL_PICTURE: f32 = 0.45;
@@ -436,14 +439,12 @@ pub(crate) struct ToolForm {
     /// mm a turn, for a tap.
     pub pitch: f64,
     pub coolant: usize,
-    /// The material the cutting data is for; no cutting data when empty.
-    pub material: String,
-    /// m/min.
+    /// m/min: what the speed goes by until one is typed ([`ToolForm::surface`]).
     pub surface_speed: f64,
     /// mm a tooth.
     pub chip_load: f64,
-    /// The speed operations start from with it, in any material, rev/min, once typed. Until then
-    /// they go by the surface speed, and so does what is shown ([`ToolForm::speed`]).
+    /// The speed operations start from with it, rev/min, once typed: it and the surface speed are
+    /// one number at the tool's diameter, and the one typed last is held ([`ToolForm::speed`]).
     pub rpm: f64,
     pub typed_rpm: bool,
     /// The tool being changed, when the form changes one.
@@ -453,9 +454,8 @@ pub(crate) struct ToolForm {
 
 impl ToolForm {
     /// Add Tool opened from an operation's form: set to `kind` (a word of [`KINDS`]), a face mill 50
-    /// mm across (2 in), and with cutting data for the stock material of the setup `setup` when it
-    /// has one, so that the operation finds its speed and feed.
-    pub fn for_kind(app: &SolveApp, kind: &str, setup: Option<&str>) -> ToolForm {
+    /// mm across (2 in).
+    pub fn for_kind(app: &SolveApp, kind: &str) -> ToolForm {
         let mut form = ToolForm::new(app);
         form.kind = KINDS.iter().position(|known| known.0 == kind).unwrap_or(0);
         (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
@@ -463,8 +463,6 @@ impl ToolForm {
             let inch = imperial(&super::units(app));
             (form.diameter, form.corner_radius, form.flute_length) = if inch { (50.8, 0.79375, 6.35) } else { (50.0, 1.0, 6.0) };
         }
-        let data = manufacture_data(&app.session.doc).unwrap_or_default();
-        form.material = data.setups.iter().find(|s| Some(s.id.as_str()) == setup).and_then(|s| s.material.clone()).unwrap_or_default();
         form
     }
 
@@ -490,7 +488,6 @@ impl ToolForm {
             // 20 threads an inch, or 1 mm.
             pitch: if inch { 1.27 } else { 1.0 },
             coolant: 0,
-            material: String::new(),
             // 650 ft/min and 0.002 in a tooth, or 200 m/min and 0.05 mm.
             surface_speed: if inch { 198.12 } else { 200.0 },
             chip_load: if inch { 0.0508 } else { 0.05 },
@@ -527,7 +524,6 @@ impl ToolForm {
             tip_flat: tool.geometry.tip_diameter,
             pitch: if tool.geometry.thread_pitch > 0.0 { tool.geometry.thread_pitch } else { 1.0 },
             coolant,
-            material: data.map(|c| c.material.clone()).unwrap_or_default(),
             surface_speed: data.map_or(if inch { 198.12 } else { 200.0 }, |c| c.surface_speed),
             chip_load: data.map_or(if inch { 0.0508 } else { 0.05 }, |c| c.chip_load),
             rpm: tool.overrides.rpm.unwrap_or(0.0),
@@ -544,6 +540,18 @@ impl ToolForm {
         }
         let rpm = self.surface_speed * 1000.0 / (std::f64::consts::PI * self.diameter);
         if rpm.is_finite() { rpm.clamp(0.0, MAX_RPM).round() } else { 0.0 }
+    }
+
+    /// Types the speed; 0 goes back to the surface speed.
+    pub fn set_speed(&mut self, rpm: f64) {
+        (self.rpm, self.typed_rpm) = (rpm, rpm > 0.0);
+    }
+
+    /// The tool's surface speed, m/min: the one typed, or what a speed typed since is at its
+    /// diameter, within what a tool may have.
+    pub fn surface(&self) -> f64 {
+        let speed = std::f64::consts::PI * self.diameter * self.rpm / 1000.0;
+        if self.typed_rpm && speed.is_finite() && speed > 0.0 { speed.clamp(0.1, 10_000.0) } else { self.surface_speed }
     }
 
     fn pointed(&self) -> bool {
@@ -573,25 +581,20 @@ impl ToolForm {
 
     /// The `cam.tool.create` parameters, the tool named in the design's `units` when no name is
     /// typed; or `cam.tool.edit`'s, the tool as the design keeps it with the form's fields put in
-    /// (its holder, offsets, other materials' cutting data and a feed of its own stay as they are).
+    /// (its holder, offsets, any more cutting data it has and a feed of its own stay as they are).
     pub fn params(&self, units: &str) -> Value {
         let kind = word(&KINDS, self.kind);
         let name = match self.name.trim() {
             "" => self.usual_name(units),
             typed => typed.to_string(),
         };
-        let shown = json!({"material": self.material.trim(), "surface_speed": self.surface_speed, "chip_load": self.chip_load});
+        let shown =
+            json!({"material": ANY_MATERIAL, "surface_speed": self.surface(), "chip_load": self.chip_load, "plunge_factor": 0.5, "ramp_factor": 0.5});
         let Some(edited) = &self.editing else {
             let corner_radius = match kind {
                 "bull_nose_end_mill" => self.corner_radius,
                 "ball_end_mill" => 0.5 * self.diameter,
                 _ => 0.0,
-            };
-            let cutting_data = match self.material.trim() {
-                "" => json!([]),
-                _ => {
-                    json!([{"material": shown["material"], "surface_speed": shown["surface_speed"], "chip_load": shown["chip_load"], "plunge_factor": 0.5, "ramp_factor": 0.5}])
-                }
             };
             return json!({"tool": {
                 "number": self.number, "name": name, "kind": kind,
@@ -606,7 +609,7 @@ impl ToolForm {
                 "holder": {"stick_out": self.overall_length.min(self.flute_length + 10.0), "segments": []},
                 "length_offset": self.number, "diameter_offset": self.number,
                 "coolant": word(&COOLANTS, self.coolant),
-                "cutting_data": cutting_data,
+                "cutting_data": [shown],
                 "overrides": {"rpm": self.typed_rpm.then_some(self.rpm), "feed": null}
             }});
         };
@@ -653,19 +656,15 @@ impl ToolForm {
         if tool["holder"]["stick_out"].as_f64().is_some_and(|out| out > self.overall_length) {
             tool["holder"]["stick_out"] = json!(self.overall_length);
         }
-        // The cutting data shown is the tool's first; any for other materials stays.
+        // The settings shown are its first cutting data, or the first it gets; any more stays.
         let mut data = tool["cutting_data"].as_array().cloned().unwrap_or_default();
-        match (self.material.trim().is_empty(), data.first_mut()) {
-            (true, Some(_)) => {
-                data.remove(0);
-            }
-            (true, None) => {}
-            (false, Some(first)) => {
-                for key in ["material", "surface_speed", "chip_load"] {
+        match data.first_mut() {
+            Some(first) => {
+                for key in ["surface_speed", "chip_load"] {
                     first[key] = shown[key].clone();
                 }
             }
-            (false, None) => data.push(json!({"material": shown["material"], "surface_speed": shown["surface_speed"], "chip_load": shown["chip_load"], "plunge_factor": 0.5, "ramp_factor": 0.5})),
+            None => data.push(shown),
         }
         tool["cutting_data"] = Value::Array(data);
         tool["overrides"]["rpm"] = json!(self.typed_rpm.then_some(self.rpm));
@@ -764,16 +763,14 @@ impl ToolForm {
         ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants);
         ui.add_space(6.0);
         ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
-        ui_kit::text(ui, tr("manufacture.tool_cutting_data_note"), ui_kit::Text::Note("manufacture_tool_cutting_data_note"));
-        ui_kit::text_row(ui, tr_label("Material"), &mut self.material, tr("manufacture.tool_material_hint"));
-        // Its own speed, for any material: 0 takes it back to the surface speed's.
-        let mut rpm = self.speed();
+        // One number two ways: typing either sets the other, at the tool's diameter.
+        let (mut rpm, mut surface) = (self.speed(), self.surface());
         if ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed() {
-            (self.rpm, self.typed_rpm) = (rpm, rpm > 0.0);
+            self.set_speed(rpm);
         }
-        let note = if self.typed_rpm { "manufacture.tool_rpm_typed_note" } else { "manufacture.tool_rpm_note" };
-        ui_kit::text(ui, tr(note), ui_kit::Text::Note("manufacture_tool_rpm_note"));
-        ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut self.surface_speed, units));
+        if ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut surface, units)).changed() {
+            (self.surface_speed, self.typed_rpm) = (surface, false);
+        }
         ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));
     }
 }
@@ -980,8 +977,6 @@ impl ImportForm {
 pub(crate) struct SetupForm {
     /// The name typed; empty for the command's own ("Setup 2").
     pub name: String,
-    /// The stock's material, as the tools' cutting data names it; none when empty.
-    pub material: String,
     /// Stock beyond the model, mm: on each side, on top and underneath.
     pub side: f64,
     pub top: f64,
@@ -998,8 +993,6 @@ pub(crate) struct SetupForm {
     pub work_offset: usize,
     /// The name the command gives the setup when none is typed.
     usual_name: String,
-    /// The materials the design's tools have cutting data for.
-    known_materials: Vec<String>,
     /// Where the setup would sit on the model.
     placed: Worked<Placement>,
     /// The setup being changed, when the form changes one.
@@ -1010,16 +1003,13 @@ pub(crate) struct SetupForm {
 impl SetupForm {
     /// The vise setup the command starts from: 1 mm of stock on the sides and on top (0.04 in in
     /// inches), the origin at the stock's top centre, G54, the tool travelling 25 mm
-    /// above the stock and lifting to 5 mm above it (1 in and 0.2 in). Its stock material is the
-    /// first one the design's tools have cutting data for, so operations find their feeds.
+    /// above the stock and lifting to 5 mm above it (1 in and 0.2 in).
     pub fn new(app: &SolveApp) -> SetupForm {
         let data = manufacture_data(&app.session.doc).unwrap_or_default();
-        let known_materials: Vec<String> = data.tools.iter().flat_map(|t| t.cutting_data.iter().map(|c| c.material.clone())).collect();
         let inch = imperial(&super::units(app));
         let over = if inch { 1.016 } else { 1.0 };
         SetupForm {
             name: String::new(),
-            material: known_materials.first().cloned().unwrap_or_default(),
             side: over,
             top: over,
             bottom: 0.0,
@@ -1030,7 +1020,6 @@ impl SetupForm {
             origin: 0,
             work_offset: 0,
             usual_name: format!("Setup {}", data.setups.len() + 1),
-            known_materials,
             placed: Worked::new(),
             editing: None,
             error: None,
@@ -1058,7 +1047,6 @@ impl SetupForm {
         let Some(origin) = origin.filter(|_| shown) else { return Err(other()) };
         Ok(SetupForm {
             name: setup.name.clone(),
-            material: setup.material.clone().unwrap_or_default(),
             side,
             top,
             bottom,
@@ -1068,7 +1056,6 @@ impl SetupForm {
             origin,
             work_offset: usize::from(setup.work_offset.clamp(1, 6)) - 1,
             usual_name: setup.name.clone(),
-            known_materials: data.tools.iter().flat_map(|t| t.cutting_data.iter().map(|c| c.material.clone())).collect(),
             placed: Worked::new(),
             editing: Some(Edited { id: json!(id), title: setup.name.clone(), base: Value::Null }),
             error: None,
@@ -1096,14 +1083,8 @@ impl SetupForm {
         if self.editing.is_some() || machine != solidcraft_engine::cmd::GENERIC_MILL {
             params["machine"] = json!(machine);
         }
-        match &self.editing {
-            // An empty material takes the setup's away.
-            Some(edited) => {
-                params["id"] = edited.id.clone();
-                params["material"] = json!(self.material.trim());
-            }
-            None if !self.material.trim().is_empty() => params["material"] = json!(self.material.trim()),
-            None => {}
+        if let Some(edited) = &self.editing {
+            params["id"] = edited.id.clone();
         }
         params
     }
@@ -1141,13 +1122,6 @@ impl SetupForm {
         }
     }
 
-    /// Whether a stock material is typed that no tool has cutting data for: operations of the
-    /// setup would then have to be given their speed and feed.
-    pub fn material_unknown(&self) -> bool {
-        let typed = self.material.trim();
-        !typed.is_empty() && !self.known_materials.iter().any(|known| known == typed)
-    }
-
     /// The stock's size along X, Y and Z, in the units shown.
     fn stock_size(&self, units: &str, decimals: u8) -> Option<String> {
         let size = self.placed.get()?.1.stock.size();
@@ -1172,10 +1146,6 @@ impl SetupForm {
             .show(ctx, ready, |ui| {
                 ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &self.usual_name);
                 ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines);
-                ui_kit::text_row(ui, tr("manufacture.setup_material"), &mut self.material, tr("manufacture.tool_material_hint"));
-                if self.material_unknown() {
-                    ui_kit::text(ui, tr("manufacture.setup_material_unknown"), ui_kit::Text::Note("manufacture_setup_material_unknown"));
-                }
                 ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals));
                 ui_kit::row(ui, tr("manufacture.setup_stock_top"), |ui| ui_kit::length_field(ui, &mut self.top, units, decimals));
                 ui_kit::row(ui, tr("manufacture.setup_stock_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals));
@@ -1213,7 +1183,7 @@ pub(crate) struct FaceForm {
     /// mm, when there are multiple depths.
     pub stepdown: f64,
     /// Spindle speed, rev/min, and cutting feed, mm/min: what the tool's cutting data gives for
-    /// the setup's stock material (the speed shown to the whole turn, as a program words it),
+    /// it (the speed shown to the whole turn, as a program words it),
     /// until typed.
     pub rpm: f64,
     pub feed: f64,
@@ -1457,8 +1427,8 @@ impl FaceForm {
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });
         if new_tool {
-            let (kind, setup) = ("face_mill", self.setups.get(self.setup).map(|s| s.id.clone()));
-            new_tool_for(app, Dialog::Face(self), kind, setup.as_deref());
+            let kind = "face_mill";
+            new_tool_for(app, Dialog::Face(self), kind);
             return None;
         }
         match action {
@@ -2065,9 +2035,8 @@ impl DrillForm {
                 refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
             });
         if new_tool {
-            let (kind, setup) =
-                (if word(&CYCLES, self.cycle) == "ream" { "reamer" } else { "drill" }, self.setups.get(self.setup).map(|s| s.id.clone()));
-            new_tool_for(app, Dialog::Drill(self), kind, setup.as_deref());
+            let kind = if word(&CYCLES, self.cycle) == "ream" { "reamer" } else { "drill" };
+            new_tool_for(app, Dialog::Drill(self), kind);
             return None;
         }
         match action {
@@ -2542,8 +2511,8 @@ fn with_heights(heights: &heights::HeightsForm, mut params: Value) -> Value {
 /// Opens Add Tool, set to `kind` with cutting data for the stock of the setup `setup`, in the
 /// place of the operation's form `form`, which comes back when Add Tool closes: with the tool
 /// made picked, or as it was.
-pub(super) fn new_tool_for(app: &mut SolveApp, form: Dialog, kind: &str, setup: Option<&str>) {
-    app.manufacture_workspace.dialog = Some(Dialog::Tool(ToolForm::for_kind(app, kind, setup)));
+pub(super) fn new_tool_for(app: &mut SolveApp, form: Dialog, kind: &str) {
+    app.manufacture_workspace.dialog = Some(Dialog::Tool(ToolForm::for_kind(app, kind)));
     app.manufacture_workspace.resume = Some(Box::new(form));
     app.manufacture_workspace.made_tool = None;
 }

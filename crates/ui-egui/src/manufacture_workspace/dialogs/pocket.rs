@@ -70,7 +70,7 @@ pub(crate) struct PocketForm {
     /// the whole pocket.
     pub rest: f64,
     /// Spindle speed, rev/min, and cutting feed, mm/min: what the tool's cutting data gives for
-    /// the setup's stock material, until typed.
+    /// it, until typed.
     pub rpm: f64,
     pub feed: f64,
     pub typed_rpm: bool,
@@ -546,8 +546,8 @@ impl PocketForm {
                 refusal(ui, self.error.as_deref().or(found_trouble).or(worked_trouble));
             });
         if new_tool {
-            let (kind, setup) = ("flat_end_mill", self.setups.get(self.setup).map(|s| s.id.clone()));
-            super::new_tool_for(app, super::Dialog::Pocket(self), kind, setup.as_deref());
+            let kind = "flat_end_mill";
+            super::new_tool_for(app, super::Dialog::Pocket(self), kind);
             return None;
         }
         match action {

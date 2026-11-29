@@ -567,9 +567,10 @@ fn what_cannot_be_pocketed_is_refused_with_the_reason() {
     };
     let e = pocketed(&one([0.0, 0.0]), &[tight]).unwrap_err().to_string();
     assert!(e.contains("turns") && e.contains("narrower tool or a steeper ramp"), "{e}");
-    // No material and nothing typed in: the error names both ways out.
-    let e = one([0.0, 0.0]).toolpath(None, &mill10(), &placed(), None, &[shape]).unwrap_err().to_string();
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
+    // No numbers on the tool and none typed in: the error names both ways out.
+    let plain = Tool { cutting_data: vec![], ..mill10() };
+    let e = one([0.0, 0.0]).toolpath(None, &plain, &placed(), None, &[shape]).unwrap_err().to_string();
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
 }
 
 #[test]
