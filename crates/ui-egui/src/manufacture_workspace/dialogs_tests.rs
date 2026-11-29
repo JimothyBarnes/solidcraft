@@ -733,7 +733,6 @@ fn a_speed_typed_stays_when_tab_goes_on_through_the_fields_after_it() {
 #[test]
 fn a_feed_a_minute_and_a_feed_a_tooth_follow_each_other_and_the_one_typed_last_is_held() {
     let mut h = harness();
-    h.app.preferences.manufacture_units = "in".into();
     let typed = |h: &mut Harness, field: &str, text: &str, tabs: usize| {
         h.step(&json!({"click": {"handle": format!("dialog:{}", tr(field))}})).unwrap();
         h.frames(3);
@@ -749,6 +748,7 @@ fn a_feed_a_minute_and_a_feed_a_tooth_follow_each_other_and_the_one_typed_last_i
     // T1 with four flutes and T2 with three, 20 and 10 mm across, at 200 m/min: 3183 and 6366 rev/min.
     add_mill(&mut h, true);
     add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.preferences.manufacture_units = "in".into();
     h.app.run("cam.setup.create", json!({})).unwrap();
     ribbon(&mut h, "cam.op.face");
     let choose = |h: &mut Harness, tool: usize| {
