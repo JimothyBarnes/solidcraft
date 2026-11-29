@@ -1693,7 +1693,9 @@ impl DrillForm {
     /// reamer finishes a hole another tool has made, and whether a hole is to be tapped or
     /// reamed is not the model's to say.
     fn fitting_tool(&self, diameter: f64) -> usize {
-        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams);
+        // Of the tools made for it, when there are any: the others are there to be picked.
+        let made_for_it = self.tools.iter().any(|tool| tool.starts_holes);
+        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams && (tool.starts_holes || !made_for_it));
         let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(wider);
         fits.or(drills().min_by(narrower)).map_or(0, |(at, _)| at)
     }
@@ -2004,6 +2006,11 @@ impl DrillForm {
                 ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_drill_tool", &mut self.tool, &tool_labels);
                 new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
                 self.picked_tool |= self.tool != tool;
+                // Any tool may drill; one not made to says what to check.
+                let warning = self.tools.get(self.tool).and_then(|tool| tool.drilling_warning.clone());
+                if let Some(warning) = &warning {
+                    ui_kit::status_line(ui, warning, ui_kit::StatusTone::Warning);
+                }
                 // A tap is wider than the hole it threads, and cuts with its own cycle at its pitch.
                 let tap = self.tools.get(self.tool).and_then(|tool| tool.pitch);
                 let wider = narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
@@ -2055,7 +2062,8 @@ impl DrillForm {
                 if let Some(time) = &time {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                let notes = self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default();
+                for note in notes.iter().filter(|note| Some(*note) != warning.as_ref()) {
                     ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_drill_engine_note"));
                 }
                 if ready {

@@ -128,6 +128,30 @@ fn finite(v: f64) -> bool {
     v.abs() <= MAX_COORDINATE
 }
 
+/// What to check before `tool` goes straight down into the part, when it is not made to: any tool
+/// may drill, and Drill, the setup sheet and the post say this with the ones that are no drill, spot
+/// drill, reamer or tap (decision 0047 of the CAM work).
+pub fn drilling_warning(tool: &Tool) -> Option<String> {
+    let (kind, shown) = match tool.kind {
+        ToolKind::Drill | ToolKind::SpotDrill | ToolKind::Reamer | ToolKind::Tap => return None,
+        ToolKind::FlatEndMill => ("a flat end mill", true),
+        ToolKind::BallEndMill => ("a ball end mill", true),
+        ToolKind::BullNoseEndMill => ("a bull nose end mill", true),
+        ToolKind::ChamferMill => ("a chamfer mill", true),
+        ToolKind::Engraving => ("an engraving tool", true),
+        ToolKind::FaceMill => ("a face mill", true),
+        ToolKind::ThreadMill => ("a thread mill", false),
+        ToolKind::SlotCutter => ("a slot cutter", false),
+        ToolKind::Dovetail => ("a dovetail cutter", false),
+        ToolKind::Lollipop => ("a lollipop cutter", false),
+    };
+    let unseen = if shown { "" } else { ". The simulation can't show what it cuts" };
+    Some(format!(
+        "tool {} is {kind}, not a drill: to go straight down it must cut at its center. Check that it does, and that its feed down is slow enough{unseen}",
+        tool.number
+    ))
+}
+
 impl DrillOp {
     /// Checks the parameters and that `tool` can drill them.
     pub fn validate(&self, tool: &Tool) -> Result<()> {
@@ -194,8 +218,8 @@ impl DrillOp {
             }
             (ToolKind::Tap, _) => bad(format!("tool {} is a tap: it cuts with the tap cycle, at its pitch of {pitch} mm", tool.number)),
             (other, DrillCycle::Tap { .. }) => bad(format!("the tap cycle needs a tap, and tool {} is a {other:?}", tool.number)),
-            (ToolKind::Drill | ToolKind::SpotDrill | ToolKind::Reamer | ToolKind::FlatEndMill, _) => Ok(()),
-            (other, _) => bad(format!("tool {} ({other:?}) does not drill: use a drill, spot drill, reamer, tap or flat end mill", tool.number)),
+            // Any other tool may drill (decision 0047): one not made to is warned of (`drilling_warning`).
+            _ => Ok(()),
         }
     }
 
@@ -260,8 +284,8 @@ impl DrillOp {
         }
         let g = tool.geometry;
         let point = |to: DepthTo| match to {
-            DepthTo::FullDiameter if g.tip_angle > 0.0 => 0.5 * g.diameter / (0.5 * g.tip_angle).tan(),
-            DepthTo::Tip | DepthTo::FullDiameter => 0.0,
+            DepthTo::FullDiameter => tool.point_length(),
+            DepthTo::Tip => 0.0,
         };
         let deep = |h: &HoleAt| h.depth + point(h.depth_to);
         let r_of = |h: &HoleAt| self.r_above.map_or(placement.retract_z, |above| h.top + above);
@@ -286,7 +310,7 @@ impl DrillOp {
         // radial engagement does not apply. A feed the operation gives is the feed down the hole.
         let radial = if tool.kind.is_axial() { 0.0 } else { g.diameter };
         let f = op_feeds(tool, Engagement { axial: deep(&deepest).max(1e-3), radial }, material, placement.max_rpm, self.rpm, self.feed)?;
-        let (rpm, notes) = (f.rpm, f.notes);
+        let (rpm, notes) = (f.rpm, drilling_warning(tool).into_iter().chain(f.notes).collect());
         let feed = if self.feed.is_some() || tool.kind.is_axial() { f.feed } else { f.plunge_feed };
         // A tap turns a whole number of times a minute, so that the speed and the feed a program
         // gives say its pitch exactly, and feeds one pitch a turn.

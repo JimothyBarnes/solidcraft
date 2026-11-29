@@ -217,13 +217,6 @@ fn what_a_tool_or_the_heights_cannot_do_is_refused() {
         t.geometry.thread_pitch = 1.5;
         t
     };
-    let ball = {
-        let mut t = drill10();
-        t.kind = ToolKind::BallEndMill;
-        t.geometry.tip_angle = 0.0;
-        t.geometry.corner_radius = 5.0;
-        t
-    };
     let base = op(vec![[0.0, 0.0]], 5.0);
     let with = |f: &dyn Fn(&mut DrillOp)| {
         let mut o = base.clone();
@@ -244,7 +237,6 @@ fn what_a_tool_or_the_heights_cannot_do_is_refused() {
             },
             "a tap with no thread pitch",
         ),
-        (base.clone(), ball, "does not drill"),
         (with(&|o| o.depth = 41.0), drill10(), "past tool 3's 40 mm of flutes"),
         (with(&|o| o.holes.clear()), drill10(), "1 to 10000 holes"),
         (with(&|o| o.holes = vec![[f64::NAN, 0.0]]), drill10(), "finite"),
@@ -426,4 +418,44 @@ fn holes_picked_and_points_are_plain_json_too() {
     assert!(!json.contains("holes") && !json.contains("points") && json.contains("picked"), "{json}");
     let o: DrillOp = serde_json::from_str(r#"{"points": [[1, 2, 3]], "depth": 2, "cycle": {"type": "drill", "dwell": 0}}"#).unwrap();
     assert_eq!(serde_json::from_value::<DrillOp>(serde_json::to_value(&o).unwrap()).unwrap(), o);
+}
+
+#[test]
+fn any_tool_drills_to_its_full_diameter_and_one_not_made_to_is_warned_of() {
+    let of = |kind: ToolKind, tip_angle: f64, tip_diameter: f64, corner_radius: f64| {
+        let mut t = drill10();
+        t.kind = kind;
+        (t.geometry.tip_angle, t.geometry.tip_diameter, t.geometry.corner_radius) = (tip_angle, tip_diameter, corner_radius);
+        t
+    };
+    // All 10 mm across: a 118 degree point, a 90 degree one with a flat 2 mm across (4 mm long),
+    // a ball, a corner of 2, and a flat end.
+    let tools = [
+        (drill10(), 5.0 / (59.0_f64.to_radians()).tan(), None),
+        (of(ToolKind::ChamferMill, PI / 2.0, 2.0, 0.0), 4.0, Some("a chamfer mill")),
+        (of(ToolKind::BallEndMill, 0.0, 0.0, 5.0), 5.0, Some("a ball end mill")),
+        (of(ToolKind::BullNoseEndMill, 0.0, 0.0, 2.0), 2.0, Some("a bull nose end mill")),
+        (of(ToolKind::FlatEndMill, 0.0, 0.0, 0.0), 0.0, Some("a flat end mill")),
+        (of(ToolKind::FaceMill, 0.0, 0.0, 0.0), 0.0, Some("a face mill")),
+    ];
+    for (tool, point, warned) in tools {
+        let to = |depth_to: DepthTo| drilled(&DrillOp { depth_to, ..op(vec![[0.0, 0.0]], 5.0) }, &tool).unwrap();
+        let (tip, full) = (to(DepthTo::Tip), to(DepthTo::FullDiameter));
+        assert!(close(tool.point_length(), point) && (tip.bottom - full.bottom - point).abs() < 1e-9, "{:?}: {}", tool.kind, tool.point_length());
+        match warned {
+            Some(kind) => {
+                assert!(full.notes.iter().filter(|n| n.contains(&format!("tool 3 is {kind}, not a drill"))).count() == 1, "{:?}", full.notes)
+            }
+            None => assert!(!full.notes.iter().any(|n| n.contains("not a drill")), "{:?}", full.notes),
+        }
+    }
+    // Those the simulation can't show say so too; those made for holes are not warned of.
+    for kind in [ToolKind::ThreadMill, ToolKind::SlotCutter, ToolKind::Dovetail, ToolKind::Lollipop] {
+        let warning = drilling_warning(&of(kind, 0.0, 0.0, 0.0)).unwrap_or_default();
+        assert!(warning.contains("not a drill") && warning.contains("simulation can't show"), "{kind:?}: {warning}");
+        assert!(op(vec![[0.0, 0.0]], 5.0).validate(&of(kind, 0.0, 0.0, 0.0)).is_ok(), "{kind:?}");
+    }
+    for kind in [ToolKind::Drill, ToolKind::SpotDrill, ToolKind::Reamer, ToolKind::Tap] {
+        assert_eq!(drilling_warning(&of(kind, 0.0, 0.0, 0.0)), None, "{kind:?}");
+    }
 }

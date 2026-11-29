@@ -283,14 +283,13 @@ fn a_drill_operation_follows_its_setup_and_says_what_it_needs() {
     assert!(refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "rs274"})).contains("give the tool its speed"));
     run(&mut s, "cam.tool.edit", json!({"number": number, "tool": with_its_numbers}));
     run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-    // A tool that can't drill, a tool the design lacks, bad holes: refused, nothing added.
+    // A tool the design lacks, bad holes: refused, nothing added.
     run(&mut s, "cam.tool.create", json!({"tool": tool(1)}));
     let mut ball = tool(2);
     ball["kind"] = json!("ball_end_mill");
     ball["geometry"]["corner_radius"] = json!(3.0);
     run(&mut s, "cam.tool.create", json!({"tool": ball}));
     let undo = s.undo.len();
-    assert!(refused(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 2, "drill": three_holes()})).contains("does not drill"));
     assert!(refused(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 9, "drill": three_holes()})).contains("tool 9"));
     assert!(
         refused(
@@ -303,12 +302,13 @@ fn a_drill_operation_follows_its_setup_and_says_what_it_needs() {
     assert!(refused(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": {"holes": [[0, 0]], "depth": 5}})).contains("cycle"));
     assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-9"})).contains("no operation 'op-9'"));
     assert_eq!(s.undo.len(), undo);
-    // A plunging flat end mill is fine.
-    run(
-        &mut s,
-        "cam.op.drill",
-        json!({"setup": "setup-1", "tool": 1, "drill": {"holes": [[0, 0]], "depth": 3, "cycle": {"type": "drill", "dwell": 0}, "rpm": 3000, "feed": 100}}),
-    );
+    // Any tool may drill, a flat end mill and a ball end mill too, and each says what to check.
+    for (tool, kind) in [(1, "a flat end mill"), (2, "a ball end mill")] {
+        let drill = json!({"holes": [[0, 0]], "depth": 3, "cycle": {"type": "drill", "dwell": 0}, "rpm": 3000, "feed": 100});
+        let id = run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "drill": drill}))["id"].clone();
+        let notes = run(&mut s, "cam.op.toolpath", json!({"id": id}))["notes"].to_string();
+        assert!(notes.contains(&format!("tool {tool} is {kind}, not a drill")), "{notes}");
+    }
 }
 
 #[test]

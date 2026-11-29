@@ -284,6 +284,17 @@ impl Tool {
         }
     }
 
+    /// How far above its tip the tool is as wide as its diameter, mm: the length of its point, less
+    /// what a flat at the tip takes off, or its corner's radius; 0 for a flat end.
+    pub fn point_length(&self) -> f64 {
+        let (g, radius) = (self.geometry, 0.5 * self.geometry.diameter);
+        if g.tip_angle > 0.0 {
+            (radius - 0.5 * g.tip_diameter).max(0.0) / (0.5 * g.tip_angle).tan()
+        } else {
+            g.corner_radius.clamp(0.0, radius.max(0.0))
+        }
+    }
+
     /// The numbers the tool cuts `material` with: its data for it, else its first. A tool with one
     /// set of settings has them for everything (decision 0046 of the CAM work).
     pub fn data_for(&self, material: &str) -> Option<&CuttingData> {

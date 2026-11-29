@@ -101,8 +101,7 @@ pub(super) fn into_part(drill: &DrillOp, holes: &[HoleAt], tool: &solidcraft_cam
     if drill.points.is_empty() {
         return 0.0;
     }
-    let g = tool.geometry;
-    let point = if g.tip_angle > 0.0 { 0.5 * g.diameter / (0.5 * g.tip_angle).tan() } else { 0.0 };
+    let point = tool.point_length();
     holes
         .iter()
         .map(|h| match h.depth_to {
