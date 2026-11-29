@@ -1808,9 +1808,32 @@ fn deep_enough(top: Option<f64>, depth: f64, placement: &Placement, op: &Operati
     Ok(Some((top, top - bottom)))
 }
 
+/// What to check where `toolpath` is faster than the machine `setup` is on can cut (decision 0049).
+fn too_fast(setup: &Setup, toolpath: &Toolpath) -> Option<String> {
+    solidcraft_cam::machine(setup.machine.as_deref()).and_then(|machine| machine.too_fast(toolpath))
+}
+
+/// `op`'s toolpath from `start` ([`worked_out`]), with a note first where it is faster than the
+/// setup's machine can cut: whatever shows, simulates, lists or posts an operation gets it here.
+fn work(
+    s: &Session,
+    cmd: &str,
+    d: &ManufactureData,
+    setup: &Setup,
+    op: &Operation,
+    start: Option<solidcore_record::Vec3>,
+    placed: &mut Option<Placement>,
+) -> Result<Worked> {
+    let mut worked = worked_out(s, cmd, d, setup, op, start, placed)?;
+    if let Some(warning) = too_fast(setup, &worked.toolpath) {
+        worked.notes.insert(0, warning);
+    }
+    Ok(worked)
+}
+
 /// `op`'s toolpath from `start` (`None`: where the strategy begins): a hand-made one as given, a
 /// strategy's worked out with its tool on the setup's placement.
-fn work(
+fn worked_out(
     s: &Session,
     cmd: &str,
     d: &ManufactureData,
@@ -2282,6 +2305,8 @@ pub struct OperationPreview {
     pub numbers: Value,
     /// Things worth showing beside the numbers (a capped spindle speed, a thin chip).
     pub notes: Vec<String>,
+    /// What to check where it is faster than the setup's machine can cut (not in `notes`).
+    pub too_fast: Option<String>,
 }
 
 /// What `command` (`cam.op.face`, `cam.op.drill`, `cam.op.contour`, `cam.op.pocket` or `cam.op.chamfer`) would make from `params`,
@@ -2301,6 +2326,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
     let placement = placed.ok_or_else(|| "the setup was not placed on the model".to_string())?;
     let stats = worked.toolpath.stats().map_err(|e| e.to_string())?;
     let number = |key: &str| worked.numbers.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let too_fast = too_fast(setup, &worked.toolpath);
     Ok(OperationPreview {
         placement,
         pieces: worked.toolpath.drawn(VIEW_ARC_TOLERANCE).map_err(|e| e.to_string())?,
@@ -2308,7 +2334,8 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
         feed: number("feed"),
         cut_minutes: stats.feed_minutes + stats.dwell_minutes,
         numbers: worked.numbers,
-        notes: worked.notes,
+        notes: worked.notes.into_iter().filter(|note| Some(note) != too_fast.as_ref()).collect(),
+        too_fast,
     })
 }
 

@@ -526,6 +526,7 @@ impl PocketForm {
                     speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
+                super::too_fast(ui, &self.worked);
                 if let Some((levels, rings)) = &worked_out {
                     ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
                     ui_kit::value_row(ui, tr(if in_passes { "manufacture.pocket_passes" } else { "manufacture.pocket_rings" }), rings);

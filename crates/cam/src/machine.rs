@@ -1,9 +1,11 @@
 //! The machines a setup can be on (decision 0036 of the CAM work), and what the CAM engine knows
-//! of one so far: its name and its top spindle speed, which caps the speed an operation works
-//! out from its tool's cutting data. Built in for now; machine files a shop writes for its own
+//! of one so far: its name, its top spindle speed, which caps the speed an operation works
+//! out from its tool's cutting data, and its fastest cutting feed, which is warned of when a
+//! toolpath is past it (decision 0049). Built in for now; machine files a shop writes for its own
 //! machines (with their travels, their posts and, for P4, their kinematics) come later.
 
 use crate::feeds::GENERIC_MAX_RPM;
+use crate::toolpath::Toolpath;
 
 /// A machine a setup can be on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,6 +17,26 @@ pub struct Machine {
     pub name: &'static str,
     /// Its top spindle speed, rev/min.
     pub max_rpm: f64,
+    /// The fastest it can cut, mm/min (not its rapids).
+    pub max_feed: f64,
+}
+
+/// The feed past which a generic mill's toolpath is warned of, mm/min (500 in/min): more than most
+/// mills can cut at.
+const GENERIC_MAX_FEED: f64 = 12_700.0;
+
+impl Machine {
+    /// What to check where `toolpath` cuts, plunges or drills faster than this machine can: a
+    /// warning, and the feed stays as it is.
+    pub fn too_fast(&self, toolpath: &Toolpath) -> Option<String> {
+        let fastest = toolpath.fastest_feed()?;
+        if fastest <= self.max_feed * (1.0 + 1e-9) {
+            return None;
+        }
+        let both = |feed: f64| format!("{feed:.0} mm/min ({:.0} in/min)", feed / 25.4);
+        let of = if self.name.is_empty() { "most mills".to_string() } else { format!("the {}", self.name) };
+        Some(format!("a feed of {} is faster than {of} can cut, {}: check it before the program is run", both(fastest), both(self.max_feed)))
+    }
 }
 
 /// The id of the machine a setup is on when it names none.
@@ -22,9 +44,12 @@ pub const GENERIC_MILL: &str = "generic_mill";
 
 /// The machines a setup can name: a generic mill (any machine, its speeds kept to what most
 /// can run), then the machines the work is tested on. The owner's Haas VF-4SS has the 12 000
-/// rev/min spindle of the SS models (the owner, 2026-11-24).
-pub const BUILTIN_MACHINES: [Machine; 2] =
-    [Machine { id: GENERIC_MILL, name: "", max_rpm: GENERIC_MAX_RPM }, Machine { id: "haas_vf4ss", name: "Haas VF-4SS", max_rpm: 12_000.0 }];
+/// rev/min spindle of the SS models (the owner, 2026-11-24), and cuts at up to 833 in/min (Haas's
+/// page for the machine).
+pub const BUILTIN_MACHINES: [Machine; 2] = [
+    Machine { id: GENERIC_MILL, name: "", max_rpm: GENERIC_MAX_RPM, max_feed: GENERIC_MAX_FEED },
+    Machine { id: "haas_vf4ss", name: "Haas VF-4SS", max_rpm: 12_000.0, max_feed: 833.0 * 25.4 },
+];
 
 /// The machine a setup naming `id` is on: the generic mill when it names none; `None` for an id
 /// this version does not know (a design from a later one, a script's typing slip).
@@ -36,6 +61,36 @@ pub fn machine(id: Option<&str>) -> Option<&'static Machine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toolpath_faster_than_the_machine_cuts_is_warned_of() {
+        use crate::{ArcDirection, DrillCycle, Move, Plane};
+        use solidcore_record::Vec3;
+        let p = Vec3::default();
+        let of = |moves: Vec<Move>| Toolpath { start: p, moves };
+        let arc = |feed| Move::Arc { to: p, center: p, plane: Plane::Xy, direction: ArcDirection::Clockwise, feed };
+        let drill = |feed| Move::Drill { to: p, r: 1.0, retract: 1.0, cycle: DrillCycle::Drill { dwell: 0.0 }, feed };
+        let line = |feed| Move::Linear { to: p, feed };
+        let cuts: [&dyn Fn(f64) -> Move; 3] = [&line, &arc, &drill];
+        let haas = machine(Some("haas_vf4ss")).unwrap();
+        let generic = machine(None).unwrap();
+        // 833 in/min is 21 158.2 mm/min: at it nothing, past it a warning, whatever kind of move it is.
+        assert!((haas.max_feed - 21_158.2).abs() < 1e-9);
+        for cut in cuts {
+            assert_eq!(haas.too_fast(&of(vec![cut(100.0), cut(21_158.2), cut(50.0)])), None);
+            let why = haas.too_fast(&of(vec![cut(100.0), cut(1e6), cut(50.0)])).unwrap();
+            assert!(why.contains("a feed of 1000000 mm/min (39370 in/min)"), "{why}");
+            assert!(why.contains("the Haas VF-4SS can cut, 21158 mm/min (833 in/min)"), "{why}");
+            assert!(haas.too_fast(&of(vec![cut(21_159.0)])).is_some());
+        }
+        // Slower than the Haas cuts, and faster than most mills.
+        let at = of(vec![Move::Linear { to: p, feed: 15_000.0 }]);
+        assert_eq!(haas.too_fast(&at), None);
+        assert!(generic.too_fast(&at).is_some_and(|why| why.contains("most mills can cut, 12700 mm/min (500 in/min)")));
+        // Nothing that cuts: nothing to say.
+        assert_eq!(haas.too_fast(&of(vec![Move::Rapid { to: p }, Move::Dwell { seconds: 1.0 }])), None);
+        assert_eq!(haas.too_fast(&Toolpath::default()), None);
+    }
 
     #[test]
     fn a_setup_is_on_the_generic_mill_unless_it_names_a_machine_this_version_knows() {
