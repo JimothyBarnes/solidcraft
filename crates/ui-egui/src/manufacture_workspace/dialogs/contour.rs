@@ -504,7 +504,7 @@ impl ContourForm {
         if !self.typed_bottom {
             // Where the cut ends unless typed: inside, where the openings picked end (a
             // contour being changed says where it ended when it was last worked out).
-            let worked = || self.worked.get().and_then(|(_, preview)| preview.numbers.get("levels")?.as_array()?.last()?.as_f64());
+            let worked = || self.lowest();
             let found = match (self.inside(), &self.editing) {
                 // Round chains picked: their height.
                 _ if self.geometry == EDGES_PICKED && self.editing.is_none() => self.chains.first().map(|(_, chain)| chain.z),
@@ -550,6 +550,11 @@ impl ContourForm {
                 }
             }
         }
+    }
+
+    /// The Z of the lowest level it would cut, once that is worked out.
+    fn lowest(&self) -> Option<f64> {
+        self.worked.get()?.1.numbers.get("levels")?.as_array()?.last()?.as_f64()
     }
 
     /// The levels the contour would cut, as the form says them: how many, and how deep each.
@@ -637,6 +642,9 @@ impl ContourForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // By the lowest level worked out: a bottom height is cut to in place of `bottom`.
+        let lowest = self.lowest().unwrap_or(self.bottom);
+        let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| lowest <= placement.model.min.z + 1e-6);
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_contour");
         let mut new_tool = false;
@@ -801,7 +809,6 @@ impl ContourForm {
                     }
                     // What holds a part that is cut all the way down: its tabs, or a word that
                     // nothing does. Down to a shoulder's floor the part stands where it was.
-                    let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| self.bottom <= placement.model.min.z + 1e-6);
                     if self.tabs > 0 && self.passes <= 1 {
                         ui_kit::text(ui, tr("manufacture.contour_tabs_note"), ui_kit::Text::Note("manufacture_contour_loose"));
                     } else if all_the_way {
