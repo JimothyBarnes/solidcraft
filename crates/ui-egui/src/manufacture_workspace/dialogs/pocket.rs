@@ -291,7 +291,7 @@ impl PocketForm {
         self.error = None;
         if self.worked.result.is_err() {
             let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, typed, shown);
+            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {

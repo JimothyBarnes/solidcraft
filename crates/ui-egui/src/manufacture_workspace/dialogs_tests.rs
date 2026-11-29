@@ -624,6 +624,36 @@ fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_fir
 }
 
 #[test]
+fn a_tool_that_can_not_be_worked_out_shows_no_other_tools_speed_or_feed() {
+    let mut h = harness();
+    holed(&mut h);
+    for kind in ["flat_end_mill", "ball_end_mill"] {
+        add_tool(&mut h, kind, 6.0);
+    }
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let numbers = |h: &mut Harness| (drill_form(h).rpm, drill_form(h).feed);
+    let of_the_first = numbers(&mut h);
+    assert!(drill_form(&mut h).worked.get().is_some() && of_the_first.0 > 0.0 && of_the_first.1 > 0.0, "{of_the_first:?}");
+    // Past its flutes it can't be worked out, and its own numbers stay.
+    let depth = drill_form(&mut h).depth;
+    (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (500.0, true);
+    h.frames(3);
+    assert!(drill_form(&mut h).worked.trouble().is_some_and(|why| why.contains("flutes")), "{:?}", drill_form(&mut h).worked.trouble());
+    assert_eq!(numbers(&mut h), of_the_first);
+    // Nor can the other, which has a feed too: the numbers are not its own, and do not stay.
+    (drill_form(&mut h).tool, drill_form(&mut h).picked_tool) = (1, true);
+    h.frames(3);
+    let form = drill_form(&mut h);
+    assert!(form.tools[1].fed && form.worked.get().is_none());
+    assert_eq!(numbers(&mut h), (0.0, 0.0));
+    // A depth it can go to: its own.
+    drill_form(&mut h).depth = depth;
+    h.frames(3);
+    assert!(drill_form(&mut h).worked.get().is_some() && drill_form(&mut h).feed > 0.0, "{:?}", drill_form(&mut h).worked.trouble());
+}
+
+#[test]
 fn drill_starts_with_a_tool_made_for_holes_when_there_is_one_and_takes_a_thread_mill_for_no_tap() {
     let mut h = harness();
     holed(&mut h);

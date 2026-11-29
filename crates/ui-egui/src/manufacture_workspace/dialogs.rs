@@ -316,17 +316,14 @@ fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool 
 }
 
 /// The speed and feed an operation's form shows while it can't be worked out (nothing picked yet, a
-/// tool with no feed), those not `typed` (speed, feed) of the ones `shown`. The speed is the
-/// tool's own, when it has one, and never the own speed of a tool chosen before. A feed stays only
-/// for a tool that has one of its own to come back to.
-fn unworked(tools: &[ToolChoice], tool: usize, typed: (bool, bool), shown: (f64, f64)) -> (f64, f64) {
+/// tool with no feed), those not `typed` (speed, feed) of the ones `shown`. They stay only while
+/// the tool is the one they were worked out for (`last`, its number) and has a feed of its own
+/// to come back to, so no tool shows another's. The speed is the tool's own, when it has one.
+fn unworked(tools: &[ToolChoice], tool: usize, last: Option<u64>, typed: (bool, bool), shown: (f64, f64)) -> (f64, f64) {
     let chosen = tools.get(tool);
-    let speed = match chosen.and_then(|tool| tool.rpm) {
-        Some(own) => own,
-        None if tools.iter().any(|tool| tool.rpm == Some(shown.0)) => 0.0,
-        None => shown.0,
-    };
-    let feed = if chosen.is_some_and(|tool| tool.fed) { shown.1 } else { 0.0 };
+    let stay = chosen.is_some_and(|tool| tool.fed && last == Some(u64::from(tool.number)));
+    let (speed, feed) = if stay { shown } else { (0.0, 0.0) };
+    let speed = chosen.and_then(|tool| tool.rpm).unwrap_or(speed);
     (if typed.0 { shown.0 } else { speed }, if typed.1 { shown.1 } else { feed })
 }
 
@@ -392,11 +389,13 @@ fn refusal(ui: &mut egui::Ui, why: Option<&str>) {
 struct Worked<T> {
     key: Option<u64>,
     result: Result<T, String>,
+    /// The number of the tool it was last worked out with, for an operation's form.
+    tool: Option<u64>,
 }
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, result: Err(String::new()) }
+        Worked { key: None, result: Err(String::new()), tool: None }
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
@@ -412,6 +411,9 @@ impl<T> Worked<T> {
         }
         self.key = Some(key);
         self.result = make();
+        if self.result.is_ok() {
+            self.tool = params.get("tool").and_then(Value::as_u64);
+        }
         true
     }
 
@@ -1353,7 +1355,7 @@ impl FaceForm {
         self.error = None;
         if self.worked.result.is_err() {
             let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = unworked(&self.tools, self.tool, typed, shown);
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
@@ -1824,7 +1826,7 @@ impl DrillForm {
         self.error = None;
         if self.worked.result.is_err() {
             let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = unworked(&self.tools, self.tool, typed, shown);
+            (self.rpm, self.feed) = unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
         }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
