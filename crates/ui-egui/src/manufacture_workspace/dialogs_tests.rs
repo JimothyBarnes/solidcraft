@@ -904,6 +904,34 @@ fn a_form_in_inches_says_what_the_engine_says_in_inches_too() {
 }
 
 #[test]
+fn a_tool_given_another_number_takes_its_offsets_with_it() {
+    let mut h = harness();
+    add_tool(&mut h, "drill", 6.0);
+    add_tool(&mut h, "drill", 8.0);
+    let offsets = |h: &mut Harness, at: usize| {
+        let tool = data(h)["tools"][at].clone();
+        (tool["number"].as_u64(), tool["length_offset"].as_u64(), tool["diameter_offset"].as_u64())
+    };
+    assert_eq!(offsets(&mut h, 0), (Some(1), Some(1), Some(1)));
+    edit(&mut h.app, &Target::Tool(1));
+    h.frames(3);
+    tool_form(&mut h).number = 25;
+    h.frames(3);
+    press(&mut h, "OK");
+    assert_eq!((open(&h), offsets(&mut h, 0)), ("none", (Some(25), Some(25), Some(25))), "{:?}", h.app.status);
+    // Offsets that were not its number were given it on purpose, and stay.
+    let mut other = data(&mut h)["tools"][1].clone();
+    (other["length_offset"], other["diameter_offset"]) = (json!(40), json!(2));
+    h.app.run("cam.tool.edit", json!({"number": 2, "tool": other})).unwrap();
+    edit(&mut h.app, &Target::Tool(2));
+    h.frames(3);
+    tool_form(&mut h).number = 30;
+    h.frames(3);
+    press(&mut h, "OK");
+    assert_eq!(offsets(&mut h, 1), (Some(30), Some(40), Some(30)));
+}
+
+#[test]
 fn drill_shows_its_feed_a_revolution_alone_and_holds_it() {
     let mut h = harness();
     holed(&mut h);

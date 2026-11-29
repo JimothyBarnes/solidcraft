@@ -663,6 +663,33 @@ fn an_inch_sheet_and_program_say_their_notes_in_inches_too() {
 }
 
 #[test]
+fn the_sheet_says_the_length_offset_the_program_calls() {
+    // Every post calls the tool's number, whatever offset the tool keeps (decision 0053): T25
+    // keeps 5, as T5 did when it was given another number.
+    let mut s = drilling();
+    let mut tool = run(&mut s, "cam.data", json!({}))["data"]["tools"][0].clone();
+    (tool["number"], tool["length_offset"], tool["name"]) = (json!(25), json!(5), json!("Renumbered"));
+    run(&mut s, "cam.tool.create", json!({"tool": tool}));
+    let drill = json!({"holes": [[0, 0]], "depth": 5, "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 25, "drill": drill}));
+    let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
+    let page = sheet["html"].as_str().unwrap();
+    let row = page.lines().find(|line| line.contains("Renumbered") && line.starts_with("<tr><td class=\"n\">25</td>")).unwrap();
+    // T, name, diameter, flutes, stick-out, H, D, lowest Z.
+    let offset = row.split("<td").nth(6).unwrap();
+    let warned = |notes: &Value| notes.to_string().matches("tool 25 keeps length offset 5, but the program calls H25").count();
+    for post in ["haas_mill", "fanuc_mill", "rs274"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        let text = posted["text"].as_str().unwrap();
+        let called: Vec<&str> = text.split_whitespace().filter(|word| word.starts_with('H') && word[1..].parse::<u32>().is_ok()).collect();
+        assert_eq!(called, vec!["H25"], "{post}: {text}");
+        assert!(offset.contains(">25<"), "{post} calls H25, and the sheet says {offset}: {row}");
+        assert_eq!(warned(&posted["notes"]), 1, "{post}: {}", posted["notes"]);
+    }
+    assert_eq!(warned(&sheet["notes"]), 1, "{}", sheet["notes"]);
+}
+
+#[test]
 fn commands_that_measure_the_model_bring_it_up_to_date_first() {
     // A setup is placed on the bodies' exact boxes, so measuring it, working out a toolpath and
     // posting read the evaluated model: the engine finishes a stale model (one left behind by a

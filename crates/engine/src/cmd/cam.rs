@@ -2948,6 +2948,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         Err(why) => notes.push(format!("The simulation could not be run: {why}")),
     }
     let used: Vec<u32> = operations.iter().map(|o| o.tool).collect();
+    notes.extend(offset_notes(&d, &used));
     let tools: Vec<solidcraft_cam::SheetTool> = d
         .tools
         .iter()
@@ -2959,7 +2960,8 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
             diameter: t.geometry.diameter,
             flutes: t.flutes,
             stick_out: t.holder.stick_out,
-            length_offset: t.length_offset,
+            // What programs call, whatever offset the tool keeps.
+            length_offset: t.number,
             diameter_offset: t.diameter_offset,
         })
         .collect();
@@ -3044,6 +3046,19 @@ pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<P
     })
 }
 
+/// What to check where one of the tools `used` (their numbers) keeps another length offset than
+/// programs call for it: they call its number (decision 0053 of the CAM work).
+fn offset_notes(d: &ManufactureData, used: &[u32]) -> Vec<String> {
+    d.tools
+        .iter()
+        .filter(|tool| used.contains(&tool.number) && tool.length_offset != tool.number)
+        .map(|tool| {
+            let (number, kept) = (tool.number, tool.length_offset);
+            format!("tool {number} keeps length offset {kept}, but the program calls H{number}: set its length in H{number}")
+        })
+        .collect()
+}
+
 /// `notes` as someone who works in `units` reads them: in inches too (decision 0051 of the CAM work).
 fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
     let tidy = notes.iter().map(|note| solidcraft_cam::tidied(note));
@@ -3068,6 +3083,11 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let mut program: Option<Toolpath> = None;
     let mut placed = None;
     let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().collect();
+    // A post whose words for the length offset name the tool calls its number.
+    if post.tool_length_offset.as_deref().is_some_and(|words| words.contains("{tool}")) {
+        let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
+        notes.extend(offset_notes(&d, &used));
+    }
     // Where each operation starts in the program, with its name (decision 0029 of the CAM work).
     let mut starts: Vec<(usize, String)> = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {

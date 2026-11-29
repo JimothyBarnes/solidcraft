@@ -710,7 +710,8 @@ impl ToolForm {
 
     /// The `cam.tool.create` parameters, the tool named in the design's `units` when no name is
     /// typed; or `cam.tool.edit`'s, the tool as the design keeps it with the form's fields put in
-    /// (its holder, offsets, any more cutting data it has and a feed of its own stay as they are).
+    /// (its holder, offsets that are not its number, any more cutting data it has and a feed of its
+    /// own stay as they are).
     pub fn params(&self, units: &str) -> Value {
         let kind = word(&KINDS, self.kind);
         let name = match self.name.trim() {
@@ -777,6 +778,12 @@ impl ToolForm {
             _ if same_kind => was["thread_pitch"].clone(),
             _ => json!(0.0),
         };
+        // Offsets that were its number go with it; any others were given it on purpose.
+        for offset in ["length_offset", "diameter_offset"] {
+            if tool[offset] == tool["number"] {
+                tool[offset] = json!(self.number);
+            }
+        }
         tool["number"] = json!(self.number);
         tool["name"] = json!(name);
         tool["kind"] = json!(kind);
