@@ -303,6 +303,15 @@ fn check_feed(feed: f64) -> std::result::Result<(), String> {
 }
 
 impl Toolpath {
+    /// The fastest feed of its moves that cut (rapids have none), mm/min: `None` where none cuts.
+    pub fn fastest_feed(&self) -> Option<f64> {
+        let feeds = self.moves.iter().filter_map(|m| match *m {
+            Move::Linear { feed, .. } | Move::Arc { feed, .. } | Move::Drill { feed, .. } => Some(feed),
+            _ => None,
+        });
+        feeds.max_by(f64::total_cmp)
+    }
+
     /// Every move with the point it starts from.
     pub(crate) fn walk(&self) -> impl Iterator<Item = (Vec3, &Move)> {
         self.moves.iter().scan(self.start, |at, m| {

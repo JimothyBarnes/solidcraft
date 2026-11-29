@@ -429,6 +429,14 @@ fn speed_and_feed(
     (speed, typed)
 }
 
+/// Under an operation's feeds, what to check where it is faster than the setup's machine can cut
+/// (decision 0049 of the CAM work).
+fn too_fast(ui: &mut egui::Ui, worked: &Worked<OperationPreview>) {
+    if let Some(warning) = worked.get().and_then(|(_, preview)| preview.too_fast.as_deref()) {
+        ui_kit::status_line(ui, warning, ui_kit::StatusTone::Warning);
+    }
+}
+
 /// Sets a number an operation keeps, or takes it out so the command's own default applies.
 fn set_or_clear(object: &mut Value, key: &str, value: Option<f64>) {
     match value {
@@ -1633,6 +1641,7 @@ impl FaceForm {
                     speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
+                too_fast(ui, &self.worked);
                 if let Some(time) = &time {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
@@ -2256,11 +2265,13 @@ impl DrillForm {
                     let pitch = format!("{} {unit}/rev", length_number(tap.unwrap_or(0.0), units, decimals));
                     ui_kit::value_row(ui, tr("manufacture.feed_per_rev"), &pitch);
                     ui_kit::text(ui, tr("manufacture.drill_tap_feed"), ui_kit::Text::Note("manufacture_drill_tap_feed"));
+                    too_fast(ui, &self.worked);
                 } else {
                     self.heights.show(ui, units, decimals);
                     let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), None, units);
                     self.typed_rpm |= rpm;
                     self.typed_feed |= feed;
+                    too_fast(ui, &self.worked);
                 }
                 if let Some(time) = &time {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);

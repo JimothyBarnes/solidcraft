@@ -849,6 +849,39 @@ fn a_speed_typed_digit_by_digit_types_no_feed() {
 }
 
 #[test]
+fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
+    let mut h = harness();
+    holed(&mut h);
+    add_mill(&mut h, true);
+    add_tool(&mut h, "tap", 7.0);
+    h.app.run("cam.setup.create", json!({"machine": "haas_vf4ss"})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    face_form(&mut h).tool = 0;
+    h.frames(3);
+    let warned = |h: &mut Harness| face_form(h).worked.get().and_then(|(_, preview)| preview.too_fast.clone());
+    assert_eq!(warned(&mut h), None);
+    (face_form(&mut h).feed, face_form(&mut h).typed_feed) = (25_000.0, true);
+    h.frames(3);
+    let warning = warned(&mut h).unwrap();
+    assert!(warning.contains("25000 mm/min (984 in/min)") && h.widget(&warning).is_some(), "{warning}");
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["operation"]["face"]["feed"].as_f64()), ("none", Some(25_000.0)));
+    // A tap's feed is its pitch's, which is not typed: 1 mm a turn at 12 000 is under it, and a
+    // pitch of 4 is not.
+    let mut tap = data(&mut h)["tools"][1].clone();
+    tap["geometry"]["thread_pitch"] = json!(4.0);
+    h.app.run("cam.tool.edit", json!({"number": 2, "tool": tap})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let form = drill_form(&mut h);
+    (form.tool, form.picked_tool, form.rpm, form.typed_rpm) = (1, true, 8000.0, true);
+    h.frames(3);
+    let form = drill_form(&mut h);
+    let warning = form.worked.get().and_then(|(_, preview)| preview.too_fast.clone()).unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
+    assert!(warning.contains("32000 mm/min (1260 in/min)") && h.widget(&warning).is_some(), "{warning}");
+    press(&mut h, "Cancel");
+}
+
+#[test]
 fn drill_shows_its_feed_a_revolution_alone_and_holds_it() {
     let mut h = harness();
     holed(&mut h);
