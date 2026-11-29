@@ -111,7 +111,7 @@ fn cuts_at(path: &Toolpath, z: f64) -> Vec<Vec3> {
 #[test]
 fn along_a_steps_wall_the_tool_runs_its_radius_off_it_from_the_air_past_one_end_to_the_air_past_the_other() {
     let chain = vec![line((-30.0, 0.0), (30.0, 0.0))];
-    let done = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[chain.clone()]).unwrap();
+    let done = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), std::slice::from_ref(&chain)).unwrap();
     // 11 mm from the stock's top to the ledge, at most 10 a level: two of 5.5.
     assert_eq!(done.levels, vec![-5.5, -11.0]);
     assert!(near(done.offset, 10.0) && done.passes == 1);
@@ -218,9 +218,9 @@ fn passes_sideways_are_cut_the_furthest_first_each_along_the_chain() {
 fn a_contour_along_an_open_chain_takes_no_tabs_and_needs_something_beside_it() {
     let chain = vec![line((-30.0, 0.0), (30.0, 0.0))];
     let tabs = ContourOp { tabs: Some(Tabs { count: 2, width: None, height: None }), ..to_ledge() };
-    let e = tabs.toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[chain.clone()]).unwrap_err();
+    let e = tabs.toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), std::slice::from_ref(&chain)).unwrap_err();
     assert!(e.to_string().contains("no tabs"), "{e}");
-    let e = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &[], &[chain.clone()]).unwrap_err();
+    let e = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &[], std::slice::from_ref(&chain)).unwrap_err();
     assert!(e.to_string().contains("nothing stands above the bottom"), "{e}");
     // A chain that is no part of the walls' outline: nothing of the pass runs along it.
     let away = vec![line((-30.0, -15.0), (30.0, -15.0))];
