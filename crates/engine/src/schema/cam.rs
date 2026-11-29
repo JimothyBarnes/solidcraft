@@ -104,7 +104,11 @@ pub struct CamSetupCreateParams {
     /// it. An empty string clears it.
     #[serde(default)]
     pub material: Option<String>,
-    /// `{origin, orientation}` as in the Manufacture data.
+    /// `{origin, orientation}` as in the Manufacture data. The origin can also be `{kind: select}`
+    /// with one thing it is to follow as the model changes: `corner: [x, y, z]` a corner of a
+    /// solid, or `edge: [x, y, z]` a point on an edge (a round one's center, a straight one's
+    /// middle), in model coordinates (mm), with `body` where bodies touch; or `sketch` and
+    /// `point`, a sketch's feature id and its point's id. It is kept as a `model_point`.
     #[serde(default)]
     pub wcs: Option<Value>,
     /// 1 to 6 for G54 to G59.
@@ -177,6 +181,10 @@ pub struct CamSetupMeasured {
     /// `{origin, x_axis, y_axis, z_axis}` in model coordinates, then `model` and `stock` boxes and
     /// `clearance_z`, `retract_z` in the WCS, mm.
     pub placement: Value,
+    /// What to check about it: a work origin selected on the model that has moved and was found by
+    /// its shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// Find the holes a setup can drill.

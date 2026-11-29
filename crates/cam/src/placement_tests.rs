@@ -88,6 +88,20 @@ fn an_explicit_origin_and_axes_equal_to_the_models_are_used_as_given() {
 }
 
 #[test]
+fn an_origin_selected_on_the_model_is_where_it_was_found_and_nowhere_else() {
+    let s = Setup { wcs: Wcs { origin: WcsOrigin::ModelPoint { reference: "any".into() }, ..vise().wcs }, ..vise() };
+    let placed = s.place_at(block(), Some(p(10.0, 0.0, 20.0))).unwrap();
+    assert_eq!(placed.origin, p(10.0, 0.0, 20.0));
+    assert_eq!(placed.model, bounds(p(-10.0, 0.0, -20.0), p(50.0, 40.0, 0.0)));
+    for lost in [None, Some(p(f64::NAN, 0.0, 0.0)), Some(p(0.0, f64::INFINITY, 0.0)), Some(p(0.0, 0.0, 1e300))] {
+        let why = s.place_at(block(), lost).unwrap_err().to_string();
+        assert!(why.contains("has not been found"), "{lost:?}: {why}");
+    }
+    // Another kind of origin takes no notice of it.
+    assert_eq!(vise().place_at(block(), Some(p(1.0, 2.0, 3.0))).unwrap(), vise().place(block()).unwrap());
+}
+
+#[test]
 fn what_cannot_be_placed_yet_is_refused_by_name() {
     let cases: Vec<(Setup, &str)> = vec![
         (Setup { wcs: Wcs { orientation: WcsOrientation::FromFace { face: "face:top".into(), x_edge: None }, ..vise().wcs }, ..vise() }, "turned"),

@@ -1,0 +1,70 @@
+{
+  "en": {
+    "manufacture.origin_center": "Center of an edge of {name}",
+    "manufacture.origin_corner": "Corner of {name}",
+    "manufacture.origin_middle": "Middle of an edge of {name}",
+    "manufacture.origin_select": "Select",
+    "manufacture.origin_selecting": "Click a corner, a round edge for its center, a straight edge for its middle, or a sketch point. Escape keeps the origin as it was.",
+    "manufacture.origin_sketch_point": "Point of {name}"
+  },
+  "ar": {
+    "manufacture.origin_center": "مركز حافة من {name}",
+    "manufacture.origin_corner": "زاوية من {name}",
+    "manufacture.origin_middle": "منتصف حافة من {name}",
+    "manufacture.origin_select": "تحديد",
+    "manufacture.origin_selecting": "انقر على زاوية، أو على حافة دائرية لأخذ مركزها، أو على حافة مستقيمة لأخذ منتصفها، أو على نقطة في رسم تخطيطي. يُبقي Escape نقطة الأصل كما كانت.",
+    "manufacture.origin_sketch_point": "نقطة من {name}"
+  },
+  "he": {
+    "manufacture.origin_center": "מרכז של קצה של {name}",
+    "manufacture.origin_corner": "פינה של {name}",
+    "manufacture.origin_middle": "אמצע של קצה של {name}",
+    "manufacture.origin_select": "בחירה",
+    "manufacture.origin_selecting": "לחצו על פינה, על קצה עגול לקבלת המרכז שלו, על קצה ישר לקבלת האמצע שלו, או על נקודה בשרטוט. Escape משאיר את הראשית כפי שהייתה.",
+    "manufacture.origin_sketch_point": "נקודה של {name}"
+  },
+  "ja": {
+    "manufacture.origin_center": "{name} のエッジの中心",
+    "manufacture.origin_corner": "{name} の角",
+    "manufacture.origin_middle": "{name} のエッジの中点",
+    "manufacture.origin_select": "選択",
+    "manufacture.origin_selecting": "角、円形エッジ（中心）、直線エッジ（中点）、またはスケッチの点をクリックします。Escape で原点は元のままになります。",
+    "manufacture.origin_sketch_point": "{name} の点"
+  },
+  "vi": {
+    "manufacture.origin_center": "Tâm một cạnh của {name}",
+    "manufacture.origin_corner": "Góc của {name}",
+    "manufacture.origin_middle": "Trung điểm một cạnh của {name}",
+    "manufacture.origin_select": "Chọn",
+    "manufacture.origin_selecting": "Nhấp vào một góc, một cạnh tròn để lấy tâm, một cạnh thẳng để lấy trung điểm, hoặc một điểm của bản phác thảo. Escape giữ nguyên gốc tọa độ.",
+    "manufacture.origin_sketch_point": "Điểm của {name}"
+  },
+  "zh": {
+    "manufacture.origin_center": "{name} 的边的圆心",
+    "manufacture.origin_corner": "{name} 的角点",
+    "manufacture.origin_middle": "{name} 的边的中点",
+    "manufacture.origin_select": "选择",
+    "manufacture.origin_selecting": "单击一个角点、圆形边（取其圆心）、直边（取其中点）或草图点。按 Escape 保持原点不变。",
+    "manufacture.origin_sketch_point": "{name} 的点"
+  },
+  "de": {
+    "manufacture.origin_center": "Mittelpunkt einer Kante von {name}",
+    "manufacture.origin_corner": "Ecke von {name}",
+    "manufacture.origin_middle": "Mitte einer Kante von {name}",
+    "manufacture.origin_select": "Auswählen",
+    "manufacture.origin_selecting": "Klicken Sie auf eine Ecke, eine runde Kante (ihr Mittelpunkt), eine gerade Kante (ihre Mitte) oder einen Skizzenpunkt. Escape lässt den Nullpunkt, wie er war.",
+    "manufacture.origin_sketch_point": "Punkt von {name}"
+  },
+  "ko": {
+    "manufacture.origin_center": "{name} 모서리의 중심",
+    "manufacture.origin_corner": "{name}의 모서리 점",
+    "manufacture.origin_middle": "{name} 모서리의 중간점",
+    "manufacture.origin_select": "선택",
+    "manufacture.origin_selecting": "모서리 점, 원형 모서리(중심), 직선 모서리(중간점) 또는 스케치 점을 클릭하세요. Escape를 누르면 원점이 그대로 유지됩니다.",
+    "manufacture.origin_sketch_point": "{name}의 점"
+  },
+  "en-GB": {
+    "manufacture.origin_center": "Centre of an edge of {name}",
+    "manufacture.origin_selecting": "Click a corner, a round edge for its centre, a straight edge for its middle, or a sketch point. Escape keeps the origin as it was."
+  }
+}

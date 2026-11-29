@@ -38,7 +38,7 @@ pub const MAX_DESIGN_TOOLS: usize = 1000;
 /// The most references (bodies, faces) one setup may list.
 pub const MAX_REFERENCES: usize = 1000;
 const MAX_NAME: usize = 200;
-const MAX_REFERENCE: usize = 512;
+const MAX_REFERENCE: usize = 4096;
 /// The largest stock offset accepted, in mm.
 const MAX_STOCK_OFFSET: f64 = 10_000.0;
 

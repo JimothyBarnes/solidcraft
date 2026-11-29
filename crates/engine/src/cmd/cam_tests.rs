@@ -598,11 +598,14 @@ fn a_form_previews_a_setup_before_it_is_made() {
 fn commands_that_measure_the_model_bring_it_up_to_date_first() {
     // A setup is placed on the bodies' exact boxes, so measuring it, working out a toolpath and
     // posting read the evaluated model: the engine finishes a stale model (one left behind by a
-    // live drag) before they run. The others read and write only the design's Manufacture data.
+    // live drag) before they run. So do making and changing a setup, whose origin may be selected
+    // on the model (decision 0048). The others read and write only the design's Manufacture data.
     for spec in super::COMMANDS {
         let measures = matches!(
             spec.id,
-            "cam.setup.measure"
+            "cam.setup.create"
+                | "cam.setup.edit"
+                | "cam.setup.measure"
                 | "cam.setup.holes"
                 | "cam.setup.openings"
                 | "cam.setup.outline"

@@ -30,6 +30,7 @@ mod cam_drill;
 mod cam_heights;
 mod cam_holes;
 mod cam_library;
+mod cam_origin;
 mod cam_outline;
 mod cam_pockets;
 mod cam_posts;
@@ -233,6 +234,9 @@ pub use cam::{
 };
 pub use cam_drill::{MANUFACTURE_BREAKTHROUGH, manufacture_hole_depth};
 pub use cam_library::manufacture_library;
+pub use cam_origin::{
+    OriginKind, SelectedOrigin, manufacture_click_origin, manufacture_origin_note, manufacture_select_origin, manufacture_selected_origin,
+};
 pub use cam_posts::{CamPostEntry, CamPostLibrary, CamPostProperty, MAX_POST_PROPERTY_TEXT, manufacture_post_folder, manufacture_post_library};
 pub(crate) use clipboard::component_path_form;
 pub(crate) use clipboard::copy_keys;
