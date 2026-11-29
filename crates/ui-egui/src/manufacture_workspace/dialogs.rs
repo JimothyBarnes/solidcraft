@@ -28,10 +28,15 @@ use solidcraft_ui_text::{tr, tr_label};
 use crate::SolveApp;
 use crate::ui_kit;
 
+use form_tabs::{helped, helped_row};
+
+pub(crate) use form_tabs::Tab;
+
 mod bore;
 mod chamfer;
 mod contour;
 mod engrave;
+mod form_tabs;
 mod heights;
 mod library;
 mod pocket;
@@ -410,11 +415,14 @@ fn speed_and_feed(
     flutes: Option<f64>,
     units: &str,
 ) -> (bool, bool) {
-    let speed = ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed();
+    let speed = helped(ui, "manufacture.help_spindle_speed", |ui| {
+        ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm"))
+    })
+    .changed();
     let a_minute = *rpm * flutes.unwrap_or(1.0);
     HeldFeed::follow(held, feed, a_minute);
     let mut typed = false;
-    if flutes.is_some() && ui_kit::row(ui, tr("manufacture.face_feed"), |ui| feed_field(ui, feed, units)) {
+    if flutes.is_some() && helped_row(ui, "manufacture.face_feed", "manufacture.help_feed", |ui| feed_field(ui, feed, units)) {
         (*held, typed) = (None, true);
     }
     let mut each = match held {
@@ -422,8 +430,11 @@ fn speed_and_feed(
         None if a_minute > 0.0 => Some(*feed / a_minute).filter(|each| each.is_finite()).unwrap_or(0.0),
         None => 0.0,
     };
-    let label = tr(if flutes.is_some() { "manufacture.tool_chip_load" } else { "manufacture.feed_per_rev" });
-    if ui_kit::row(ui, label, |ui| each_field(ui, &mut each, units, flutes.is_none())) {
+    let (label, help) = match flutes {
+        Some(_) => ("manufacture.tool_chip_load", "manufacture.help_chip_load"),
+        None => ("manufacture.feed_per_rev", "manufacture.help_feed_per_rev"),
+    };
+    if helped_row(ui, label, help, |ui| each_field(ui, &mut each, units, flutes.is_none())) {
         (*held, *feed, typed) = (Some(HeldFeed { each, a_minute }), each * a_minute, true);
     }
     (speed, typed)

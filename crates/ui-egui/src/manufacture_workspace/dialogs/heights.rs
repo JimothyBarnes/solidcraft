@@ -7,6 +7,7 @@ use solidcraft_engine::Sel;
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_ui_text::tr;
 
+use super::form_tabs::helped;
 use super::{labels, word};
 use crate::SolveApp;
 use crate::manufacture_workspace::picking;
@@ -46,6 +47,10 @@ const HEIGHTS: [(&str, &str); 4] = [
     ("top", "manufacture.height_top"),
     ("bottom", "manufacture.height_bottom"),
 ];
+
+/// What the help on each height's row says, in the same order.
+const HEIGHTS_HELP: [&str; 4] =
+    ["manufacture.help_height_clearance", "manufacture.help_height_retract", "manufacture.help_height_top", "manufacture.help_height_bottom"];
 
 fn froms(height: usize) -> &'static [(&'static str, &'static str)] {
     match height {
@@ -133,6 +138,11 @@ impl HeightsForm {
         self.picking.is_some()
     }
 
+    /// Waits for no point any longer: another of the form's tabs was opened.
+    pub(crate) fn let_go(&mut self) {
+        self.picking = None;
+    }
+
     /// Takes the point clicked on the model for the height waiting for one, if one was clicked
     /// since the last frame, and puts back what was picked for the form. Whether it took one.
     pub(crate) fn take_point(&mut self, app: &mut SolveApp, ctx: &egui::Context) -> bool {
@@ -158,34 +168,41 @@ impl HeightsForm {
     /// offset, and for a point, the point and a button to pick it.
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
         let changed = self.rows.iter().zip(self.shown).any(|(row, shown)| shown && *row != Row::default());
-        ui_kit::editor_section(ui, "manufacture_heights", tr("manufacture.heights"), changed, |ui| {
-            for (k, (key, label)) in HEIGHTS.iter().enumerate() {
-                if !self.shown.get(k).copied().unwrap_or(false) {
-                    continue;
+        ui_kit::editor_section(ui, "manufacture_heights", tr("manufacture.heights"), changed, |ui| self.rows(ui, units, decimals));
+    }
+
+    /// The section's rows alone, for a form with a tab of its own for them.
+    pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
+        for (k, (key, label)) in HEIGHTS.iter().enumerate() {
+            if !self.shown.get(k).copied().unwrap_or(false) {
+                continue;
+            }
+            let names = labels(froms(k));
+            let Some(row) = self.rows.get_mut(k) else { continue };
+            helped(ui, HEIGHTS_HELP.get(k).copied().unwrap_or("manufacture.help_heights"), |ui| {
+                ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names)
+            });
+            helped(ui, "manufacture.help_height_offset", |ui| {
+                ui_kit::row(ui, tr("manufacture.height_offset"), |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
+            });
+            if word(froms(k), row.from) != "point" {
+                continue;
+            }
+            match (self.picking.as_ref().is_some_and(|(at, _)| *at == k), row.at) {
+                (true, _) => {
+                    ui_kit::text(ui, tr("manufacture.height_picking"), ui_kit::Text::Note("manufacture_height_picking"));
                 }
-                let names = labels(froms(k));
-                let Some(row) = self.rows.get_mut(k) else { continue };
-                ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names);
-                ui_kit::row(ui, tr("manufacture.height_offset"), |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals));
-                if word(froms(k), row.from) != "point" {
-                    continue;
-                }
-                match (self.picking.as_ref().is_some_and(|(at, _)| *at == k), row.at) {
-                    (true, _) => {
-                        ui_kit::text(ui, tr("manufacture.height_picking"), ui_kit::Text::Note("manufacture_height_picking"));
+                (false, at) => {
+                    if let Some(at) = at {
+                        let place = at.iter().map(|v| format_length(*v, units, decimals)).collect::<Vec<_>>().join(", ");
+                        ui_kit::value_row(ui, tr("manufacture.height_point"), &place);
                     }
-                    (false, at) => {
-                        if let Some(at) = at {
-                            let place = at.iter().map(|v| format_length(*v, units, decimals)).collect::<Vec<_>>().join(", ");
-                            ui_kit::value_row(ui, tr("manufacture.height_point"), &place);
-                        }
-                        if ui_kit::icon_label_button(ui, tr("manufacture.height_pick"), "point", true, false).clicked() {
-                            self.picking = Some((k, None));
-                        }
+                    if ui_kit::icon_label_button(ui, tr("manufacture.height_pick"), "point", true, false).clicked() {
+                        self.picking = Some((k, None));
                     }
                 }
             }
-        });
+        }
     }
 }
 
