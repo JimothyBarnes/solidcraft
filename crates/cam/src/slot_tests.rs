@@ -298,7 +298,7 @@ fn a_slot_cut_with_a_tool_as_wide_is_cut_to_size_and_a_narrower_tool_leaves_its_
     assert_eq!(d.left, vec![1.0]);
     assert_eq!(
         d.notes,
-        vec!["tool 2 (8 mm across) is narrower than the slot at X 20 Y 0 (10.000 mm wide): 1.000 mm stays on each wall, for an inside contour to finish".to_string()]
+        vec!["tool 2 (8 mm across) is narrower than the slot at X 20 mm Y 0 mm (10.000 mm wide): 1.000 mm stays on each wall, for an inside contour to finish".to_string()]
     );
 }
 
@@ -403,13 +403,13 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
     // A tool wider than the slot, by anything a machine could show.
     assert_eq!(
         refused(&at, &mill(10.01), &[shape()]),
-        "tool 2 (10.01 mm across) is wider than the slot at X 20 Y 0, which is 10.000 mm wide: use a narrower tool"
+        "tool 2 (10.01 mm across) is wider than the slot at X 20 mm Y 0 mm, which is 10.000 mm wide: use a narrower tool"
     );
     // A point given with a zero that carries a minus sign is said without it.
-    assert!(refused(&one([-0.0, -0.0]), &mill(10.01), &[shape()]).contains("the slot at X 0 Y 0, which"));
+    assert!(refused(&one([-0.0, -0.0]), &mill(10.01), &[shape()]).contains("the slot at X 0 mm Y 0 mm, which"));
     // What is not a slot, by its point.
     let pocket = SlotShape { bottom: -7.0, region: Region2 { outer: Loop2::circle(q(20.0, 0.0), 8.0), holes: vec![] } };
-    assert_eq!(refused(&at, &mill(10.0), &[pocket]), "the slot at X 20 Y 0: it is round: drill it or bore it");
+    assert_eq!(refused(&at, &mill(10.0), &[pocket]), "the slot at X 20 mm Y 0 mm: it is round: drill it or bore it");
     // Heights: a bottom that is not below the top, a slot deeper than the tool reaches, levels
     // deeper than its flutes.
     assert!(

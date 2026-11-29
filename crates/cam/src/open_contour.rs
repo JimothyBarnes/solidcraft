@@ -69,7 +69,7 @@ impl ContourOp {
             let from = chain.first().map_or(Vec2 { x: 0.0, y: 0.0 }, Seg2Geom::start);
             if plan.steps.is_empty() {
                 return bad(format!(
-                    "the tool can't go along the open chain from X {:.3} Y {:.3}: its path {offset} mm from what stands above the bottom (Z {bottom:.3} mm) runs nowhere along it. An open chain must be the foot of something standing above the bottom, or its top edge with the bottom given below it, upright there and with room for the tool beside it",
+                    "the tool can't go along the open chain from X {:.3} mm Y {:.3} mm: its path {offset} mm from what stands above the bottom (Z {bottom:.3} mm) runs nowhere along it. An open chain must be the foot of something standing above the bottom, or its top edge with the bottom given below it, upright there and with room for the tool beside it",
                     from.x, from.y
                 ));
             }
@@ -78,7 +78,7 @@ impl ContourOp {
                 let turns = (per_level / angle.tan() / (2.0 * step.length())).ceil();
                 if !(turns <= MAX_RAMP_TURNS) {
                     return bad(format!(
-                        "a pass {:.3} mm long along the open chain from X {:.3} Y {:.3} has no air at either end, and the ramp down {per_level} mm along it would take {turns} turns: give the operation a smaller stepdown",
+                        "a pass {:.3} mm long along the open chain from X {:.3} mm Y {:.3} mm has no air at either end, and the ramp down {per_level} mm along it would take {turns} turns: give the operation a smaller stepdown",
                         step.length(),
                         from.x,
                         from.y

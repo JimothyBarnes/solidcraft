@@ -2060,7 +2060,7 @@ fn an_inside_contour_goes_round_an_opening_read_from_the_model() {
     // Under the pocket's floor there is no opening: a bottom there is refused, not cut.
     run(&mut s, "cam.op.edit", json!({"id": "op-2", "contour": {"side": "inside", "openings": [[30, 0]], "bottom": -12}}));
     let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
-    assert!(why.contains("X 30 Y 0 is not in an opening of the part at Z -12 mm"), "{why}");
+    assert!(why.contains("X 30 mm Y 0 mm is not in an opening of the part at Z -12 mm"), "{why}");
     // Given its bottom, the window is cut that far and no further.
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[-15, 0]], "bottom": -10}}));
     assert_eq!(run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"]["levels"], json!([-5.0, -10.0]));
@@ -2072,11 +2072,11 @@ fn an_inside_contour_goes_round_an_opening_read_from_the_model() {
     // in no opening; an inside contour needs its openings, and an outside one takes none.
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[-15, 0], [30, 0]]}}));
     let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-    assert!(why.contains("the openings are cut to different depths (Z -21 and Z -9 mm)"), "{why}");
+    assert!(why.contains("the openings are cut to different depths (Z -21 mm and Z -9 mm)"), "{why}");
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[45, 35]]}}));
-    assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("X 45 Y 35 is on top of the part, not in an opening"));
+    assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("X 45 mm Y 35 mm is on top of the part, not in an opening"));
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[70, 0]]}}));
-    assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("X 70 Y 0 is not in an opening of the part at Z -21 mm"));
+    assert!(refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"})).contains("X 70 mm Y 0 mm is not in an opening of the part at Z -21 mm"));
     // (Those two are refused as the operation is changed: nothing of the model is needed to say so.)
     assert!(refused(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside"}})).contains("1 to 1000 openings, not 0"));
     assert!(
@@ -2479,7 +2479,7 @@ fn openings_read_lately_are_kept_and_read_again_when_the_model_changes() {
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"side": "inside", "openings": [[40, 30]]}}));
     for _ in 0..2 {
         let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-        assert!(why.contains("X 40 Y 30 is on top of the part, not in an opening"), "{why}");
+        assert!(why.contains("X 40 mm Y 30 mm is on top of the part, not in an opening"), "{why}");
     }
 }
 
@@ -3674,7 +3674,7 @@ fn a_hole_picked_that_is_not_there_is_refused_by_its_point() {
     let drill = json!({"picked": [[53.0, 10.0, 12.0], [30.0, 20.0, 20.0]], "cycle": {"type": "drill", "dwell": 0}});
     run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": drill}));
     let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
-    assert!(why.contains("the hole picked at X 30.000 Y 20.000 Z 20.000 is not there now"), "{why}");
+    assert!(why.contains("the hole picked at X 30.000 mm Y 20.000 mm Z 20.000 mm is not there now"), "{why}");
     // Holes, holes picked and points are one at a time, and a point's depth is the operation's.
     let both = json!({"holes": [[0, 0]], "picked": [[53.0, 10.0, 12.0]], "depth": 5, "cycle": {"type": "drill", "dwell": 0}});
     assert!(refused(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": both})).contains("one of them, not several"));

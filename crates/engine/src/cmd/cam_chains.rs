@@ -212,7 +212,7 @@ pub(super) fn chains(bodies: &[(&str, &Body)], plane: &Plane, picks: &[Vec3]) ->
     let mut out: Vec<Chain> = Vec::new();
     for pick in picks {
         let (p, h) = local(plane, *pick);
-        let here = format!("X {:.3} Y {:.3} Z {:.3}", pick.x, pick.y, pick.z);
+        let here = format!("X {:.3} mm Y {:.3} mm Z {:.3} mm", pick.x, pick.y, pick.z);
         // The nearest level edge of any body.
         let mut best: Option<(usize, usize, f64)> = None;
         for (b, &(name, body)) in bodies.iter().enumerate() {

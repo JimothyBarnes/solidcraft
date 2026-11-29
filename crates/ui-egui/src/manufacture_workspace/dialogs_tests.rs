@@ -888,16 +888,18 @@ fn a_form_in_inches_says_what_the_engine_says_in_inches_too() {
     add_tool(&mut h, "drill", 6.0);
     h.app.run("cam.setup.create", json!({})).unwrap();
     ribbon(&mut h, "cam.op.drill");
-    // Past the 40 mm of flutes, 1.5748 in: 50.8 mm is 2 in.
+    // Past the 40 mm of flutes, 1.5748 in. 50.8 mm and the 118 degree point of 6, 3 / tan 59, is
+    // 52.602581857 mm: shown as 52.6026, which is 2.0710 in.
     (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (50.8, true);
     h.frames(3);
     let why = drill_form(&mut h).worked.trouble().unwrap_or_default().to_string();
-    assert!(why.contains("40 mm of flutes") && h.widget(&why).is_some(), "{why}");
+    assert!(why.contains("52.60258185") && h.widget(&why).is_none(), "{why}");
+    let mm = "the holes go 52.6026 mm deep, past tool 1's 40 mm of flutes: chips would pack";
+    let both = "the holes go 52.6026 mm (2.071 in) deep, past tool 1's 40 mm (1.5748 in) of flutes: chips would pack";
+    assert!(h.widget(mm).is_some() && h.widget(both).is_none(), "{why}");
     h.app.preferences.manufacture_units = "in".into();
     h.frames(3);
-    let both = solidcraft_engine::cmd::manufacture_with_inches(&why);
-    assert!(both.contains("40 mm (1.5748 in) of flutes"), "{both}");
-    assert!(h.widget(&both).is_some() && h.widget(&why).is_none(), "{both}");
+    assert!(h.widget(both).is_some() && h.widget(mm).is_none(), "{why}");
     press(&mut h, "Cancel");
 }
 
@@ -1258,7 +1260,7 @@ fn drill_says_what_is_missing_and_when_there_is_nothing_to_drill() {
     h.frames(3);
     let why = drill_form(&mut h).worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("flute"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&solidcraft_engine::cmd::manufacture_tidied(&why)).is_some());
     // The depth each kind of bottom asks for (decision 0012), the engine's rule.
     let group = |bottom| HoleGroup { diameter: 6.0, top: -1.0, depth: 20.0, bottom, holes: vec![[0.0, 0.0]] };
     assert_eq!(manufacture_hole_depth(&group(HoleBottom::Through), None), (21.0, "full_diameter"));

@@ -145,7 +145,7 @@ impl<'a> Finder<'a> {
 
     /// The floor under the point `at` of the plane and the air just above it, whatever is over it.
     fn region_at(&mut self, at: Vec2) -> Result<Pocket, String> {
-        let here = format!("X {} Y {}", at.x, at.y);
+        let here = format!("X {} mm Y {} mm", at.x, at.y);
         let (floor, body, face) = match self.under(at)? {
             Under::Nothing => return Err(format!("there is nothing of the part under {here}")),
             Under::NotFlat => return Err(format!("the part is not flat and facing up at {here}: a pocket is named by a point on its floor")),
@@ -165,7 +165,7 @@ impl<'a> Finder<'a> {
     /// finder's body `body` and the faces of that height joined to it: the floor, and what
     /// stands above it, whatever is over it.
     fn open_at(&mut self, floor: f64, body: usize, face: usize, at: Vec2) -> Result<Pocket, String> {
-        let here = format!("X {} Y {}", at.x, at.y);
+        let here = format!("X {} mm Y {} mm", at.x, at.y);
         let Some(&(name, solid)) = self.bodies.get(body) else { return Err(format!("there is nothing of the part under {here}")) };
         let faces = floor_faces(solid, face, &self.plane, floor, self.hair).map_err(|e| format!("body '{name}', the floor at {here}: {e}"))?;
         let as_region = |rings: &[Loop2]| {
@@ -205,7 +205,7 @@ impl<'a> Finder<'a> {
     /// the cut to above the bodies, is cut from what the bodies have above the cut, and nothing
     /// may be left.
     fn nothing_past(&self, walls: &[Region2], floor: f64, at: Vec2) -> Result<(), String> {
-        let here = format!("X {} Y {}", at.x, at.y);
+        let here = format!("X {} mm Y {} mm", at.x, at.y);
         let (cut, height) = (self.plane.offset(floor + self.hair), self.top - floor);
         if height <= 2.0 * self.hair {
             return Ok(());
@@ -300,7 +300,7 @@ impl<'a> Finder<'a> {
     /// nothing is under it and the opening goes through. The wall and what stands in the
     /// opening are read a hair above that height, with nothing in the way above.
     pub(super) fn opening_at(&mut self, at: Vec2, bottom: Option<f64>, lowest: f64) -> Result<Pocket, String> {
-        let here = format!("X {} Y {}", at.x, at.y);
+        let here = format!("X {} mm Y {} mm", at.x, at.y);
         let floor = match bottom {
             Some(bottom) => bottom.max(lowest),
             None => match self.under(at)? {
@@ -326,7 +326,7 @@ impl<'a> Finder<'a> {
     /// down to its floor, and nothing hangs over it. Exactly: the region, shrunk by a hair, as a
     /// prism from above the floor to above the bodies meets none of them.
     fn clear_above(&self, pocket: &Pocket, at: Vec2) -> Result<(), String> {
-        self.nothing_over(pocket, &format!("the pocket at X {} Y {}", at.x, at.y))
+        self.nothing_over(pocket, &format!("the pocket at X {} mm Y {} mm", at.x, at.y))
     }
 
     /// [`Finder::clear_above`] for the pocket `what` names.

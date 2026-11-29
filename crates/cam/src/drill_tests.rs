@@ -394,7 +394,7 @@ fn holes_of_their_own_heights_are_refused_by_the_deepest_or_the_highest() {
     // 41 deep to the tip is past 40 mm of flutes: that hole is named.
     holes[2].depth = 41.0;
     let e = o.toolpath_of(&holes, None, &drill10(), &placed(), Some("aluminium")).unwrap_err().to_string();
-    assert!(e.contains("the deepest hole (X 20.000 Y 0.000) goes 41 mm deep") && e.contains("40 mm of flutes"), "{e}");
+    assert!(e.contains("the deepest hole (X 20.000 mm Y 0.000 mm) goes 41 mm deep") && e.contains("40 mm of flutes"), "{e}");
     // R 2 above a hole on a boss 24 up is above the clearance height (25).
     let mut o = op(vec![], 0.0);
     o.r_above = Some(2.0);

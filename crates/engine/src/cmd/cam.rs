@@ -881,7 +881,7 @@ fn chain_pockets(
             return Err(bad(
                 cmd,
                 format!(
-                    "the open chain of edges picked that ends at X {:.3} Y {:.3} is the top edge of a wall, with nothing beside it to pocket: pick the chain at the pocket's floor, the foot of its wall",
+                    "the open chain of edges picked that ends at X {:.3} mm Y {:.3} mm is the top edge of a wall, with nothing beside it to pocket: pick the chain at the pocket's floor, the foot of its wall",
                     end.x, end.y
                 ),
             ));
@@ -896,7 +896,7 @@ fn chain_pockets(
             for (wall, islands) in super::cam_chains::walls(&closed) {
                 let Some(chain) = closed.get(wall) else { continue };
                 let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
-                let what = format!("the pocket inside the chain at X {:.3} Y {:.3} Z {:.3}", start.x, start.y, chain.z);
+                let what = format!("the pocket inside the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
                 // A micron below the part's top is still its top.
                 if bottom.is_none() && p.model.max.z - chain.z <= 1e-3 {
                     return Err(bad(
@@ -914,7 +914,7 @@ fn chain_pockets(
             // pocket found there is (decision 0043), once however many chains border it.
             for chain in chains.iter().filter(|c| !c.closed) {
                 let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
-                let what = format!("the pocket beside the chain at X {:.3} Y {:.3} Z {:.3}", start.x, start.y, chain.z);
+                let what = format!("the pocket beside the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
                 let pocket = finder.beside_chain(&chain.segs, chain.z, &what).map_err(|e| bad(cmd, e))?;
                 if !found.iter().any(|(_, known)| *known == pocket) {
                     found.push((what, pocket));
@@ -960,7 +960,7 @@ fn chamfer_chains(
             return Err(bad(
                 cmd,
                 format!(
-                    "the chain of edges picked does not close: it ends at X {:.3} Y {:.3} (where its wall ends, or two edges go on): a chamfer along an open chain is not cut yet, so pick edges that go all the way round",
+                    "the chain of edges picked does not close: it ends at X {:.3} mm Y {:.3} mm (where its wall ends, or two edges go on): a chamfer along an open chain is not cut yet, so pick edges that go all the way round",
                     end.x, end.y
                 ),
             ));
@@ -972,7 +972,7 @@ fn chamfer_chains(
             let mut found = Vec::with_capacity(chains.len());
             for chain in &chains {
                 let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
-                let what = format!("the chain at X {:.3} Y {:.3} Z {:.3}", start.x, start.y, chain.z);
+                let what = format!("the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
                 let ring = solidcore_record::Loop2 { segs: chain.segs.clone() }.ccw();
                 let wall = finder.chamfer_wall(&ring, chain.z - leg - CHAMFER_WALL_BELOW, chain.z - tip, reach, &what).map_err(|e| bad(cmd, e))?;
                 found.push(solidcraft_cam::ChamferChain { top: chain.z, wall });
@@ -1068,7 +1068,7 @@ fn openings_of(
     let Some(floor) = found.first().map(|opening| opening.floor) else { return Err("an inside contour needs an opening to go round".into()) };
     if let Some(other) = found.iter().find(|opening| (opening.floor - floor).abs() > 1e-6) {
         return Err(format!(
-            "the openings are cut to different depths (Z {floor} and Z {} mm): make an operation for each depth, or give the bottom",
+            "the openings are cut to different depths (Z {floor} mm and Z {} mm): make an operation for each depth, or give the bottom",
             other.floor
         ));
     }
@@ -2074,7 +2074,7 @@ fn worked_out(
                                     of(
                                         op,
                                         format!(
-                                            "there is no opening at X {} Y {} whose rim the tool can break: none in the part's top there, or one not open as far down as the tool's point goes",
+                                            "there is no opening at X {} mm Y {} mm whose rim the tool can break: none in the part's top there, or one not open as far down as the tool's point goes",
                                             at[0], at[1]
                                         ),
                                     ),
@@ -3046,9 +3046,10 @@ pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<P
 
 /// `notes` as someone who works in `units` reads them: in inches too (decision 0051 of the CAM work).
 fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
+    let tidy = notes.iter().map(|note| solidcraft_cam::tidied(note));
     match units {
-        LengthUnit::Millimetre => notes,
-        LengthUnit::Inch => notes.iter().map(|note| solidcraft_cam::with_inches(note)).collect(),
+        LengthUnit::Millimetre => tidy.collect(),
+        LengthUnit::Inch => tidy.map(|note| solidcraft_cam::with_inches(&note)).collect(),
     }
 }
 
