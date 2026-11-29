@@ -47,6 +47,8 @@ use crate::viewport::NavMode;
 use solidcraft_theme::Tokens;
 
 pub const UNITS: &[&str] = &["mm", "cm", "m", "in", "ft"];
+/// What `manufacture_units` can be.
+pub const MANUFACTURE_UNITS: &[&str] = &["in", "mm", "design"];
 pub const OPENSCAD_NAV: &str = "openscad";
 pub const TOUCHPAD_NAV: &str = "touchpad";
 /// A mouse button that can drag the camera.
@@ -4321,6 +4323,9 @@ fn prepare_preferences(
     if !UNITS.contains(&new.default_units.as_str()) {
         return Err(format!("units must be one of {}", UNITS.join(", ")));
     }
+    if !MANUFACTURE_UNITS.contains(&new.manufacture_units.as_str()) {
+        return Err(format!("`manufacture_units` must be one of {}", MANUFACTURE_UNITS.join(", ")));
+    }
     if !WINDOW_SYSTEMS.contains(&new.window_system.as_str()) {
         return Err(format!("`window_system` must be one of {}", WINDOW_SYSTEMS.join(", ")));
     }
@@ -7337,6 +7342,7 @@ mod tests {
             ("default_units", json!("ft"), PAGE_DESIGN),
             ("default_projection", json!("first"), PAGE_DESIGN),
             ("length_decimals", json!(5), PAGE_DESIGN),
+            ("manufacture_units", json!("mm"), PAGE_DESIGN),
             ("angle_decimals", json!(4), PAGE_DESIGN),
             ("parameter_list_rows", json!(75), PAGE_DESIGN),
             ("step_values", json!(true), PAGE_DESIGN),

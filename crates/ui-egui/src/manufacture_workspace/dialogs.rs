@@ -11,7 +11,7 @@
 //! beside the fields that fix it.
 //!
 //! Numbers are held in mm, mm/min, m/min and degrees, as the commands take them, and shown in
-//! the design's units.
+//! Manufacture's units (`super::units`).
 use std::hash::{Hash, Hasher};
 
 use serde_json::{Value, json};
@@ -252,14 +252,21 @@ fn labels(choices: &[(&'static str, &'static str)]) -> Vec<&'static str> {
     choices.iter().map(|c| tr(c.1)).collect()
 }
 
-/// Whether the design's unit is the inch or the foot: speeds then read in feet a minute, and a
+/// Whether the unit `units` is the inch or the foot: speeds then read in feet a minute, and a
 /// new form starts from round inch sizes.
 fn imperial(units: &str) -> bool {
     let per_mm = unit_scale(units).0;
     [25.4, 304.8].iter().any(|mm| (per_mm * mm - 1.0).abs() < 1e-9)
 }
 
-/// A length as a name says it, in the design's units: "10 mm", "0.375 in".
+/// A new form's starting size and whether the form sends it: `mm` in millimetres, the command's
+/// own default, which is left to it; in inches the round `inch` (held in mm), which it has to be
+/// sent, or the form would show one size and cut another.
+fn starting(units: &str, mm: f64, inch: f64) -> (f64, bool) {
+    if imperial(units) { (inch, true) } else { (mm, false) }
+}
+
+/// A length as a name says it, in the units shown: "10 mm", "0.375 in".
 fn plain_length(mm: f64, units: &str) -> String {
     let shown = format_length(mm, units, 4);
     match shown.split_once(' ') {
@@ -285,7 +292,7 @@ fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, suffix: 
     response
 }
 
-/// A feed held in mm/min, typed in the design's unit a minute.
+/// A feed held in mm/min, typed in the unit shown, a minute.
 fn feed_field(ui: &mut egui::Ui, feed: &mut f64, units: &str) -> egui::Response {
     let (per, unit) = unit_scale(units);
     scaled_field(ui, feed, per, MAX_FEED, &format!(" {unit}/min"))
@@ -435,7 +442,7 @@ impl ToolForm {
         form.kind = KINDS.iter().position(|known| known.0 == kind).unwrap_or(0);
         (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
         if kind == "face_mill" {
-            let inch = imperial(&app.session.doc.units);
+            let inch = imperial(&super::units(app));
             (form.diameter, form.corner_radius, form.flute_length) = if inch { (50.8, 0.79375, 6.35) } else { (50.0, 1.0, 6.0) };
         }
         let data = manufacture_data(&app.session.doc).unwrap_or_default();
@@ -443,11 +450,11 @@ impl ToolForm {
         form
     }
 
-    /// A flat end mill at the first free tool number: 10 mm, or half an inch in an inch design.
+    /// A flat end mill at the first free tool number: 10 mm, or half an inch in inches.
     pub fn new(app: &SolveApp) -> ToolForm {
         let used: Vec<u32> = manufacture_data(&app.session.doc).map(|d| d.tools.iter().map(|t| t.number).collect()).unwrap_or_default();
         let number = (1..=99_999).find(|n| !used.contains(n)).unwrap_or(1);
-        let inch = imperial(&app.session.doc.units);
+        let inch = imperial(&super::units(app));
         let (diameter, corner_radius, flute_length, overall_length) = if inch { (12.7, 0.79375, 31.75, 76.2) } else { (10.0, 1.0, 22.0, 72.0) };
         ToolForm {
             number,
@@ -634,7 +641,7 @@ impl ToolForm {
 
     /// Runs the command: the form again, with the reason, when it refuses.
     pub fn accept(mut self, app: &mut SolveApp) -> Option<ToolForm> {
-        let params = self.params(&app.session.doc.units);
+        let params = self.params(&super::units(app));
         let command = if self.editing.is_some() { "cam.tool.edit" } else { "cam.tool.create" };
         match app.run(command, params) {
             Ok(_) => {
@@ -745,7 +752,8 @@ fn save_sheet(app: &mut SolveApp) {
     app.pick_save(&name, &["html"], move |app, path| {
         let Some(path) = path else { return };
         // A refusal is on the status line already.
-        if app.run("cam.setup.sheet", json!({"setup": setup, "path": path, "overwrite": true})).is_ok() {
+        let units = if imperial(&super::units(app)) { "inch" } else { "mm" };
+        if app.run("cam.setup.sheet", json!({"setup": setup, "path": path, "overwrite": true, "units": units})).is_ok() {
             app.set_status(solidcraft_ui_text::format("manufacture.sheet_saved", &[("path", &path)]), false);
         }
     });
@@ -937,13 +945,13 @@ pub(crate) struct SetupForm {
 
 impl SetupForm {
     /// The vise setup the command starts from: 1 mm of stock on the sides and on top (0.04 in in
-    /// an inch design), the origin at the stock's top centre, G54, the tool travelling 25 mm
+    /// inches), the origin at the stock's top centre, G54, the tool travelling 25 mm
     /// above the stock and lifting to 5 mm above it (1 in and 0.2 in). Its stock material is the
     /// first one the design's tools have cutting data for, so operations find their feeds.
     pub fn new(app: &SolveApp) -> SetupForm {
         let data = manufacture_data(&app.session.doc).unwrap_or_default();
         let known_materials: Vec<String> = data.tools.iter().flat_map(|t| t.cutting_data.iter().map(|c| c.material.clone())).collect();
-        let inch = imperial(&app.session.doc.units);
+        let inch = imperial(&super::units(app));
         let over = if inch { 1.016 } else { 1.0 };
         SetupForm {
             name: String::new(),
@@ -1076,7 +1084,7 @@ impl SetupForm {
         !typed.is_empty() && !self.known_materials.iter().any(|known| known == typed)
     }
 
-    /// The stock's size along X, Y and Z, in the design's units.
+    /// The stock's size along X, Y and Z, in the units shown.
     fn stock_size(&self, units: &str, decimals: u8) -> Option<String> {
         let size = self.placed.get()?.1.stock.size();
         let (per, unit) = unit_scale(units);
@@ -1202,7 +1210,7 @@ impl FaceForm {
             stepover,
             typed_stepover: false,
             multiple_depths: false,
-            stepdown: if imperial(&app.session.doc.units) { 1.016 } else { 1.0 },
+            stepdown: if imperial(&super::units(app)) { 1.016 } else { 1.0 },
             rpm: 0.0,
             feed: 0.0,
             typed_rpm: false,
@@ -2043,12 +2051,12 @@ pub(crate) struct PostForm {
 }
 
 impl PostForm {
-    /// For the setup the viewport draws, in the design's units, for the Haas-style post.
+    /// For the setup the viewport draws, in Manufacture's units, for the Haas-style post.
     pub fn new(app: &SolveApp) -> PostForm {
         let (setups, setup) = setups(app);
         let library = manufacture_post_library(post_folder(app).as_deref());
         let post = library.posts.iter().position(|post| post.post == "haas_mill").unwrap_or(0);
-        let units = usize::from(imperial(&app.session.doc.units));
+        let units = usize::from(imperial(&super::units(app)));
         PostForm {
             setups,
             library,
@@ -2511,7 +2519,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         super::picking::stop(app);
         return;
     }
-    let (units, decimals) = (app.session.doc.units.clone(), app.preferences.length_decimals);
+    let (units, decimals) = (super::units(app), app.preferences.length_decimals);
     let kept = match dialog {
         Dialog::Tool(form) => form.show(app, ctx, &units, decimals).map(Dialog::Tool),
         Dialog::Library(form) => form.show(app, ctx, &units, decimals).map(Dialog::Library),

@@ -9,6 +9,7 @@ use crate::scenario::Harness;
 /// The app in Manufacture, with nothing in the design.
 fn harness() -> Harness {
     let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
     h.app.home.open = false;
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     h.frames(2);
@@ -471,6 +472,41 @@ fn an_inch_design_is_shown_and_started_in_inches() {
     // The stock's size reads in inches: the block with 0.04 in over on the sides and on top.
     ribbon(&mut h, "cam.setup.create");
     assert_eq!(setup_form(&mut h).stock_size("in", 3).as_deref(), Some("2.442 × 1.655 × 0.827 in"));
+}
+
+#[test]
+fn manufacture_is_in_inches_whatever_the_design_is_in_and_its_forms_send_the_sizes_they_show() {
+    use crate::manufacture_workspace::units;
+    let mut h = harness();
+    block(&mut h);
+    assert_eq!((h.app.session.doc.units.as_str(), units(&h.app).as_str()), ("mm", "mm"), "these tests follow the design");
+    // Inches unless changed, in a design in mm too, and for a value this version does not know.
+    assert_eq!(crate::prefs::Prefs::default().manufacture_units, "in");
+    for stored in ["furlong", "in"] {
+        h.app.preferences.manufacture_units = stored.into();
+        assert_eq!(units(&h.app), "in", "{stored}");
+    }
+    assert_eq!((ToolForm::new(&h.app).diameter, SetupForm::new(&h.app).side), (12.7, 1.016));
+    assert_eq!(PostForm::new(&h.app).params()["units"], "inch");
+    // The sizes the commands would fill in with their own round millimetres are sent as shown:
+    // 0.020 and 0.040 in, 0.008 in, and tabs 0.250 by 0.080 in.
+    let sent = |h: &Harness| {
+        let mut contour = ContourForm::new(&h.app);
+        contour.tabs = 2;
+        let (chamfer, engrave) = (ChamferForm::new(&h.app).params(), EngraveForm::new(&h.app).params());
+        let tabs = contour.params()["contour"]["tabs"].clone();
+        [&chamfer["chamfer"]["width"], &chamfer["chamfer"]["tip_below"], &engrave["engrave"]["depth"], &tabs["width"], &tabs["height"]]
+            .map(|size| size.as_f64().map(|mm| (mm / 25.4 * 1e6).round() / 1e6))
+    };
+    assert_eq!(sent(&h), [0.02, 0.04, 0.008, 0.25, 0.08].map(Some));
+    // In millimetres they are the commands' own, and left to them.
+    h.app.preferences.manufacture_units = "mm".into();
+    assert_eq!((units(&h.app).as_str(), sent(&h)), ("mm", [None; 5]));
+    assert_eq!((ToolForm::new(&h.app).diameter, PostForm::new(&h.app).params()["units"].clone()), (10.0, json!("mm")));
+    // The control channel takes the three it knows.
+    assert_eq!(h.call("ui.prefs", json!({"manufacture_units": "in"}))["ok"], true);
+    assert_eq!(h.call("ui.prefs", json!({"manufacture_units": "furlong"}))["ok"], false);
+    assert_eq!(units(&h.app), "in");
 }
 
 #[test]
@@ -2031,6 +2067,7 @@ fn slot_form(h: &mut Harness) -> &mut SlotForm {
 /// The plate is made in Design, where sketches are drawn.
 fn slotted_plate() -> Harness {
     let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
     h.app.home.open = false;
     let mut run = |command: &str, params: Value| {
         h.app.run(command, params).unwrap_or_else(|e| panic!("{command}: {e}"));
@@ -3025,6 +3062,7 @@ fn engrave_follows_a_sketch_and_keeps_only_what_is_typed() {
     // The block (60 x 40 x 20) with an L drawn on its top: 30 along X and 20 along Y. It is
     // made in Design, where sketches are drawn.
     let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
     h.app.home.open = false;
     block(&mut h);
     h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
