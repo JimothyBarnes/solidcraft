@@ -40,7 +40,7 @@ pub(crate) struct BoreForm {
     pub bottom: f64,
     pub typed_bottom: bool,
     /// Spindle speed, rev/min, and cutting feed, mm/min: what the tool's cutting data gives for
-    /// the setup's stock material, until typed.
+    /// it, until typed.
     pub rpm: f64,
     pub feed: f64,
     pub typed_rpm: bool,
@@ -176,6 +176,9 @@ impl BoreForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             if !self.typed_rpm {
                 self.rpm = preview.rpm.round();
@@ -288,8 +291,8 @@ impl BoreForm {
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });
         if new_tool {
-            let (kind, setup) = ("flat_end_mill", self.setups.get(self.setup).map(|s| s.id.clone()));
-            super::new_tool_for(app, super::Dialog::Bore(self), kind, setup.as_deref());
+            let kind = "flat_end_mill";
+            super::new_tool_for(app, super::Dialog::Bore(self), kind);
             return None;
         }
         match action {

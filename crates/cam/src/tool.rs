@@ -284,6 +284,12 @@ impl Tool {
         }
     }
 
+    /// The numbers the tool cuts `material` with: its data for it, else its first. A tool with one
+    /// set of settings has them for everything (decision 0046 of the CAM work).
+    pub fn data_for(&self, material: &str) -> Option<&CuttingData> {
+        self.cutting_data.iter().find(|c| c.material == material).or(self.cutting_data.first())
+    }
+
     /// Speed and feeds for `material` at `engagement`, capped at `max_rpm`.
     pub fn speeds_feeds(&self, material: &str, engagement: Engagement, max_rpm: f64) -> Result<SpeedsFeeds> {
         self.validate()?;
@@ -295,14 +301,14 @@ impl Tool {
         if !self.kind.is_axial() && !(ae > 0.0) {
             return bad("a milling tool needs a stepover above 0".into());
         }
-        let data = self.cutting_data.iter().find(|c| c.material == material);
+        let data = self.data_for(material);
         let mut warnings = Vec::new();
         let dc = self.effective_diameter(ap).max(MIN_DIAMETER);
         // Spindle speed: typed in, or from surface speed at the cutting diameter.
         let (rpm, overridden_rpm) = match (self.overrides.rpm, data) {
             (Some(rpm), _) => (rpm, true),
             (None, Some(c)) => (c.surface_speed * 1000.0 / (PI * dc), false),
-            (None, None) => return bad(format!("no cutting data for '{material}' and no typed-in speed")),
+            (None, None) => return bad("no speed of its own".into()),
         };
         let rpm = if rpm > max_rpm {
             warnings.push(FeedWarning::SpindleCapped { wanted: rpm, max: max_rpm });
@@ -323,7 +329,7 @@ impl Tool {
                     let fz = c.chip_load / thinning;
                     (fz * teeth * rpm, fz)
                 }
-                (None, None) => return bad(format!("no cutting data for '{material}' and no typed-in feed")),
+                (None, None) => return bad("no feed per tooth of its own".into()),
             }
         };
         if !(feed > 0.0 && feed <= MAX_FEED) {

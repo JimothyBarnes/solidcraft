@@ -142,7 +142,7 @@ pub(crate) struct ContourForm {
     pub typed_tab_width: bool,
     pub typed_tab_height: bool,
     /// Spindle speed, rev/min, and cutting feed, mm/min: what the tool's cutting data gives for
-    /// the setup's stock material, until typed.
+    /// it, until typed.
     pub rpm: f64,
     pub feed: f64,
     pub typed_rpm: bool,
@@ -529,6 +529,9 @@ impl ContourForm {
             return;
         }
         self.error = None;
+        if self.worked.result.is_err() && !self.typed_rpm {
+            self.rpm = super::speed_unworked(&self.tools, self.tool, self.rpm);
+        }
         if let Ok(preview) = &self.worked.result {
             self.kept_along = preview.numbers.get("along").and_then(Value::as_bool) == Some(true);
             if !self.typed_rpm {
@@ -799,8 +802,8 @@ impl ContourForm {
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });
         if new_tool {
-            let (kind, setup) = ("flat_end_mill", self.setups.get(self.setup).map(|s| s.id.clone()));
-            super::new_tool_for(app, super::Dialog::Contour(self), kind, setup.as_deref());
+            let kind = "flat_end_mill";
+            super::new_tool_for(app, super::Dialog::Contour(self), kind);
             return None;
         }
         match action {

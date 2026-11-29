@@ -371,8 +371,9 @@ fn what_cannot_be_chamfered_is_refused_with_the_reason() {
     let with =
         |outline: &[Loop2]| ChamferOp::default().toolpath(None, &chamfer10(), &faced_block(), Some("aluminium"), outline).unwrap_err().to_string();
     assert!(with(&[]).contains("no outline"));
-    let e = ChamferOp::default().toolpath(None, &chamfer10(), &faced_block(), None, &[block_outline()]).unwrap_err().to_string();
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
+    let plain = Tool { cutting_data: vec![], ..chamfer10() };
+    let e = ChamferOp::default().toolpath(None, &plain, &faced_block(), None, &[block_outline()]).unwrap_err().to_string();
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
 }
 
 #[test]

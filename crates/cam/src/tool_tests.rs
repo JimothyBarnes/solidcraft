@@ -123,9 +123,21 @@ fn typed_in_numbers_win_and_a_bad_chip_is_flagged() {
 }
 
 #[test]
-fn no_cutting_data_means_no_numbers_rather_than_a_guess() {
-    let e = flat6().speeds_feeds("titanium_6al4v", Engagement { axial: 1.0, radial: 1.0 }, 10_000.0).unwrap_err();
-    assert!(e.to_string().contains("no cutting data"));
+fn a_tool_cuts_anything_with_its_first_numbers_but_what_it_has_its_own_for_and_never_guesses() {
+    let cut = Engagement { axial: 1.0, radial: 1.0 };
+    let mut t = flat6();
+    let first = t.cutting_data[0].clone();
+    for material in ["titanium_6al4v", ""] {
+        let sf = t.speeds_feeds(material, cut, 10_000.0).unwrap();
+        assert_eq!(sf, t.speeds_feeds(&first.material, cut, 10_000.0).unwrap(), "{material:?}");
+    }
+    t.cutting_data.push(CuttingData { material: "titanium_6al4v".into(), surface_speed: 30.0, ..first.clone() });
+    assert_eq!(t.data_for("titanium_6al4v").map(|c| c.surface_speed), Some(30.0));
+    assert_eq!(t.data_for("steel").map(|c| c.surface_speed), Some(first.surface_speed));
+    // With none at all there is nothing to go by.
+    t.cutting_data.clear();
+    let e = t.speeds_feeds("aluminium_6061", cut, 10_000.0).unwrap_err();
+    assert!(t.data_for("aluminium_6061").is_none() && e.to_string().contains("no speed of its own"), "{e}");
 }
 
 #[test]

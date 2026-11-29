@@ -220,9 +220,11 @@ fn what_cannot_be_faced_is_refused_with_the_reason() {
     // No stock on top of the part: there is nothing to face, said so rather than an empty program.
     let e = FaceOp::default().toolpath(None, &mill20(), &placed(0.0), Some("aluminium")).unwrap_err().to_string();
     assert!(e.contains("nothing to face"), "{e}");
-    // No material and nothing typed in: the error names both ways out.
-    let e = FaceOp::default().toolpath(None, &mill20(), &placed(1.0), None).unwrap_err().to_string();
-    assert!(e.contains("stock material") && e.contains("rpm and feed"), "{e}");
+    // The tool's numbers are used whatever the material; with none, the error names both ways out.
+    assert!(FaceOp::default().toolpath(None, &mill20(), &placed(1.0), None).is_ok());
+    let plain = Tool { cutting_data: vec![], ..mill20() };
+    let e = FaceOp::default().toolpath(None, &plain, &placed(1.0), Some("aluminium")).unwrap_err().to_string();
+    assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
 }
 
 #[test]

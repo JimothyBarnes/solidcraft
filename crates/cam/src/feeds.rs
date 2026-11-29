@@ -1,5 +1,5 @@
 //! Spindle speed and feeds for one operation (decision 0009): the operation's own numbers where
-//! it gives them, otherwise the tool's cutting data for the setup's stock material.
+//! it gives them, otherwise the tool's own (decision 0046).
 
 use crate::tool::{Engagement, FeedWarning, Tool, ToolKind};
 use crate::toolpath::MAX_FEED;
@@ -40,8 +40,8 @@ pub(crate) fn op_feeds(
     if let (Some(rpm), Some(feed)) = (rpm, feed) {
         return Ok(OpFeeds { rpm, feed, plunge_feed: feed * TYPED_PLUNGE_FACTOR, ramp_feed: feed * TYPED_PLUNGE_FACTOR, notes: Vec::new() });
     }
-    // A feed given alone, with no cutting data for the stock: the tool's own speed goes with it.
-    let has_data = tool.cutting_data.iter().any(|c| c.material == material.unwrap_or(""));
+    // A feed given alone, for a tool with no cutting data: the tool's own speed goes with it.
+    let has_data = tool.data_for(material.unwrap_or("")).is_some();
     if let (None, Some(feed), Some(own)) = (rpm, feed, tool.overrides.rpm)
         && !has_data
         && tool.kind != ToolKind::Tap
@@ -52,7 +52,7 @@ pub(crate) fn op_feeds(
         return Ok(OpFeeds { rpm: own.min(max_rpm), feed, plunge_feed: slower, ramp_feed: slower, notes });
     }
     let sf = tool.speeds_feeds(material.unwrap_or(""), engagement, max_rpm).map_err(|e| {
-        if material.is_none() { Error::BadValue(format!("{e}: give the setup its stock material, or the operation its rpm and feed")) } else { e }
+        if has_data { e } else { Error::BadValue(format!("{e}: give the tool its speed and feed per tooth, or the operation its rpm and feed")) }
     })?;
     // Warnings about a number the operation gives itself don't apply.
     let applies = |w: &&FeedWarning| match w {

@@ -1,42 +1,26 @@
 {
   "en": {
-    "manufacture.tool_rpm": "Default spindle speed",
-    "manufacture.tool_rpm_note": "From the surface speed below. Type a speed to use it in any material.",
-    "manufacture.tool_rpm_typed_note": "Used in any material, in place of the surface speed below. Type 0 to go by that again."
+    "manufacture.tool_rpm": "Default RPM"
   },
   "ar": {
-    "manufacture.tool_rpm": "سرعة عمود الدوران الافتراضية",
-    "manufacture.tool_rpm_note": "من سرعة القطع أدناه. اكتب سرعة لاستخدامها مع أي مادة.",
-    "manufacture.tool_rpm_typed_note": "تُستخدم مع أي مادة بدل سرعة القطع أدناه. اكتب 0 للعودة إليها."
+    "manufacture.tool_rpm": "سرعة عمود الدوران الافتراضية"
   },
   "he": {
-    "manufacture.tool_rpm": "מהירות ציר ברירת מחדל",
-    "manufacture.tool_rpm_note": "לפי מהירות החיתוך שלמטה. הקלידו מהירות כדי להשתמש בה בכל חומר.",
-    "manufacture.tool_rpm_typed_note": "משמשת בכל חומר במקום מהירות החיתוך שלמטה. הקלידו 0 כדי לחזור אליה."
+    "manufacture.tool_rpm": "מהירות ציר ברירת מחדל"
   },
   "ja": {
-    "manufacture.tool_rpm": "既定の主軸回転数",
-    "manufacture.tool_rpm_note": "下の切削速度から計算した値です。回転数を入力すると、どの材料にもその値を使います。",
-    "manufacture.tool_rpm_typed_note": "下の切削速度の代わりに、どの材料にも使います。0 を入力すると切削速度からの値に戻ります。"
+    "manufacture.tool_rpm": "既定の主軸回転数"
   },
   "vi": {
-    "manufacture.tool_rpm": "Tốc độ trục chính mặc định",
-    "manufacture.tool_rpm_note": "Tính từ tốc độ cắt bên dưới. Nhập một tốc độ để dùng cho mọi vật liệu.",
-    "manufacture.tool_rpm_typed_note": "Dùng cho mọi vật liệu thay cho tốc độ cắt bên dưới. Nhập 0 để quay lại dùng tốc độ cắt."
+    "manufacture.tool_rpm": "Tốc độ trục chính mặc định"
   },
   "zh": {
-    "manufacture.tool_rpm": "默认主轴转速",
-    "manufacture.tool_rpm_note": "由下方的切削速度算出。输入转速后，任何材料都使用该转速。",
-    "manufacture.tool_rpm_typed_note": "任何材料都使用此转速，代替下方的切削速度。输入 0 可恢复按切削速度计算。"
+    "manufacture.tool_rpm": "默认主轴转速"
   },
   "de": {
-    "manufacture.tool_rpm": "Standarddrehzahl",
-    "manufacture.tool_rpm_note": "Aus der Schnittgeschwindigkeit unten. Eine eingegebene Drehzahl gilt für jedes Material.",
-    "manufacture.tool_rpm_typed_note": "Gilt für jedes Material anstelle der Schnittgeschwindigkeit unten. Mit 0 gilt diese wieder."
+    "manufacture.tool_rpm": "Standarddrehzahl"
   },
   "ko": {
-    "manufacture.tool_rpm": "기본 스핀들 속도",
-    "manufacture.tool_rpm_note": "아래 절삭 속도로 계산한 값입니다. 속도를 입력하면 모든 재료에 그 값을 사용합니다.",
-    "manufacture.tool_rpm_typed_note": "아래 절삭 속도 대신 모든 재료에 사용합니다. 0을 입력하면 다시 절삭 속도를 따릅니다."
+    "manufacture.tool_rpm": "기본 스핀들 속도"
   }
 }
