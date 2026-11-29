@@ -782,7 +782,8 @@ impl ContourForm {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                 }
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_contour_engine_note"));
+                    let note = super::in_units(ui, note);
+                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_contour_engine_note"));
                 }
                 if along {
                     // Said under the chains picked; a contour being changed shows none.

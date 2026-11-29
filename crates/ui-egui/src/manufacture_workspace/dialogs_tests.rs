@@ -882,6 +882,26 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
 }
 
 #[test]
+fn a_form_in_inches_says_what_the_engine_says_in_inches_too() {
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    // Past the 40 mm of flutes, 1.5748 in: 50.8 mm is 2 in.
+    (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (50.8, true);
+    h.frames(3);
+    let why = drill_form(&mut h).worked.trouble().unwrap_or_default().to_string();
+    assert!(why.contains("40 mm of flutes") && h.widget(&why).is_some(), "{why}");
+    h.app.preferences.manufacture_units = "in".into();
+    h.frames(3);
+    let both = solidcraft_engine::cmd::manufacture_with_inches(&why);
+    assert!(both.contains("40 mm (1.5748 in) of flutes"), "{both}");
+    assert!(h.widget(&both).is_some() && h.widget(&why).is_none(), "{both}");
+    press(&mut h, "Cancel");
+}
+
+#[test]
 fn drill_shows_its_feed_a_revolution_alone_and_holds_it() {
     let mut h = harness();
     holed(&mut h);

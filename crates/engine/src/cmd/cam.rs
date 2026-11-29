@@ -2823,7 +2823,7 @@ fn origin_words(s: &Session, origin: &WcsOrigin) -> String {
             format!("{place} of the stock's {level}")
         }
         WcsOrigin::ModelPoint { reference } => cam_origin::origin_words(s, reference),
-        WcsOrigin::Explicit { point } => format!("X {} Y {} Z {} of the model", point.x, point.y, point.z),
+        WcsOrigin::Explicit { point } => format!("X {} mm, Y {} mm, Z {} mm of the model", point.x, point.y, point.z),
     }
 }
 
@@ -2970,11 +2970,14 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         units,
         material: setup.material.clone(),
         work_offset: setup.work_offset,
-        origin: origin_words(s, &setup.wcs.origin),
+        origin: in_units(vec![origin_words(s, &setup.wcs.origin)], units).concat(),
         placement,
         tools,
-        operations,
-        notes,
+        operations: operations
+            .into_iter()
+            .map(|op| solidcraft_cam::SheetOperation { trouble: op.trouble.map(|why| in_units(vec![why], units).concat()), ..op })
+            .collect(),
+        notes: in_units(notes, units),
     };
     let html = sheet.html().map_err(|e| bad(CMD, e.to_string()))?;
     if let Some(path) = &p.path {
@@ -3041,6 +3044,14 @@ pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<P
     })
 }
 
+/// `notes` as someone who works in `units` reads them: in inches too (decision 0051 of the CAM work).
+fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
+    match units {
+        LengthUnit::Millimetre => notes,
+        LengthUnit::Inch => notes.iter().map(|note| solidcraft_cam::with_inches(note)).collect(),
+    }
+}
+
 /// A setup's program as `p` asks for it, read back, and what its operations had to say. It
 /// writes no file.
 fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, Vec<String>)> {
@@ -3100,8 +3111,9 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
         },
         properties: p.properties.clone(),
     };
-    let posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
-    Ok((posted, notes))
+    let mut posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
+    posted.notes = in_units(std::mem::take(&mut posted.notes), units);
+    Ok((posted, in_units(notes, units)))
 }
 
 #[cfg(test)]
