@@ -1533,6 +1533,9 @@ fn graphics() -> Option<serde_json::Value> {
 fn restore_preferences(app: &mut SolveApp, stored_ui: Option<&str>, saved_graphics: Option<&serde_json::Value>, safe_mode: bool) {
     if let Some(p) = stored_ui.filter(|_| !safe_mode) {
         app.load_prefs(p);
+    } else if !safe_mode {
+        // With no settings yet, new designs are in inches (decision 0044 of the CAM work).
+        app.preferences.default_units = "in".into();
     }
     // Even safe mode edits the real graphics.json. Keep its choices in Preferences so an
     // anti-aliasing change cannot erase them; safe mode's renderer still uses its own defaults.
@@ -3422,6 +3425,22 @@ mod msaa_tests {
             assert_eq!(normal.app.preferences.graphics_adapter, "Selected GPU");
             assert_eq!(normal.app.preferences.display_quality, "fine", "normal startup still restores UI settings");
         }
+    }
+
+    #[test]
+    fn new_designs_are_in_inches_only_where_there_are_no_settings_yet() {
+        use solidcraft_ui_egui::scenario::Harness;
+
+        let started = |stored: Option<&str>, safe_mode: bool| {
+            let mut h = Harness::new();
+            super::restore_preferences(&mut h.app, stored, None, safe_mode);
+            h.app.preferences.default_units.clone()
+        };
+        assert_eq!(started(None, false), "in");
+        // Settings saved before keep the units they had, and safe mode its plain defaults.
+        assert_eq!(started(Some(r#"{"preferences":{"default_units":"mm"}}"#), false), "mm");
+        assert_eq!(started(Some("{}"), false), "mm");
+        assert_eq!(started(None, true), "mm");
     }
 
     #[test]

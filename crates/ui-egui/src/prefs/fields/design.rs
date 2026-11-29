@@ -72,6 +72,9 @@ macro_rules! design_preferences {
             joint_moving_first: bool = false, PAGE_DESIGN => check_id_help("settings.joint_moving_first", "settings.joint_moving_first_help");
             /// Decimals shown for lengths and angles.
             length_decimals: u8 = 2, PAGE_DESIGN;
+            /// The units Manufacture works in, whatever the design's are: `in` (the default), `mm`, or
+            /// `design` for the design's own (`MANUFACTURE_UNITS`).
+            manufacture_units: String = "in".into(), PAGE_DESIGN;
             /// A saved design's tab and its Browser top row are named after its file, so a Save As or a
             /// renamed file shows (#7267). Off: both show the name stored in the design, as before.
             names_from_file: bool = true, PAGE_DESIGN => check_id("settings.names_from_file");

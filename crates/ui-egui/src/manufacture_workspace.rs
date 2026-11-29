@@ -22,6 +22,40 @@ pub const TABS: &[&str] = &["MANUFACTURE"];
 /// choice, 2026-11-24).
 pub(crate) const MILLING: &[&str] = &["cam.op.face", "cam.op.contour", "cam.op.pocket", "cam.op.chamfer", "cam.op.slot", "cam.op.engrave"];
 
+/// The units Manufacture shows and takes lengths in: its own preference's (inches unless changed),
+/// whatever the design is in, or the design's when the preference says so (decision 0044).
+pub(crate) fn units(app: &SolveApp) -> String {
+    match app.preferences.manufacture_units.as_str() {
+        "design" => app.session.doc.units.clone(),
+        "mm" => "mm".into(),
+        _ => "in".into(),
+    }
+}
+
+/// Manufacture's units in Preferences, on the Design page.
+pub(crate) fn units_preference(app: &mut SolveApp, ui: &mut egui::Ui) {
+    use crate::prefs::MANUFACTURE_UNITS;
+    let design = app.tr("prefs.manufacture_units_design");
+    let mut selected = MANUFACTURE_UNITS.iter().position(|unit| *unit == app.preferences.manufacture_units).unwrap_or(0);
+    crate::ui_kit::row(ui, app.tr("prefs.manufacture_units"), |ui| {
+        crate::ui_kit::segmented(
+            ui,
+            &mut selected,
+            &["in", "mm", design],
+            crate::ui_kit::Segments {
+                intrinsic: true,
+                targets: &["prefs:manufacture_units:in", "prefs:manufacture_units:mm", "prefs:manufacture_units:design"],
+                ..Default::default()
+            },
+        )
+    });
+    if let Some(unit) = MANUFACTURE_UNITS.get(selected)
+        && app.preferences.manufacture_units != *unit
+    {
+        app.preferences.manufacture_units = (*unit).into();
+    }
+}
+
 /// How the workspace menu shows Manufacture.
 pub(crate) const STYLE: crate::ui_kit::WorkspaceStyle = crate::ui_kit::WorkspaceStyle {
     slug: "manufacture",

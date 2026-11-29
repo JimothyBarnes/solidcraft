@@ -65,6 +65,8 @@ impl EngraveForm {
     /// can engrave.
     pub fn new(app: &SolveApp) -> EngraveForm {
         let (setups, setup) = setups(app);
+        // 0.008 in.
+        let (depth, typed_depth) = super::starting(&crate::manufacture_workspace::units(app), DEPTH, 0.2032);
         EngraveForm {
             setups,
             tools: manufacture_tools(&app.session.doc, "engrave"),
@@ -74,8 +76,8 @@ impl EngraveForm {
             sketch: 0,
             sketch_name: String::new(),
             left_at: 0,
-            depth: DEPTH,
-            typed_depth: false,
+            depth,
+            typed_depth,
             rpm: 0.0,
             feed: 0.0,
             typed_rpm: false,

@@ -188,6 +188,10 @@ impl ContourForm {
         let stepdown = tools.first().map_or(0.0, |t| STEPDOWN_SHARE * t.diameter);
         let lead = tools.first().map_or(0.0, |t| LEAD_SHARE * t.diameter);
         let stepover = tools.first().map_or(0.0, |t| STEPOVER_SHARE * t.diameter);
+        // Tabs 0.250 in wide and 0.080 in high.
+        let units = crate::manufacture_workspace::units(app);
+        let (tab_width, typed_tab_width) = super::starting(&units, TAB_WIDTH, 6.35);
+        let (tab_height, typed_tab_height) = super::starting(&units, TAB_HEIGHT, 2.032);
         ContourForm {
             setups,
             tools,
@@ -213,10 +217,10 @@ impl ContourForm {
             lead,
             typed_lead: false,
             tabs: 0,
-            tab_width: TAB_WIDTH,
-            tab_height: TAB_HEIGHT,
-            typed_tab_width: false,
-            typed_tab_height: false,
+            tab_width,
+            tab_height,
+            typed_tab_width,
+            typed_tab_height,
             rpm: 0.0,
             feed: 0.0,
             typed_rpm: false,

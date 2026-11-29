@@ -5,6 +5,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     let label_width = [
         "ui.units_of_new_designs",
+        "prefs.manufacture_units",
         "ui.length_decimals",
         "ui.angle_decimals",
         "prefs.parameter_list_rows",
@@ -52,6 +53,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                         default_units_changed(app);
                     }
                 });
+                crate::manufacture_workspace::units_preference(app, ui);
                 ui_kit::row(ui, app.tr("ui.length_decimals"), |ui| {
                     ui.scope(|ui| {
                         ui.spacing_mut().interact_size.x = t.space_24 * 2.0 + t.space_8;

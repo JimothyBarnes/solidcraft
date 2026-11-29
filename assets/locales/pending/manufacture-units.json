@@ -1,0 +1,34 @@
+{
+  "en": {
+    "prefs.manufacture_units": "Units in Manufacture",
+    "prefs.manufacture_units_design": "As the design"
+  },
+  "ar": {
+    "prefs.manufacture_units": "الوحدات في التصنيع",
+    "prefs.manufacture_units_design": "مثل التصميم"
+  },
+  "he": {
+    "prefs.manufacture_units": "יחידות בייצור",
+    "prefs.manufacture_units_design": "כמו בתכן"
+  },
+  "ja": {
+    "prefs.manufacture_units": "加工の単位",
+    "prefs.manufacture_units_design": "デザインと同じ"
+  },
+  "vi": {
+    "prefs.manufacture_units": "Đơn vị đo trong Gia công",
+    "prefs.manufacture_units_design": "Theo thiết kế"
+  },
+  "zh": {
+    "prefs.manufacture_units": "加工中的单位",
+    "prefs.manufacture_units_design": "与设计相同"
+  },
+  "de": {
+    "prefs.manufacture_units": "Einheiten in der Fertigung",
+    "prefs.manufacture_units_design": "Wie im Design"
+  },
+  "ko": {
+    "prefs.manufacture_units": "가공의 단위",
+    "prefs.manufacture_units_design": "디자인과 동일"
+  }
+}

@@ -106,6 +106,10 @@ impl ChamferForm {
     /// For the setup the viewport draws and the first tool that can cut a chamfer.
     pub fn new(app: &SolveApp) -> ChamferForm {
         let (setups, setup) = setups(app);
+        // 0.020 in and 0.040 in.
+        let units = crate::manufacture_workspace::units(app);
+        let (width, typed_width) = super::starting(&units, WIDTH, 0.508);
+        let (tip_below, typed_tip_below) = super::starting(&units, TIP_BELOW, 1.016);
         ChamferForm {
             setups,
             tools: manufacture_tools(&app.session.doc, "chamfer"),
@@ -123,10 +127,10 @@ impl ChamferForm {
             chosen: vec![0],
             lit: Vec::new(),
             direction: 0,
-            width: WIDTH,
-            typed_width: false,
-            tip_below: TIP_BELOW,
-            typed_tip_below: false,
+            width,
+            typed_width,
+            tip_below,
+            typed_tip_below,
             rpm: 0.0,
             feed: 0.0,
             typed_rpm: false,
