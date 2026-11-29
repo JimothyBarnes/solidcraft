@@ -156,7 +156,7 @@ impl BoreForm {
     /// shows what was not typed as the holes and the tool give it.
     fn refresh(&mut self, app: &SolveApp) {
         let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-        if self.found.refresh(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+        if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
             // Other holes: start from their largest group again.
             (self.group, self.suited_to) = (0, None);
         }

@@ -233,7 +233,7 @@ impl SlotForm {
         // An operation being changed keeps its slots: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &json!({"id": setup}), || manufacture_slots(&app.session, &setup)) {
+            if self.found.find(app, &json!({"id": setup}), || manufacture_slots(&app.session, &setup)) {
                 self.suited_to = None;
             }
             let choices = self.slots().len() + usize::from(self.offers_all()) + usize::from(!self.picks.is_empty());

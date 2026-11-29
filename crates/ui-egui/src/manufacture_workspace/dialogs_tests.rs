@@ -3556,6 +3556,153 @@ fn contour_takes_the_openings_clicked_on_the_model() {
     assert!(h.app.dialog.is_none());
 }
 
+/// What the open form would have its command cut.
+fn form_params(h: &Harness) -> Value {
+    match &h.app.manufacture_workspace.dialog {
+        Some(Dialog::Contour(form)) => form.params(),
+        Some(Dialog::Pocket(form)) => form.params(),
+        Some(Dialog::Slot(form)) => form.params(),
+        Some(Dialog::Drill(form)) => form.params(),
+        Some(Dialog::Bore(form)) => form.params(),
+        Some(Dialog::Thread(form)) => form.params(),
+        _ => panic!("{} takes no picks of this kind", open(h)),
+    }
+}
+
+#[test]
+fn what_is_picked_in_a_form_stays_while_only_the_selection_changes() {
+    // A point 2 mm down the far side of a hole's wall, as it is seen from the corner.
+    let wall = |x: f64, y: f64, diameter: f64| {
+        let across = std::f64::consts::FRAC_1_SQRT_2 * 0.5 * diameter;
+        [x - across, y + across, 18.0]
+    };
+    let mut lost: Vec<String> = Vec::new();
+    // Picks one thing of several with a click at `at`, and has the app select a body and let it
+    // go: that changes nothing in the design, so the form has to cut what it did.
+    let mut check = |h: &mut Harness, at: [f64; 3]| {
+        let form = open(h);
+        h.frames(3);
+        let first = form_params(h);
+        click_model(h, at);
+        let picked = form_params(h);
+        assert_ne!(picked, first, "{form}: the click picks one thing of several");
+        let body = h.app.session.model.state().bodies[0].name.clone();
+        for (command, params) in [("select.set", json!({"items": [{"type": "body", "name": body}]})), ("select.clear", json!({}))] {
+            let before = h.app.session.revision;
+            h.app.run(command, params).unwrap();
+            h.frames(3);
+            if form_params(h) != picked {
+                lost.push(format!("{form} after {command} (revision {before} to {})", h.app.session.revision));
+            }
+        }
+        press(h, "Cancel");
+    };
+
+    // A window and two holes through the block: round the inside of one hole.
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.box", json!({"length": 20, "width": 16, "height": 30, "corner": [6, 12, -5], "operation": "cut"})).unwrap();
+    for y in [6, 34] {
+        h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [45, y, -5], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    contour_form(&mut h).side = 1;
+    check(&mut h, wall(45.0, 34.0, 9.0));
+
+    // One of the plate's two pockets, from above.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    h.step(&json!({"call": "ui.view", "params": {"view": "top"}})).unwrap();
+    h.frames(3);
+    ribbon(&mut h, "cam.op.pocket");
+    check(&mut h, [50.0, 40.0, 14.0]);
+
+    // One of the plate's two slots.
+    let mut h = slotted_plate();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "MILLING", "cam.op.slot");
+    check(&mut h, [40.0, 20.0, 18.0]);
+
+    // One of the three holes of 6 through the block.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.drill");
+    check(&mut h, wall(50.0, 30.0, 6.0));
+
+    // One of two holes of 14, bored; then one of two drilled for M10, threaded.
+    let mut h = harness();
+    block(&mut h);
+    for y in [10.0, 30.0] {
+        h.app.run("solid.cylinder", json!({"diameter": 14, "height": 8, "base": [45, y, 12], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.bore");
+    check(&mut h, wall(45.0, 30.0, 14.0));
+    let mut h = harness();
+    block(&mut h);
+    for x in [15.0, 45.0] {
+        h.app.run("solid.cylinder", json!({"diameter": 8.4, "height": 30, "base": [x, 20, -5], "operation": "cut"})).unwrap();
+    }
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (7.0, 1.5, 22.0, 60.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    check(&mut h, wall(45.0, 20.0, 8.4));
+    assert!(lost.is_empty(), "lost what was picked: {lost:#?}");
+}
+
+#[test]
+fn what_is_picked_in_a_form_goes_when_the_setup_or_what_is_found_changes() {
+    let mut h = harness();
+    // The block with two holes through it, and two setups that find the same openings.
+    block(&mut h);
+    for y in [6, 34] {
+        h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [45, y, -5], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    for _ in 0..2 {
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    }
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    let across = std::f64::consts::FRAC_1_SQRT_2 * 4.5;
+    let high = [45.0 - across, 34.0 + across, 18.0];
+    (contour_form(&mut h).side, contour_form(&mut h).setup) = (1, 0);
+    h.frames(3);
+    let lit = |h: &Harness| h.app.dialog.as_ref().map(|d| d.inputs[0].items.len());
+    click_model(&mut h, high);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (1, Some(1)));
+    // The other setup's openings are others, although they are in the same places.
+    let found = contour_form(&mut h).openings().to_vec();
+    contour_form(&mut h).setup = 1;
+    h.frames(3);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (2, Some(0)));
+    assert_eq!(contour_form(&mut h).openings(), found);
+    // A third hole cut while one is picked: what is found is another list.
+    click_model(&mut h, high);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (1, Some(1)));
+    h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [15, 20, -5], "operation": "cut"})).unwrap();
+    h.frames(3);
+    assert_eq!((contour_form(&mut h).openings().len(), contour_form(&mut h).picked().len(), lit(&h)), (3, 3, Some(0)));
+}
+
 #[test]
 fn pocket_takes_a_finishing_pass_when_one_is_asked_for() {
     let mut h = harness();

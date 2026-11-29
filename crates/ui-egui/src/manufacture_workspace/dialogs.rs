@@ -486,7 +486,12 @@ fn in_units(ui: &egui::Ui, said: &str) -> String {
 
 /// What a form's parameters would make, worked out again when they or the design change.
 struct Worked<T> {
+    /// What it was last worked out for.
     key: Option<u64>,
+    /// The design and the parameters of that, without the design's revision.
+    asked: Option<u64>,
+    /// [`Worked::get`]'s number: the key it last came out different for.
+    number: u64,
     result: Result<T, String>,
     /// The number of the tool it was last worked out with, for an operation's form.
     tool: Option<u64>,
@@ -494,21 +499,17 @@ struct Worked<T> {
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, result: Err(String::new()), tool: None }
+        Worked { key: None, asked: None, number: 0, result: Err(String::new()), tool: None }
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
     /// it did.
     fn refresh(&mut self, app: &SolveApp, params: &Value, make: impl FnOnce() -> Result<T, String>) -> bool {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        app.session.uid.hash(&mut h);
-        app.session.revision.hash(&mut h);
-        params.to_string().hash(&mut h);
-        let key = h.finish();
+        let (asked, key) = Self::keys(app, params);
         if self.key == Some(key) {
             return false;
         }
-        self.key = Some(key);
+        (self.key, self.asked, self.number) = (Some(key), Some(asked), key);
         self.result = make();
         if self.result.is_ok() {
             self.tool = params.get("tool").and_then(Value::as_u64);
@@ -516,9 +517,41 @@ impl<T> Worked<T> {
         true
     }
 
+    /// [`Worked::refresh`] for a list of things found on the model, which what is picked in a form
+    /// are places in. The design's revision also goes up when only the selection or what is shown
+    /// changes (`Session::refresh_display`): the same list, found for the same design and
+    /// parameters, is the list there was. Its number stays, and so does what is picked in it.
+    fn find(&mut self, app: &SolveApp, params: &Value, make: impl FnOnce() -> Result<T, String>) -> bool
+    where
+        T: PartialEq,
+    {
+        let (asked, key) = Self::keys(app, params);
+        if self.key == Some(key) {
+            return false;
+        }
+        let found = make();
+        self.key = Some(key);
+        if self.asked == Some(asked) && self.result == found {
+            return false;
+        }
+        (self.asked, self.number, self.result) = (Some(asked), key, found);
+        true
+    }
+
+    /// `params` of the open design as a number, and with the design's revision as another.
+    fn keys(app: &SolveApp, params: &Value) -> (u64, u64) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.session.uid.hash(&mut h);
+        params.to_string().hash(&mut h);
+        let asked = h.finish();
+        app.session.revision.hash(&mut h);
+        (asked, h.finish())
+    }
+
     /// What was worked out, with a number that changes when it does.
     fn get(&self) -> Option<(u64, &T)> {
-        Some((self.key?, self.result.as_ref().ok()?))
+        self.key?;
+        Some((self.number, self.result.as_ref().ok()?))
     }
 
     fn trouble(&self) -> Option<&str> {
@@ -1996,7 +2029,7 @@ impl DrillForm {
         // An operation being changed keeps its holes: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+            if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
