@@ -2508,6 +2508,37 @@ fn simulate_shows_the_stock_part_of_the_way_with_the_tool_and_plays_it_through()
 }
 
 #[test]
+fn contour_says_that_nothing_holds_the_part_by_the_depth_it_cuts_to() {
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_mill(&mut h, true);
+    ribbon(&mut h, "cam.op.contour");
+    let lowest = |h: &mut Harness| {
+        let levels = contour_form(h).worked.get().map(|(_, preview)| preview.numbers["levels"].clone()).unwrap();
+        levels.as_array().and_then(|levels| levels.last()?.as_f64()).unwrap()
+    };
+    let loose = |h: &Harness| h.widget(tr("manufacture.contour_loose")).is_some();
+    // The block's bottom is at Z -21, and it is cut down to there unless something else is said.
+    assert_eq!((lowest(&mut h), loose(&h)), (-21.0, true));
+    // Down to Z -5 the part stands on what is under it.
+    let form = contour_form(&mut h);
+    (form.bottom, form.typed_bottom) = (-5.0, true);
+    h.frames(3);
+    assert_eq!((lowest(&mut h), loose(&h)), (-5.0, false));
+    // A bottom height is cut to in place of that: all the way down again, with nothing to hold it.
+    contour_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
+    h.frames(3);
+    assert_eq!((lowest(&mut h), loose(&h)), (-21.0, true));
+    // And one above the part's bottom leaves it standing, whatever the other says.
+    let form = contour_form(&mut h);
+    (form.bottom, form.typed_bottom) = (-21.0, true);
+    form.heights.set("bottom", "model_bottom", 5.0);
+    h.frames(3);
+    assert_eq!((lowest(&mut h), loose(&h)), (-16.0, false));
+}
+
+#[test]
 fn contour_takes_passes_sideways_and_keeps_its_tabs_for_one() {
     use std::f64::consts::PI;
     let mut h = harness();
