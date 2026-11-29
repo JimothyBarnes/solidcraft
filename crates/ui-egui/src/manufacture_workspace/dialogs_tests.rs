@@ -3530,8 +3530,23 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_some());
     let numbers = contour_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
     assert_eq!(numbers["levels"].as_array().and_then(|l| l.last()).cloned(), Some(json!(-11.0)), "{numbers}");
+    // It has no side to choose, no arcs in and out and no tabs: none is shown, and what was left
+    // in them from before goes nowhere; nor is it said to go round the part.
+    let not_shown = ["manufacture.contour_lead", "manufacture.contour_tabs", "manufacture.contour_note"];
+    assert!(not_shown.iter().all(|key| h.widget(tr(key)).is_none()));
+    let form = contour_form(&mut h);
+    (form.side, form.tabs, form.lead, form.typed_lead) = (1, 3, 2.0, true);
+    h.frames(3);
+    let contour = contour_form(&mut h).params()["contour"].clone();
+    assert!(contour["side"] == "outside" && contour["tabs"].is_null() && contour["lead"].is_null(), "{contour}");
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    // Changed from its row, its chains are not picked again, and the form still knows them open.
+    row_menu(&mut h, "Contour 1 (T1)", "manufacture.edit");
+    h.frames(3);
+    assert!(contour_form(&mut h).along() && not_shown.iter().all(|key| h.widget(tr(key)).is_none()));
+    assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_some());
+    press(&mut h, "Cancel");
     // Pocket: the same click picks the ledge beside the wall, cut as a pocket open at a side.
     ribbon(&mut h, "cam.op.pocket");
     pocket_form(&mut h).geometry = 1;
@@ -3539,6 +3554,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     click_model(&mut h, [50.0, 30.0, 10.0]);
     assert_eq!(pocket_form(&mut h).chains.len(), 1, "{:?}", h.app.status);
     assert!(h.widget(tr("manufacture.pocket_open_chains_note")).is_some());
+    assert!(h.widget(tr("manufacture.pocket_open_note")).is_some() && h.widget(tr("manufacture.pocket_note")).is_none());
     let numbers = pocket_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
     assert_eq!(numbers["open"], json!([true]), "{numbers}");
 }

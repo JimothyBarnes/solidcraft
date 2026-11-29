@@ -1890,6 +1890,7 @@ fn work(
             {
                 contour.bottom = Some(bottom);
             }
+            let mut along = false;
             let done = if !contour.edges.is_empty() {
                 // Round chains of edges picked on the model (decision 0038), down to their own
                 // height unless its heights say otherwise.
@@ -1897,6 +1898,7 @@ fn work(
                 let given = (contour.bottom, feature_bottom.map_or(0.0, |h| h.offset));
                 let picked = picked_chains(s, cmd, setup, &placement, &contour.edges, given, inside).map_err(|e| bad(cmd, of(op, e)))?;
                 let contour = ContourOp { bottom: Some(picked.bottom), ..contour.clone() };
+                along = !picked.open.is_empty();
                 let round = if picked.loops.is_empty() {
                     None
                 } else if inside {
@@ -1929,7 +1931,7 @@ fn work(
             let numbers = serde_json::json!({
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "top": done.top, "levels": done.levels,
                 "stepdown": done.stepdown, "offset": done.offset, "passes": done.passes, "stepover": done.stepover, "round": done.round,
-                "entries": done.entries, "leads": done.leads, "tabs": done.tabs, "tab_top": done.tab_top
+                "entries": done.entries, "leads": done.leads, "tabs": done.tabs, "tab_top": done.tab_top, "along": along
             });
             Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
         }

@@ -1,34 +1,34 @@
 {
   "en": {
-    "manufacture.contour_open_chains_note": "An open chain (the foot of a step's wall, say) is cut along on its open side, where nothing stands above the bottom, and straight on past both its ends. Outside or inside is for closed chains.",
+    "manufacture.contour_open_chains_note": "An open chain (the foot of a step's wall, say) is cut along on its open side, where nothing stands above the bottom, and straight on past both its ends.",
     "manufacture.pocket_open_chains_note": "An open chain, the foot of a wall, picks the floor beside it: that is cut as a pocket open at a side, from the open side in."
   },
   "ar": {
-    "manufacture.contour_open_chains_note": "تُقطع السلسلة المفتوحة (قاعدة جدار درجة مثلًا) على امتدادها من جانبها المفتوح، حيث لا يقوم شيء فوق القاع، وتمضي مستقيمة بعد طرفيها كليهما. الخارج أو الداخل للسلاسل المغلقة.",
+    "manufacture.contour_open_chains_note": "تُقطع السلسلة المفتوحة (قاعدة جدار درجة مثلًا) على امتدادها من جانبها المفتوح، حيث لا يقوم شيء فوق القاع، وتمضي مستقيمة بعد طرفيها كليهما.",
     "manufacture.pocket_open_chains_note": "السلسلة المفتوحة، قاعدة جدار، تختار الأرضية المجاورة لها: تُقطع جيبًا مفتوحًا من أحد جوانبه، بدءًا من الجانب المفتوح."
   },
   "he": {
-    "manufacture.contour_open_chains_note": "שרשרת פתוחה (למשל בסיס הדופן של מדרגה) נחתכת לאורכה בצד הפתוח שלה, שבו דבר אינו עומד מעל התחתית, וממשיכה ישר אל מעבר לשני קצותיה. חוץ או פנים הם לשרשראות סגורות.",
+    "manufacture.contour_open_chains_note": "שרשרת פתוחה (למשל בסיס הדופן של מדרגה) נחתכת לאורכה בצד הפתוח שלה, שבו דבר אינו עומד מעל התחתית, וממשיכה ישר אל מעבר לשני קצותיה.",
     "manufacture.pocket_open_chains_note": "שרשרת פתוחה, בסיס של דופן, בוחרת את הרצפה שלידה: הרצפה נחתכת ככיס הפתוח בצד אחד, מהצד הפתוח פנימה."
   },
   "ja": {
-    "manufacture.contour_open_chains_note": "開いたチェーン（段の壁の根元など）は、底より上に何もない開いた側に沿って削り、両端の先までまっすぐ延ばします。外側・内側の指定は閉じたチェーン用です。",
+    "manufacture.contour_open_chains_note": "開いたチェーン（段の壁の根元など）は、底より上に何もない開いた側に沿って削り、両端の先までまっすぐ延ばします。",
     "manufacture.pocket_open_chains_note": "開いたチェーン（壁の根元）は、その隣の底面を選びます。底面は片側が開いたポケットとして、開いた側から削ります。"
   },
   "vi": {
-    "manufacture.contour_open_chains_note": "Một chuỗi hở (chẳng hạn chân thành của một bậc) được cắt dọc theo phía hở của nó, nơi không có gì đứng trên đáy, và đi thẳng qua cả hai đầu. Bên ngoài hay bên trong là dành cho chuỗi kín.",
+    "manufacture.contour_open_chains_note": "Một chuỗi hở (chẳng hạn chân thành của một bậc) được cắt dọc theo phía hở của nó, nơi không có gì đứng trên đáy, và đi thẳng qua cả hai đầu.",
     "manufacture.pocket_open_chains_note": "Một chuỗi hở, chân của một thành, chọn đáy bên cạnh nó: đáy đó được cắt như một hốc hở một bên, từ phía hở vào."
   },
   "zh": {
-    "manufacture.contour_open_chains_note": "开放链（例如台阶侧壁的底边）沿其开放一侧切削，即底面以上没有任何东西的一侧，并在两端之外径直延伸。外侧或内侧仅用于闭合链。",
+    "manufacture.contour_open_chains_note": "开放链（例如台阶侧壁的底边）沿其开放一侧切削，即底面以上没有任何东西的一侧，并在两端之外径直延伸。",
     "manufacture.pocket_open_chains_note": "开放链（侧壁的底边）选取其旁边的底面：该底面按一侧开放的型腔切削，从开放一侧切入。"
   },
   "de": {
-    "manufacture.contour_open_chains_note": "Eine offene Kette (etwa der Fuß einer Stufenwand) wird auf ihrer offenen Seite entlanggefahren, wo nichts über dem Boden steht, und gerade über beide Enden hinaus. Außen oder innen gilt für geschlossene Ketten.",
+    "manufacture.contour_open_chains_note": "Eine offene Kette (etwa der Fuß einer Stufenwand) wird auf ihrer offenen Seite entlanggefahren, wo nichts über dem Boden steht, und gerade über beide Enden hinaus.",
     "manufacture.pocket_open_chains_note": "Eine offene Kette, der Fuß einer Wand, wählt den Boden daneben: Er wird als seitlich offene Tasche ausgeräumt, von der offenen Seite her."
   },
   "ko": {
-    "manufacture.contour_open_chains_note": "열린 체인(예: 계단 벽의 밑변)은 바닥 위에 아무것도 없는 열린 쪽을 따라 가공하며, 양 끝을 지나 곧게 이어집니다. 바깥쪽 또는 안쪽은 닫힌 체인에만 해당합니다.",
+    "manufacture.contour_open_chains_note": "열린 체인(예: 계단 벽의 밑변)은 바닥 위에 아무것도 없는 열린 쪽을 따라 가공하며, 양 끝을 지나 곧게 이어집니다.",
     "manufacture.pocket_open_chains_note": "열린 체인(벽의 밑변)은 그 옆의 바닥을 선택합니다. 그 바닥은 한쪽이 열린 포켓으로, 열린 쪽에서부터 가공합니다."
   }
 }

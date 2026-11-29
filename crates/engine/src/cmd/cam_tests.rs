@@ -3634,7 +3634,7 @@ fn a_steps_wall_foot_is_a_chain_of_its_own_and_a_contour_runs_along_it_past_both
     let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
     let n = &t["numbers"];
     assert_eq!(n["levels"].as_array().and_then(|l| l.last()).and_then(Value::as_f64), Some(-11.0), "{n}");
-    assert_eq!(n["tabs"], json!([]));
+    assert_eq!((&n["tabs"], &n["along"]), (&json!([]), &json!(true)));
     // Every cut runs at Y -15, the tool's radius off the wall, from beside the stock past one end
     // of the part (its cutter clear of the part) to beside it past the other.
     let fed = fed_below(&mut s, "op-1", -0.5);

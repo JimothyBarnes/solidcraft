@@ -164,6 +164,8 @@ pub(crate) struct ContourForm {
     /// The chains picked on the model: the point clicked on each, in model coordinates, and the
     /// chain it named.
     pub chains: Vec<([f64; 3], PickedChain)>,
+    /// Whether the contour being changed goes along open chains, as it was last worked out.
+    pub kept_along: bool,
     /// Why the last click on the model named no chain, if it did not.
     chain_trouble: Option<String>,
 }
@@ -226,6 +228,7 @@ impl ContourForm {
             heights: super::heights::HeightsForm::new([true; 4]),
             geometry: 0,
             chains: Vec::new(),
+            kept_along: false,
             chain_trouble: None,
             error: None,
         }
@@ -293,7 +296,17 @@ impl ContourForm {
 
     /// Whether the cut goes round the inside of openings.
     pub fn inside(&self) -> bool {
-        word(&SIDES, self.side) == "inside"
+        word(&SIDES, self.side) == "inside" && !self.along()
+    }
+
+    /// Whether it goes along open chains (decision 0043 of the CAM work), which have no side to
+    /// choose, no arcs in and out and no tabs: every chain picked is open. A contour being
+    /// changed keeps its chains, and says so when it is worked out.
+    pub fn along(&self) -> bool {
+        match &self.editing {
+            Some(_) => self.kept_along,
+            None => self.geometry == EDGES_PICKED && !self.chains.is_empty() && self.chains.iter().all(|(_, chain)| !chain.closed),
+        }
     }
 
     /// The openings found, none while they could not be (or the side is the outside).
@@ -417,7 +430,7 @@ impl ContourForm {
     pub fn params(&self) -> Value {
         let mut contour = self.editing.as_ref().map_or_else(|| json!({}), |edited| edited.base.clone());
         if self.editing.is_none() && self.geometry == EDGES_PICKED {
-            contour["side"] = json!(word(&SIDES, self.side));
+            contour["side"] = json!(if self.along() { "outside" } else { word(&SIDES, self.side) });
             contour["edges"] = json!(self.chains.iter().map(|(at, _)| *at).collect::<Vec<_>>());
         } else if self.editing.is_none() && self.inside() {
             contour["side"] = json!("inside");
@@ -427,7 +440,7 @@ impl ContourForm {
         set_or_clear(&mut contour, "bottom", self.typed_bottom.then_some(self.bottom));
         set_or_clear(&mut contour, "stepdown", self.typed_stepdown.then_some(self.stepdown));
         set_or_clear(&mut contour, "leave", (self.leave > 0.0).then_some(self.leave));
-        set_or_clear(&mut contour, "lead", self.typed_lead.then_some(self.lead));
+        set_or_clear(&mut contour, "lead", (self.typed_lead && !self.along()).then_some(self.lead));
         // Passes sideways are the outside's, and a stepover is what lies between two or more.
         let passes = if self.inside() { 1 } else { self.passes };
         if passes > 1 {
@@ -436,7 +449,7 @@ impl ContourForm {
             kept.remove("passes");
         }
         set_or_clear(&mut contour, "stepover", (passes > 1 && self.typed_stepover).then_some(self.stepover));
-        if self.tabs > 0 && !self.inside() && passes == 1 {
+        if self.tabs > 0 && !self.inside() && !self.along() && passes == 1 {
             let mut tabs = json!({"count": self.tabs});
             set_or_clear(&mut tabs, "width", self.typed_tab_width.then_some(self.tab_width));
             set_or_clear(&mut tabs, "height", self.typed_tab_height.then_some(self.tab_height));
@@ -513,6 +526,7 @@ impl ContourForm {
         }
         self.error = None;
         if let Ok(preview) = &self.worked.result {
+            self.kept_along = preview.numbers.get("along").and_then(Value::as_bool) == Some(true);
             if !self.typed_rpm {
                 self.rpm = preview.rpm.round();
             }
@@ -582,7 +596,7 @@ impl ContourForm {
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let directions = labels(&DIRECTIONS);
         let sides = labels(if self.geometry == EDGES_PICKED { &CHAIN_SIDES } else { &SIDES });
-        let inside = self.inside();
+        let (inside, along) = (self.inside(), self.along());
         let choice_labels = self.choice_labels(units, decimals);
         let choice_labels: Vec<&str> = choice_labels.iter().map(String::as_str).collect();
         // The openings of a contour being changed: how many it has.
@@ -644,7 +658,9 @@ impl ContourForm {
                 // Its side, and inside, its openings: a contour being changed stays on both.
                 match &kept_openings {
                     Some(kept) => {
-                        ui_kit::value_row(ui, tr("manufacture.contour_side"), sides.get(self.side).copied().unwrap_or_default());
+                        if !along {
+                            ui_kit::value_row(ui, tr("manufacture.contour_side"), sides.get(self.side).copied().unwrap_or_default());
+                        }
                         if edges {
                             let count = self.editing.as_ref().and_then(|e| e.base["edges"].as_array().map(Vec::len)).unwrap_or(0).to_string();
                             ui_kit::value_row(
@@ -657,7 +673,9 @@ impl ContourForm {
                         }
                     }
                     None if edges => {
-                        ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides);
+                        if !along {
+                            ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides);
+                        }
                         ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
                         ui_kit::text(ui, tr("manufacture.contour_chains_hint"), ui_kit::Text::Note("manufacture_contour_chains_hint"));
                         if self.chains.iter().any(|(_, chain)| !chain.closed) {
@@ -705,7 +723,8 @@ impl ContourForm {
                     self.typed_stepdown = true;
                 }
                 ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals));
-                if ui_kit::row(ui, tr("manufacture.contour_lead"), |ui| ui_kit::length_field(ui, &mut self.lead, units, decimals)).changed() {
+                if !along && ui_kit::row(ui, tr("manufacture.contour_lead"), |ui| ui_kit::length_field(ui, &mut self.lead, units, decimals)).changed()
+                {
                     self.typed_lead = true;
                 }
                 // Passes sideways, from the outside in to the wall: the outside's.
@@ -720,7 +739,7 @@ impl ContourForm {
                 }
                 // Tabs hold a part cut round its outside in one pass: there are none inside, and
                 // none with passes, which cut away the stock a tab would hold on to.
-                let tabbed = !inside && self.passes <= 1;
+                let tabbed = !inside && !along && self.passes <= 1;
                 if tabbed {
                     ui_kit::row(ui, tr("manufacture.contour_tabs"), |ui| ui_kit::whole_number_field(ui, &mut self.tabs, 0..=1000, ""));
                 }
@@ -749,7 +768,12 @@ impl ContourForm {
                 for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                     ui_kit::text(ui, note, ui_kit::Text::Note("manufacture_contour_engine_note"));
                 }
-                if inside {
+                if along {
+                    // Said under the chains picked; a contour being changed shows none.
+                    if self.editing.is_some() {
+                        ui_kit::text(ui, tr("manufacture.contour_open_chains_note"), ui_kit::Text::Note("manufacture_contour_note"));
+                    }
+                } else if inside {
                     ui_kit::text(ui, tr("manufacture.contour_inside_note"), ui_kit::Text::Note("manufacture_contour_note"));
                 } else {
                     ui_kit::text(ui, tr("manufacture.contour_note"), ui_kit::Text::Note("manufacture_contour_note"));

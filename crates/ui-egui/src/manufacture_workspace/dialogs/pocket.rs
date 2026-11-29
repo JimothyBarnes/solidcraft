@@ -410,7 +410,15 @@ impl PocketForm {
         let ready = missing.is_none() && self.worked.result.is_ok() && (self.editing.is_some() || !edges || !self.chains.is_empty());
         let time = self.worked.get().map(|(_, preview)| minutes_seconds(preview.cut_minutes));
         let worked_out = self.worked_out(units, decimals);
-        let (picked_open, picked_closed) = {
+        let (picked_open, picked_closed) = if edges {
+            // Beside or inside chains picked: as they were worked out, else as the chains are.
+            let worked = self.worked.get().and_then(|(_, preview)| preview.numbers.get("open")?.as_array());
+            let open: Vec<bool> = match worked {
+                Some(open) => open.iter().map(|open| open.as_bool() == Some(true)).collect(),
+                None => self.chains.iter().map(|(_, chain)| !chain.closed).collect(),
+            };
+            (open.contains(&true), open.is_empty() || open.contains(&false))
+        } else {
             let picked = self.picked();
             (picked.iter().any(|pocket| pocket.open), picked.is_empty() || picked.iter().any(|pocket| !pocket.open))
         };
