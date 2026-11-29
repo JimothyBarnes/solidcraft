@@ -4,7 +4,7 @@
 //! tool where it is then; and played through. It runs no command and changes nothing:
 //! `cam.simulate` gives a script the same numbers.
 use serde_json::json;
-use solidcraft_engine::cmd::{Playback, Simulated, ToolAt, manufacture_playback};
+use solidcraft_engine::cmd::{Playback, Simulated, ToolAt, manufacture_bodies_note, manufacture_playback};
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_ui_text::tr;
 
@@ -31,6 +31,8 @@ pub(crate) struct SimForm {
     pub playing: bool,
     /// The stock that far along, and where the tool is then.
     pub(super) worked: Worked<Box<(Simulated, Option<ToolAt>)>>,
+    /// What to check about the bodies the setup machines, if anything.
+    bodies_note: Worked<Option<String>>,
     /// The setup of the list the viewport was last told to draw.
     drawn_setup: Option<usize>,
 }
@@ -44,7 +46,16 @@ impl SimForm {
     /// For the setup the viewport draws.
     pub fn new(app: &SolveApp) -> SimForm {
         let (setups, setup) = setups(app);
-        SimForm { setups, setup, prepared: Worked::new(), along: None, playing: false, worked: Worked::new(), drawn_setup: None }
+        SimForm {
+            setups,
+            setup,
+            prepared: Worked::new(),
+            along: None,
+            playing: false,
+            worked: Worked::new(),
+            bodies_note: Worked::new(),
+            drawn_setup: None,
+        }
     }
 
     /// The simulation as far as it is shown, none while it could not be run.
@@ -79,6 +90,7 @@ impl SimForm {
         if setup.is_empty() {
             return;
         }
+        self.bodies_note.refresh(app, &json!({"setup": setup}), || Ok(manufacture_bodies_note(&app.session, &setup)));
         if self.prepared.refresh(app, &json!({"setup": setup}), || manufacture_playback(&app.session, &setup, None).map(Box::new)) {
             // Another setup, or another design: all the way again.
             (self.along, self.playing) = (None, false);
@@ -141,6 +153,9 @@ impl SimForm {
                     return;
                 }
                 ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_sim_setup", &mut self.setup, &setup_labels);
+                if let Some((_, Some(note))) = self.bodies_note.get() {
+                    ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
+                }
                 let Some(simulated) = self.worked.get().map(|(_, shown)| &shown.0) else {
                     refusal(ui, self.worked.trouble());
                     return;

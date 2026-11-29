@@ -2334,7 +2334,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
         feed: number("feed"),
         cut_minutes: stats.feed_minutes + stats.dwell_minutes,
         numbers: worked.numbers,
-        notes: worked.notes.into_iter().filter(|note| Some(note) != too_fast.as_ref()).collect(),
+        notes: worked.notes.into_iter().filter(|note| Some(note) != too_fast.as_ref()).chain(super::cam_bodies::note(s, setup)).collect(),
         too_fast,
     })
 }
@@ -2545,10 +2545,12 @@ fn simulate(s: &mut Session, p: &Value) -> Result<Value> {
     let (done, tool) = playback.at(p.along.unwrap_or(f64::INFINITY)).map_err(|e| bad(CMD, e))?;
     let (over_part, beside_part) = done.stock.leftover();
     let id_of = |index: usize| done.operations.get(index).map_or_else(String::new, |op| op.id.clone());
+    let notes = super::cam_bodies::manufacture_bodies_note(s, &p.setup).into_iter().collect();
     reply(
         CMD,
         CamSimulated {
             setup: p.setup,
+            notes,
             cell: done.stock.stock.cell,
             cells: [done.stock.stock.nx, done.stock.stock.ny],
             tolerance: done.stock.tolerance,
@@ -2626,7 +2628,8 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
         .iter()
         .find_map(|x| x.operations.iter().find(|o| o.id == p.id).map(|o| (x, o)))
         .ok_or_else(|| bad(CMD, format!("the design has no operation '{}'", p.id)))?;
-    let worked = work(s, CMD, &d, setup, op, None, &mut None)?;
+    let mut worked = work(s, CMD, &d, setup, op, None, &mut None)?;
+    worked.notes.extend(super::cam_bodies::note(s, setup));
     let stats = worked.toolpath.stats().map_err(|e| bad(CMD, e.to_string()))?;
     reply(
         CMD,
@@ -2910,6 +2913,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         None => cam_origin::place(s, CMD, setup)?.placement,
     };
     notes.extend(cam_origin::note(s, setup));
+    notes.extend(super::cam_bodies::note(s, setup));
     // What the simulation found, in a line each: it is the last look before the machine.
     match manufacture_simulation(s, &setup.id, None) {
         Ok(done) => {
@@ -3082,7 +3086,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // One program: the setup's operations in order, each starting where the one before ended.
     let mut program: Option<Toolpath> = None;
     let mut placed = None;
-    let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().collect();
+    let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().chain(super::cam_bodies::note(s, setup)).collect();
     // A post whose words for the length offset name the tool calls its number.
     if post.tool_length_offset.as_deref().is_some_and(|words| words.contains("{tool}")) {
         let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
