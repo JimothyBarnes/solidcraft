@@ -173,15 +173,13 @@ impl HeightsForm {
 
     /// The section's rows alone, for a form with a tab of its own for them.
     pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
-        for (k, (key, label)) in HEIGHTS.iter().enumerate() {
+        for (k, ((key, label), help)) in HEIGHTS.iter().zip(HEIGHTS_HELP).enumerate() {
             if !self.shown.get(k).copied().unwrap_or(false) {
                 continue;
             }
             let names = labels(froms(k));
             let Some(row) = self.rows.get_mut(k) else { continue };
-            helped(ui, HEIGHTS_HELP.get(k).copied().unwrap_or("manufacture.help_heights"), |ui| {
-                ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names)
-            });
+            helped(ui, help, |ui| ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names));
             helped(ui, "manufacture.help_height_offset", |ui| {
                 ui_kit::row(ui, tr("manufacture.height_offset"), |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
             });

@@ -25,9 +25,6 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    /// Every tab, in order.
-    pub(crate) const ALL: [Tab; 5] = [Tab::Tool, Tab::Geometry, Tab::Heights, Tab::Passes, Tab::Linking];
-
     /// Its name in its handle, `dialog:form_tab:<key>`.
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -216,7 +213,7 @@ pub(super) fn helped_row<R>(ui: &mut egui::Ui, label: &'static str, help: &str, 
         ui_kit::row(ui, tr(label), |ui| {
             let given = add(ui);
             // Senses no click or drag, so the box below it still takes both.
-            ui.interact(ui.min_rect(), ui.id().with("manufacture_help"), egui::Sense::hover()).backing_on_hover_text(help);
+            ui.interact(ui.min_rect(), ui.scope_id().with("manufacture_help"), egui::Sense::hover()).backing_on_hover_text(help);
             given
         })
     })
