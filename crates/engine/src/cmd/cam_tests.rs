@@ -611,9 +611,18 @@ fn a_feed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere()
     let said = |value: &Value| value.to_string().matches("1000000 mm/min (39370 in/min)").count();
     let worked = run(&mut s, "cam.op.toolpath", json!({"id": id}));
     assert_eq!((worked["notes"][0].as_str(), said(&worked["notes"])), (Some(warning.as_str()), 1), "{worked}");
-    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "inch"}));
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
     assert_eq!(said(&posted["notes"]), 1, "{}", posted["notes"]);
+    assert!(posted["text"].as_str().unwrap().contains("F1000000."), "the feed is not lowered: {}", posted["text"]);
     assert!(run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string().contains("39370 in/min"));
+    // That very feed is the most there is, and is past it once it is rounded to a feed in inches,
+    // so an inch program of it is refused. Nothing but the warning says so of one a little lower.
+    let inch = json!({"setup": "setup-1", "post": "haas_mill", "units": "inch"});
+    assert!(refused(&mut s, "cam.post", inch.clone()).contains("at most 1000000 mm/min"));
+    run(&mut s, "cam.op.edit", json!({"id": id, "face": {"rpm": 10000, "feed": 990_600}}));
+    let posted = run(&mut s, "cam.post", inch);
+    assert!(posted["text"].as_str().unwrap().contains("F39000."), "{}", posted["text"]);
+    assert_eq!(posted["notes"].to_string().matches("990600 mm/min (39000 in/min)").count(), 1, "{}", posted["notes"]);
     // On another machine, that machine's: the generic mill is warned of at less.
     run(&mut s, "cam.op.edit", json!({"id": id, "face": {"rpm": 10000, "feed": 15000}}));
     assert_eq!(said(&run(&mut s, "cam.op.toolpath", json!({"id": id}))["notes"]), 0);
