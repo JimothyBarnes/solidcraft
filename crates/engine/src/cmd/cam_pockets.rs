@@ -19,7 +19,7 @@
 //! pocket's wall with rays instead (a sample, as the holes' list is), so a part with dozens of
 //! counterbores lists at once. What the rays miss is refused, with the reason, when it is cut.
 use solidcore_record::brep::Loop;
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
+use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_cam::measure;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{Body, BoolOp};
@@ -349,6 +349,33 @@ impl<'a> Finder<'a> {
             }
         }
         Ok(())
+    }
+
+    /// The pocket beside the open chain `segs` (in the plane's coordinates) at the height `z`,
+    /// the foot of a wall (decision 0043 of the CAM work), as `what` names it: the floor a little
+    /// off the chain's middle on the side nothing stands on above `z`, read as a pocket found there
+    /// is (open at a side, or with a wall all round, and checked as one).
+    pub(super) fn beside_chain(&mut self, segs: &[Seg2], z: f64, what: &str) -> Result<Pocket, String> {
+        let Some(middle) = segs.get(segs.len() / 2) else { return Err(format!("{what} has no edges")) };
+        // A little off the chain's middle on either side: the floor is the side nothing stands on.
+        let (left, right) = measure::either_side(middle, 10.0 * self.hair);
+        let faces = self.faces_above(z)?;
+        let stands = |p: Vec2| {
+            faces.iter().any(|rings| {
+                let mut rings = rings.iter();
+                rings.next().is_some_and(|outer| outer.ccw().contains(p)) && !rings.any(|hole| hole.ccw().contains(p))
+            })
+        };
+        let floor_at = match (stands(left), stands(right)) {
+            (true, false) => right,
+            (false, true) => left,
+            _ => {
+                return Err(format!(
+                    "{what}: the part does not stand above it on one side only, so its floor can't be told: pick the chain at the foot of the pocket's wall"
+                ));
+            }
+        };
+        self.pocket_at(floor_at).map_err(|e| format!("{what}: {e}"))
     }
 
     /// The pocket inside the closed chain `wall` (in the plane's coordinates), cut down to `floor`

@@ -660,6 +660,9 @@ impl ContourForm {
                         ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides);
                         ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
                         ui_kit::text(ui, tr("manufacture.contour_chains_hint"), ui_kit::Text::Note("manufacture_contour_chains_hint"));
+                        if self.chains.iter().any(|(_, chain)| !chain.closed) {
+                            ui_kit::text(ui, tr("manufacture.contour_open_chains_note"), ui_kit::Text::Note("manufacture_contour_open_chains_note"));
+                        }
                         if let Some(why) = &self.chain_trouble {
                             ui_kit::text(ui, why, ui_kit::Text::Note("manufacture_contour_chain_trouble"));
                         }

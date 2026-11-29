@@ -83,6 +83,19 @@ fn distances_and_bearings_are_hand_checked() {
 }
 
 #[test]
+fn either_side_of_a_line_or_an_arc_is_square_to_its_middle() {
+    let east = Seg2::Line { a: Vec2 { x: 0.0, y: 0.0 }, b: Vec2 { x: 10.0, y: 0.0 } };
+    let (left, right) = either_side(&east, 0.5);
+    assert!(near(left.x, 5.0) && near(left.y, 0.5) && near(right.x, 5.0) && near(right.y, -0.5));
+    // A quarter circle of radius 10 about the origin, counter-clockwise from the X axis: its
+    // middle is at 45 degrees, and its left is toward the centre.
+    let arc = Seg2::Arc { center: Vec2 { x: 0.0, y: 0.0 }, radius: 10.0, start: 0.0, sweep: FRAC_PI_2 };
+    let (inner, outer) = either_side(&arc, 1.0);
+    assert!(near(apart(inner, Vec2 { x: 0.0, y: 0.0 }), 9.0) && near(apart(outer, Vec2 { x: 0.0, y: 0.0 }), 11.0));
+    assert!(near(bearing(Vec2 { x: 0.0, y: 0.0 }, inner), FRAC_PI_4));
+}
+
+#[test]
 fn hostile_inputs_never_panic() {
     let bad = Vec3 { x: f64::NAN, y: f64::INFINITY, z: -f64::INFINITY };
     let p = Plane { origin: bad, x: bad, y: bad };
@@ -90,6 +103,8 @@ fn hostile_inputs_never_panic() {
     let _ = (height_along(bad, bad), square_to(bad), apart_in_space(bad, Z), slant(f64::NAN, f64::INFINITY));
     let v = Vec2 { x: f64::NAN, y: f64::INFINITY };
     let _ = (apart(v, v), bearing(v, v));
+    let _ = either_side(&Seg2::Line { a: v, b: v }, f64::NAN);
+    let _ = either_side(&Seg2::Arc { center: v, radius: -1.0, start: f64::INFINITY, sweep: 0.0 }, 1.0);
     // An upright face (its y along Z): its rise is infinite or not a number, never a panic.
     let upright = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Z };
     assert!(!rise_to(&upright, Vec3 { x: 0.0, y: 1.0, z: 0.0 }, Z).is_finite());

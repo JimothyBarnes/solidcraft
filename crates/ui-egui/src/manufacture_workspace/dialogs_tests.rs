@@ -3505,6 +3505,45 @@ fn contour_goes_round_chains_of_edges_clicked_on_the_model() {
 }
 
 #[test]
+fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
+    let mut h = harness();
+    // The plate (100 x 80 x 20) with a step along its front: Y 0 to 30 lowered 10, its ledge at
+    // Z 10 (Z -11 in the WCS); and a 10 mm end mill.
+    h.app.run("solid.box", json!({"length": 100, "width": 80, "height": 20, "corner": [0, 0, 0], "body_name": "Plate"})).unwrap();
+    h.app
+        .run("solid.box", json!({"length": 100, "width": 30, "height": 10, "corner": [0, 0, 10], "operation": "cut", "targets": ["Plate"]}))
+        .unwrap();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    contour_form(&mut h).geometry = 1;
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_none());
+    // A click on the foot of the step's wall picks it alone, open, and the form says how an open
+    // chain is cut: along it, down to the ledge.
+    click_model(&mut h, [50.0, 30.0, 10.0]);
+    let form = contour_form(&mut h);
+    assert_eq!(form.chains.len(), 1, "{:?}", h.app.status);
+    assert!(!form.chains[0].1.closed && (form.chains[0].1.length - 100.0).abs() < 1e-6, "{:?}", form.chains[0]);
+    assert!(h.widget(&solidcraft_ui_text::format("manufacture.contour_chain_open", &[("length", "100.00 mm")])).is_some());
+    assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_some());
+    let numbers = contour_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
+    assert_eq!(numbers["levels"].as_array().and_then(|l| l.last()).cloned(), Some(json!(-11.0)), "{numbers}");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    // Pocket: the same click picks the ledge beside the wall, cut as a pocket open at a side.
+    ribbon(&mut h, "cam.op.pocket");
+    pocket_form(&mut h).geometry = 1;
+    h.frames(3);
+    click_model(&mut h, [50.0, 30.0, 10.0]);
+    assert_eq!(pocket_form(&mut h).chains.len(), 1, "{:?}", h.app.status);
+    assert!(h.widget(tr("manufacture.pocket_open_chains_note")).is_some());
+    let numbers = pocket_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
+    assert_eq!(numbers["open"], json!([true]), "{numbers}");
+}
+
+#[test]
 fn pocket_cuts_inside_chains_of_edges_clicked_on_the_model() {
     let mut h = harness();
     // The plate (100 x 80 x 20) with a pocket 60 x 40, 6 deep (X 20 to 80, Y 20 to 60, its floor

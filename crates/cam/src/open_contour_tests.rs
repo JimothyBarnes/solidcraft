@@ -225,32 +225,17 @@ fn a_contour_along_an_open_chain_takes_no_tabs_and_needs_something_beside_it() {
     // A chain that is no part of the walls' outline: nothing of the pass runs along it.
     let away = vec![line((-30.0, -15.0), (30.0, -15.0))];
     let e = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[away]).unwrap_err();
-    assert!(e.to_string().contains("can't go along the open chain"), "{e}");
+    assert!(e.to_string().contains("can't go along the open chain") && e.to_string().contains("Z -11.000"), "{e}");
+    // The ledge's front edge and sides, at the ledge: its sides run in line with the ends of the
+    // half that stands, and the pass round that half's corners is 10 from them there, but that
+    // half is not beside the chain anywhere: nothing of the pass runs along it.
+    let ledge = vec![line((30.0, 0.0), (30.0, -20.0)), line((30.0, -20.0), (-30.0, -20.0)), line((-30.0, -20.0), (-30.0, 0.0))];
+    let e = to_ledge().toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[ledge]).unwrap_err();
+    assert!(e.to_string().contains("runs nowhere along it"), "{e}");
     // The side a closed chain is cut on does not matter to an open one (its edges picked, as an
     // operation along chains has them).
     let inside = ContourOp { side: ContourSide::Inside, edges: vec![[30.0, 20.0, 9.0]], ..to_ledge() };
     assert!(inside.toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[chain]).is_ok());
-}
-
-#[test]
-fn closed_chains_and_open_ones_are_cut_under_one_tool_change() {
-    // The step's back half picked round its top edge as a closed chain (cut round its outside
-    // from the top down to the ledge), and the wall's foot as an open one.
-    let chain = vec![line((-30.0, 0.0), (30.0, 0.0))];
-    let op = to_ledge();
-    let round = op.toolpath(None, &mill20(), &block(), Some("aluminium"), &[step_walls()[0].outer.clone()]).unwrap();
-    let along = op.toolpath_along(None, &mill20(), &block(), Some("aluminium"), &step_walls(), &[chain]).unwrap();
-    let (rounds, alongs) = (round.toolpath.moves.len(), along.toolpath.moves.len());
-    let (round_length, along_length) = (round.round, along.round);
-    let both = round.and_then(along).unwrap();
-    let count = |want: fn(&Move) -> bool| both.toolpath.moves.iter().filter(|m| want(m)).count();
-    assert_eq!(count(|m| matches!(m, Move::ToolChange { .. })), 1);
-    assert_eq!(count(|m| matches!(m, Move::SpindleStop)), 1);
-    // Less the first's coolant off and spindle stop, and the second's tool change, spindle and
-    // coolant on.
-    assert_eq!(both.toolpath.moves.len(), rounds - 2 + alongs - 3);
-    assert!(near(both.round, round_length + along_length));
-    assert_eq!(both.entries.len(), 2);
 }
 
 #[test]

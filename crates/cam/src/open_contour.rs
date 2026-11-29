@@ -8,6 +8,8 @@
 //! stops there and the tool lifts. A pass with no air at its start is cut from its other end, or
 //! entered down a ramp along itself.
 //!
+//! One contour goes along open chains or round closed ones, not both (decision 0043).
+//!
 //! The engine reads the walls (the section of the part a hair above the bottom, checked to have
 //! nothing above reaching out past it) and the chains from the model; nothing here keeps any.
 
@@ -46,7 +48,7 @@ impl ContourOp {
                     .into(),
             );
         }
-        let Depths { top, levels, per_level, stepdown, .. } = self.depths(tool, placement)?;
+        let Depths { top, bottom, levels, per_level, stepdown } = self.depths(tool, placement)?;
         let (stock, g) = (placement.stock, tool.geometry);
         let (retract, clearance) = (placement.retract_z, placement.clearance_z);
         if chains.is_empty() || walls.is_empty() {
@@ -67,7 +69,7 @@ impl ContourOp {
             let from = chain.first().map_or(Vec2 { x: 0.0, y: 0.0 }, Seg2Geom::start);
             if plan.steps.is_empty() {
                 return bad(format!(
-                    "the tool can't go along the open chain from X {:.3} Y {:.3}: no stretch of its path {offset} mm from what stands above the bottom runs along the chain (the wall there is not upright, or the tool does not fit beside it)",
+                    "the tool can't go along the open chain from X {:.3} Y {:.3}: its path {offset} mm from what stands above the bottom (Z {bottom:.3} mm) runs nowhere along it. An open chain must be the foot of something standing above the bottom, or its top edge with the bottom given below it, upright there and with room for the tool beside it",
                     from.x, from.y
                 ));
             }
@@ -143,34 +145,6 @@ impl ContourOp {
             tab_top: None,
             notes,
         })
-    }
-}
-
-impl Contoured {
-    /// This contour's cuts and then `then`'s, under one tool change: a contour round closed chains
-    /// and along open ones in one operation. Both must have been worked out by the same operation
-    /// with the same tool, so their speeds, feeds and levels are the same.
-    pub fn and_then(mut self, then: Contoured) -> Result<Contoured> {
-        // This one up to the clearance height at its end, without the coolant and spindle
-        // stopping; the other from its rapid at the clearance height to where it first goes down.
-        let Some(up) = self.toolpath.moves.iter().rposition(|m| matches!(m, Move::Rapid { .. })) else {
-            return bad("a contour with no moves can't be joined to another".into());
-        };
-        let Some(over) = then.toolpath.moves.iter().position(|m| matches!(m, Move::Rapid { .. })) else {
-            return bad("a contour with no moves can't be joined to another".into());
-        };
-        self.toolpath.moves.truncate(up + 1);
-        self.toolpath.moves.extend(then.toolpath.moves.into_iter().skip(over));
-        self.toolpath.validate()?;
-        self.round += then.round;
-        self.entries.extend(then.entries);
-        self.leads.extend(then.leads);
-        for note in then.notes {
-            if !self.notes.contains(&note) {
-                self.notes.push(note);
-            }
-        }
-        Ok(self)
     }
 }
 

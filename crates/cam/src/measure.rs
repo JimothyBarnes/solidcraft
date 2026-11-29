@@ -6,7 +6,7 @@
 //! is the kernel's.
 //!
 //! Directions are of length one unless said otherwise; the tool's axis points up, out of the part.
-use solidcore_record::{Plane, Vec2, Vec3};
+use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
 
 /// The cosine within which two directions count as one: a face that looks up the tool's axis, a
@@ -67,6 +67,16 @@ pub fn apart_in_space(a: Vec3, b: Vec3) -> f64 {
 /// How far apart two places are that are `across` apart in a plane and `up` apart above it.
 pub fn slant(across: f64, up: f64) -> f64 {
     across.hypot(up)
+}
+
+/// The places `d` to the left and to the right of the middle of the line or arc `seg`, square to
+/// it there (left of its direction of travel first): either side of an edge, to ask which one
+/// the part is on.
+pub fn either_side(seg: &Seg2, d: f64) -> (Vec2, Vec2) {
+    let m = seg.point_at(0.5);
+    let along = seg.part(0.5, 1.0).start_tangent();
+    let left = Vec2 { x: -along.y * d, y: along.x * d };
+    (Vec2 { x: m.x + left.x, y: m.y + left.y }, Vec2 { x: m.x - left.x, y: m.y - left.y })
 }
 
 /// Which way `to` lies from `from` in a plane: the angle from the plane's x axis, counter-clockwise,

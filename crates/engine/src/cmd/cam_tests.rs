@@ -3610,3 +3610,91 @@ fn points_picked_on_the_model_are_drilled_from_their_own_heights() {
     run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": drill}));
     assert_eq!(gouges(&mut s), Some(1));
 }
+
+/// The plate with a step along its front (decision 0043 of the CAM work): model Y 0 to 30 lowered
+/// 10, so in the WCS a ledge at Z -11 from Y -40 to -10, and the wall's foot along it at Y -10,
+/// X -50 to 50.
+fn stepped() -> Session {
+    let mut s = plate();
+    boxed(&mut s, [0.0, 0.0, 10.0], [100.0, 30.0, 10.0], "cut");
+    s
+}
+
+#[test]
+fn a_steps_wall_foot_is_a_chain_of_its_own_and_a_contour_runs_along_it_past_both_ends() {
+    let mut s = stepped();
+    // The ledge's outline goes on from both ends of the foot, along the part's sides, but those
+    // edges are no wall's foot: the foot alone is the chain, open.
+    let chain = super::manufacture_chain_at(&s, "setup-1", [50.0, 30.0, 10.0]).unwrap();
+    assert!(!chain.closed && (chain.length - 100.0).abs() < 1e-6 && (chain.z + 11.0).abs() < 1e-6, "{chain:?}");
+    // And the ledge's front edge is a chain of tops with its two sides, open too: 30 + 100 + 30.
+    let front = super::manufacture_chain_at(&s, "setup-1", [50.0, 0.0, 10.0]).unwrap();
+    assert!(!front.closed && (front.length - 160.0).abs() < 1e-6, "{front:?}");
+    run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 2, "contour": {"edges": [[50, 30, 10]]}}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let n = &t["numbers"];
+    assert_eq!(n["levels"].as_array().and_then(|l| l.last()).and_then(Value::as_f64), Some(-11.0), "{n}");
+    assert_eq!(n["tabs"], json!([]));
+    // Every cut runs at Y -15, the tool's radius off the wall, from beside the stock past one end
+    // of the part (its cutter clear of the part) to beside it past the other.
+    let fed = fed_below(&mut s, "op-1", -0.5);
+    assert!(!fed.is_empty() && fed.iter().all(|p| (p[1] + 15.0).abs() < 1e-6), "{fed:?}");
+    let (west, east) = fed.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(w, e), p| (w.min(p[0]), e.max(p[0])));
+    assert!(west < -55.0 && east > 55.0, "{west} {east}");
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    assert_eq!((sim["gouge_count"].as_u64(), sim["rapid_hit_count"].as_u64()), (Some(0), Some(0)), "{sim:#}");
+    // Below the ledge the part reaches out past the wall: what stands above the bottom is then
+    // the whole plate, whose outline the chain is not on.
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "heights": {"bottom": {"from": "feature", "offset": -2}}}));
+    let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(why.contains("can't go along the open chain"), "{why}");
+    // The ledge's front edge at its own height: what stands above the ledge (the back half) is
+    // not beside it, though the edge's two sides run in line with that half's ends.
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "heights": {}, "contour": {"edges": [[50, 0, 10]]}}));
+    let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(why.contains("runs nowhere along it") && why.contains("with the bottom given below it"), "{why}");
+    // Tabs: nothing is cut free along an open chain.
+    let tabs = json!({"edges": [[50, 30, 10]], "tabs": {"count": 2}});
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": tabs}));
+    let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(why.contains("takes no tabs"), "{why}");
+}
+
+#[test]
+fn closed_and_open_chains_picked_together_are_refused_with_what_to_do() {
+    // A boss 20 x 20 x 5 on the ledge and the wall's foot: a contour goes round one or along the
+    // other.
+    let mut s = stepped();
+    boxed(&mut s, [40.0, 5.0, 10.0], [20.0, 20.0, 5.0], "join");
+    run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 2, "contour": {"edges": [[50, 5, 10], [80, 30, 10]]}}));
+    let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(why.contains("closed and open") && why.contains("make one contour of each"), "{why}");
+}
+
+#[test]
+fn a_pocket_beside_an_open_chain_is_the_open_pocket_found_there() {
+    // The step's ledge, picked by its wall's foot, is cut as the pocket open at a side that is
+    // found on the model there (decision 0035), the same way.
+    let mut s = stepped();
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"edges": [[50, 30, 10]]}}));
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [[0, -25]]}}));
+    let (chain, found) = (run(&mut s, "cam.op.toolpath", json!({"id": "op-1"})), run(&mut s, "cam.op.toolpath", json!({"id": "op-2"})));
+    assert_eq!(chain["numbers"]["open"], json!([true]), "{}", chain["numbers"]);
+    assert!(same_cut(&chain, &found), "{chain:#} {found:#}");
+    // The ledge's front edge is the top of a wall, with nothing beside it to pocket.
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "pocket": {"edges": [[50, 0, 10]]}}));
+    let why = refused(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(why.contains("the top edge of a wall") && why.contains("the foot of its wall"), "{why}");
+    // A channel open at one end, picked by its walls' foot (one chain, round its closed end):
+    // the same as the channel found there. Model X 40 to 60, Y 50 to 80, 6 deep.
+    let mut s = plate();
+    boxed(&mut s, [40.0, 50.0, 14.0], [20.0, 30.0, 6.0], "cut");
+    let chain = super::manufacture_chain_at(&s, "setup-1", [50.0, 50.0, 14.0]).unwrap();
+    assert!(!chain.closed && (chain.length - 80.0).abs() < 1e-6, "{chain:?}");
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"edges": [[50, 50, 14]]}}));
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [[0, 25]]}}));
+    let (chain, found) = (run(&mut s, "cam.op.toolpath", json!({"id": "op-1"})), run(&mut s, "cam.op.toolpath", json!({"id": "op-2"})));
+    assert!(same_cut(&chain, &found), "{chain:#} {found:#}");
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    assert_eq!((sim["gouge_count"].as_u64(), sim["rapid_hit_count"].as_u64()), (Some(0), Some(0)), "{sim:#}");
+}

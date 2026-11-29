@@ -138,6 +138,9 @@ impl OpenFloor {
 const ALONG_SLACK: f64 = 2e-3;
 /// How near a chain's end the nearest place of it is for a place of a pass to be past the end, mm.
 const AT_END: f64 = 1e-6;
+/// How near the walls' outline a place of a chain is for the chain to be on it there, mm: the
+/// walls are read a hair above the bottom, where a drafted wall is a hair further out.
+const ON_WALL: f64 = 0.02;
 
 /// Where along the loops a pass is cut.
 #[derive(Clone, Copy)]
@@ -284,11 +287,10 @@ fn bits(segs: &[Seg2], keep: &dyn Fn(usize, Vec2) -> bool, step: f64) -> Vec<(Se
     out
 }
 
-/// Whether the place `p` of a pass `distance` from the walls runs along `chain`: the nearest
-/// place of the chain is the pass's distance away (so the chain is on the walls' outline, where
-/// they are nearest), and not one of the chain's two ends (the pass going round the end of the
-/// wall).
-fn along(chain: &[Seg2], p: Vec2, distance: f64) -> bool {
+/// Whether the place `p` of a pass `distance` from `walls` runs along `chain`: the nearest place
+/// of the chain is the pass's distance away and on the walls' outline (so it is where the walls
+/// are nearest), and not one of the chain's two ends (the pass going round the end of the wall).
+fn along(chain: &[Seg2], walls: &[Region2], p: Vec2, distance: f64) -> bool {
     let (Some(first), Some(last)) = (chain.first(), chain.last()) else { return false };
     let (begin, end) = (first.start(), last.end());
     let nearest = chain
@@ -298,7 +300,9 @@ fn along(chain: &[Seg2], p: Vec2, distance: f64) -> bool {
             (apart(p, q), q)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    nearest.is_some_and(|(far, q)| (far - distance).abs() <= ALONG_SLACK && apart(q, begin) > AT_END && apart(q, end) > AT_END)
+    nearest.is_some_and(|(far, q)| {
+        (far - distance).abs() <= ALONG_SLACK && apart(q, begin) > AT_END && apart(q, end) > AT_END && from_outline(walls, q) <= ON_WALL
+    })
 }
 
 /// The stretches of the pass `distance` from the walls that are cut (`keep` says where), each the
@@ -323,7 +327,7 @@ fn runs_at(
         // Along a wall the pass is cut where the cutter reaches over the floor; round a wall's
         // end only where the tool's centre is over the floor itself, which goes on there.
         let keep = |k: usize, p: Vec2| match (keep, ends.get(k)) {
-            (Keep::Along(chain), _) => along(chain, p, distance),
+            (Keep::Along(chain), _) => along(chain, &open.walls, p, distance),
             (Keep::Floor, Some(true)) => open.floor.iter().any(|f| f.contains(p)),
             (Keep::Floor, _) => away(&open.floor, p) <= radius - TOUCH,
         };

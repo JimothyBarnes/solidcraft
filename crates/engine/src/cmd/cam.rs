@@ -755,12 +755,30 @@ static CHAINS: std::sync::Mutex<Vec<(u64, Vec<super::cam_chains::Chain>)>> = std
 /// the geometry, the chains, the bottom and the side.
 static CHAINS_CLEAR: std::sync::Mutex<Vec<(u64, Option<String>)>> = std::sync::Mutex::new(Vec::new());
 
-/// The closed chains of level edges `picks` name (points on edges, in model coordinates) for a
-/// contour round them (decision 0038 of the CAM work), in the setup's WCS: the bottom it is cut
-/// down to (`bottom`, else the chains' own height and `offset`) and the chains as loops,
-/// counter-clockwise. Refused, with the reason: a chain that does not close, chains of
-/// different heights, and (checked exactly) round the outside anything of the part above the
-/// bottom that reaches out past them, round the inside anything in the way above it.
+/// What stands above the bottom of a contour along open chains, as read lately: by a number for
+/// the geometry, the chains and the bottom. The walls, or why they can't be cut beside.
+static OPEN_WALLS: std::sync::Mutex<Vec<(u64, std::result::Result<Vec<solidcore_record::Region2>, String>)>> = std::sync::Mutex::new(Vec::new());
+
+/// What a contour along chains of edges picked cuts, in the setup's WCS.
+struct PickedChains {
+    /// The bottom it is cut down to.
+    bottom: f64,
+    /// The closed chains, as loops, counter-clockwise: cut round.
+    loops: Vec<solidcore_record::Loop2>,
+    /// The open chains, their pieces end to end, and what stands above the bottom beside them
+    /// (decision 0043): cut along, on the side away from it.
+    open: Vec<Vec<solidcore_record::Seg2>>,
+    walls: Vec<solidcore_record::Region2>,
+}
+
+/// The chains of level edges `picks` name (points on edges, in model coordinates) for a contour
+/// round or along them (decisions 0038 and 0043 of the CAM work), in the setup's WCS: the bottom
+/// it is cut down to (`bottom`, else the chains' own height and `offset`), the closed chains as
+/// loops and the open ones with what stands above the bottom. Refused, with the reason: chains of
+/// different heights; round the outside of closed chains anything of the part above the bottom
+/// that reaches out past them, round their inside anything in the way above it (checked
+/// exactly); and beside open chains nothing standing above the bottom, or something above that
+/// reaches out past what does.
 fn picked_chains(
     s: &Session,
     cmd: &str,
@@ -769,7 +787,7 @@ fn picked_chains(
     picks: &[[f64; 3]],
     (bottom, offset): (Option<f64>, f64),
     inside: bool,
-) -> std::result::Result<(f64, Vec<solidcore_record::Loop2>), String> {
+) -> std::result::Result<PickedChains, String> {
     let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     let points: Vec<solidcore_record::Vec3> = picks.iter().map(|at| solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
     let flat: Vec<f64> = picks.iter().flatten().copied().collect();
@@ -779,47 +797,55 @@ fn picked_chains(
             super::cam_chains::chains(&named, &plane, &points).map_err(|e| bad(cmd, e))
         })?;
         let Some(first) = chains.first() else { return Err(bad(cmd, "no edges are picked")) };
-        if let Some(open) = chains.iter().find(|c| !c.closed) {
-            let end = open.segs.last().map(|seg| seg.end()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
-            return Err(bad(
-                cmd,
-                format!(
-                    "the chain of edges picked does not close: it ends at X {:.3} Y {:.3} (where two edges go on, or none): a contour round an open chain is not cut yet, so pick edges that go all the way round",
-                    end.x, end.y
-                ),
-            ));
-        }
         let z = first.z;
         if let Some(other) = chains.iter().find(|c| (c.z - z).abs() > 1e-6) {
             return Err(bad(cmd, format!("the chains picked are at different heights (Z {:.3} and Z {:.3} mm): make a contour for each", z, other.z)));
         }
         let bottom = bottom.unwrap_or(z + offset);
-        let loops: Vec<solidcore_record::Loop2> = chains.iter().map(|c| solidcore_record::Loop2 { segs: c.segs.clone() }.ccw()).collect();
+        let loops: Vec<solidcore_record::Loop2> =
+            chains.iter().filter(|c| c.closed).map(|c| solidcore_record::Loop2 { segs: c.segs.clone() }.ccw()).collect();
+        let open: Vec<Vec<solidcore_record::Seg2>> = chains.iter().filter(|c| !c.closed).map(|c| c.segs.clone()).collect();
+        if !loops.is_empty() && !open.is_empty() {
+            return Err(bad(cmd, "the chains picked are closed and open: a contour goes round closed chains or along open ones, so make one contour of each"));
+        }
         let mut asked = flat.clone();
         asked.extend([bottom, if inside { 1.0 } else { 0.0 }]);
-        let trouble = read_or_kept(&CHAINS_CLEAR, reading_key(bodies, &plane, &asked), || {
-            if inside {
-                for ring in &loops {
-                    if let Some(name) = super::cam_chains::in_the_way(&named, &plane, ring, bottom).map_err(|e| bad(cmd, e))? {
-                        return Ok(Some(format!(
-                            "something of body '{name}' stands inside the chain picked above the bottom (Z {bottom:.3} mm): round the inside of a chain it must be open; an opening with something in it is cut by Pocket"
-                        )));
+        let trouble = if loops.is_empty() {
+            None
+        } else {
+            read_or_kept(&CHAINS_CLEAR, reading_key(bodies, &plane, &asked), || {
+                if inside {
+                    for ring in &loops {
+                        if let Some(name) = super::cam_chains::in_the_way(&named, &plane, ring, bottom).map_err(|e| bad(cmd, e))? {
+                            return Ok(Some(format!(
+                                "something of body '{name}' stands inside the chain picked above the bottom (Z {bottom:.3} mm): round the inside of a chain it must be open; an opening with something in it is cut by Pocket"
+                            )));
+                        }
                     }
+                    Ok(None)
+                } else {
+                    let cut = plane.offset(bottom);
+                    Ok(super::cam_outline::reaching_past(&named, &cut, &loops).map_err(|e| bad(cmd, e))?.map(|name| {
+                        format!(
+                            "something of body '{name}' above the bottom (Z {bottom:.3} mm) reaches out past the chains picked, so a cut round them would cut into it: pick the chains of everything that stands there, or raise the bottom"
+                        )
+                    }))
                 }
-                Ok(None)
-            } else {
-                let cut = plane.offset(bottom);
-                Ok(super::cam_outline::reaching_past(&named, &cut, &loops).map_err(|e| bad(cmd, e))?.map(|name| {
-                    format!(
-                        "something of body '{name}' above the bottom (Z {bottom:.3} mm) reaches out past the chains picked, so a cut round them would cut into it: pick the chains of everything that stands there, or raise the bottom"
-                    )
-                }))
-            }
-        })?;
-        match trouble {
-            Some(why) => Err(bad(cmd, why)),
-            None => Ok((bottom, loops)),
+            })?
+        };
+        if let Some(why) = trouble {
+            return Err(bad(cmd, why));
         }
+        let walls = if open.is_empty() {
+            Vec::new()
+        } else {
+            asked.push(2.0);
+            read_or_kept(&OPEN_WALLS, reading_key(bodies, &plane, &asked), || {
+                super::cam_chains::standing_above(&named, &plane, bottom).map_err(|e| bad(cmd, e))
+            })?
+            .map_err(|why| bad(cmd, why))?
+        };
+        Ok(PickedChains { bottom, loops, open, walls })
     })
     .map_err(said)
 }
@@ -853,12 +879,12 @@ fn chain_pockets(
         if chains.is_empty() {
             return Err(bad(cmd, "no edges are picked"));
         }
-        if let Some(open) = chains.iter().find(|c| !c.closed) {
-            let end = open.segs.last().map(|seg| seg.end()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+        if let Some(top) = chains.iter().find(|c| !c.closed && !c.foot) {
+            let end = top.segs.last().map(|seg| seg.end()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
             return Err(bad(
                 cmd,
                 format!(
-                    "the chain of edges picked does not close: it ends at X {:.3} Y {:.3} (where two edges go on, or none): a pocket inside an open chain is not cut yet, so pick edges that go all the way round",
+                    "the open chain of edges picked that ends at X {:.3} Y {:.3} is the top edge of a wall, with nothing beside it to pocket: pick the chain at the pocket's floor, the foot of its wall",
                     end.x, end.y
                 ),
             ));
@@ -868,9 +894,10 @@ fn chain_pockets(
         read_or_kept(&CHAIN_POCKETS, reading_key(bodies, &plane, &asked), || {
             let as_loop = |c: &super::cam_chains::Chain| solidcore_record::Loop2 { segs: c.segs.clone() }.ccw();
             let mut finder = super::cam_pockets::Finder::new(&named, &plane, p.model.max.z);
-            let mut found = Vec::new();
-            for (wall, islands) in super::cam_chains::walls(&chains) {
-                let Some(chain) = chains.get(wall) else { continue };
+            let mut found: Vec<(String, super::cam_pockets::Pocket)> = Vec::new();
+            let closed: Vec<super::cam_chains::Chain> = chains.iter().filter(|c| c.closed).cloned().collect();
+            for (wall, islands) in super::cam_chains::walls(&closed) {
+                let Some(chain) = closed.get(wall) else { continue };
                 let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
                 let what = format!("the pocket inside the chain at X {:.3} Y {:.3} Z {:.3}", start.x, start.y, chain.z);
                 // A micron below the part's top is still its top.
@@ -882,9 +909,19 @@ fn chain_pockets(
                         ),
                     ));
                 }
-                let islands: Vec<solidcore_record::Loop2> = islands.iter().filter_map(|&i| chains.get(i)).map(as_loop).collect();
+                let islands: Vec<solidcore_record::Loop2> = islands.iter().filter_map(|&i| closed.get(i)).map(as_loop).collect();
                 let pocket = finder.inside_chain(bottom.unwrap_or(chain.z), &as_loop(chain), &islands, &what).map_err(|e| bad(cmd, e))?;
                 found.push((what, pocket));
+            }
+            // Beside each open chain, the foot of a wall: the floor on its open side, cut as the
+            // pocket found there is (decision 0043), once however many chains border it.
+            for chain in chains.iter().filter(|c| !c.closed) {
+                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+                let what = format!("the pocket beside the chain at X {:.3} Y {:.3} Z {:.3}", start.x, start.y, chain.z);
+                let pocket = finder.beside_chain(&chain.segs, chain.z, &what).map_err(|e| bad(cmd, e))?;
+                if !found.iter().any(|(_, known)| *known == pocket) {
+                    found.push((what, pocket));
+                }
             }
             Ok(found)
         })
@@ -926,7 +963,7 @@ fn chamfer_chains(
             return Err(bad(
                 cmd,
                 format!(
-                    "the chain of edges picked does not close: it ends at X {:.3} Y {:.3} (where two edges go on, or none): a chamfer along an open chain is not cut yet, so pick edges that go all the way round",
+                    "the chain of edges picked does not close: it ends at X {:.3} Y {:.3} (where its wall ends, or two edges go on): a chamfer along an open chain is not cut yet, so pick edges that go all the way round",
                     end.x, end.y
                 ),
             ));
@@ -1858,14 +1895,22 @@ fn work(
                 // height unless its heights say otherwise.
                 let inside = contour.side == ContourSide::Inside;
                 let given = (contour.bottom, feature_bottom.map_or(0.0, |h| h.offset));
-                let (bottom, loops) = picked_chains(s, cmd, setup, &placement, &contour.edges, given, inside).map_err(|e| bad(cmd, of(op, e)))?;
-                let contour = ContourOp { bottom: Some(bottom), ..contour.clone() };
-                if inside {
+                let picked = picked_chains(s, cmd, setup, &placement, &contour.edges, given, inside).map_err(|e| bad(cmd, of(op, e)))?;
+                let contour = ContourOp { bottom: Some(picked.bottom), ..contour.clone() };
+                let round = if picked.loops.is_empty() {
+                    None
+                } else if inside {
                     let openings: Vec<solidcore_record::Region2> =
-                        loops.into_iter().map(|outer| solidcore_record::Region2 { outer, holes: Vec::new() }).collect();
-                    contour.toolpath_inside(start, tool, &placement, material, &openings).map_err(failed)?
+                        picked.loops.into_iter().map(|outer| solidcore_record::Region2 { outer, holes: Vec::new() }).collect();
+                    Some(contour.toolpath_inside(start, tool, &placement, material, &openings).map_err(failed)?)
                 } else {
-                    contour.toolpath(start, tool, &placement, material, &loops).map_err(failed)?
+                    Some(contour.toolpath(start, tool, &placement, material, &picked.loops).map_err(failed)?)
+                };
+                match round {
+                    Some(done) => done,
+                    // Along open chains (decision 0043), on the side away from what stands above
+                    // the bottom.
+                    None => contour.toolpath_along(start, tool, &placement, material, &picked.walls, &picked.open).map_err(failed)?,
                 }
             } else if contour.side == ContourSide::Inside {
                 // Round the inside of its openings, each read from the model where its point is,

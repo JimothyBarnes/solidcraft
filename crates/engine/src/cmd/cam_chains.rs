@@ -17,7 +17,7 @@ use solidcraft_cam::measure::{self, apart};
 use solidcraft_geom::{Loop2Geom, PlaneGeom, Seg2Geom};
 use solidcraft_kernel::{Body, BoolOp, PlanarPiece};
 
-use super::cam_outline::{cut_faces, fitted, hair_of, spline_arcs};
+use super::cam_outline::{cut_faces, fitted, hair_of, reaching_past, spline_arcs};
 
 /// The most edges a body may have for its edges to be picked.
 const MAX_BODY_EDGES: usize = 20_000;
@@ -48,6 +48,9 @@ impl Chain {
         self.segs.iter().map(Seg2Geom::length).sum()
     }
 }
+
+/// The most pieces of the part that may stand above the bottom beside open chains.
+const MAX_WALLS: usize = 1_000;
 
 /// A level edge of a body.
 #[derive(Clone)]
@@ -353,6 +356,41 @@ pub(super) fn in_the_way<'a>(bodies: &[(&'a str, &Body)], plane: &Plane, ring: &
         }
     }
     Ok(None)
+}
+
+/// What stands above the height `bottom` of `plane` beside a contour along open chains (decision
+/// 0043 of the CAM work), in the plane's coordinates: the outline of each piece of the bodies'
+/// section a hair above it, counter-clockwise, but those inside another (an island in a closed
+/// pocket of a wall, which the tool beside the chains never reaches). Refused (the inner error),
+/// with the reason: nothing stands there, or something of the part above it reaches out past
+/// what does (checked exactly), so a cut beside it would cut into that. The outer error is a
+/// body that can't be read.
+pub(super) fn standing_above(bodies: &[(&str, &Body)], plane: &Plane, bottom: f64) -> Result<Result<Vec<Region2>, String>, String> {
+    let size = bodies.iter().map(|(_, body)| body.size()).fold(0.0, f64::max);
+    let cut = plane.offset(bottom + hair_of(size));
+    let mut outers: Vec<Loop2> = Vec::new();
+    for &(name, body) in bodies {
+        if let Some(above) = cut_faces(body, &cut).map_err(|e| format!("body '{name}': {e}"))? {
+            outers.extend(above.faces.iter().filter_map(|rings| rings.first()).map(Loop2Geom::ccw));
+        }
+        if outers.len() > MAX_WALLS {
+            return Ok(Err(format!("more than {MAX_WALLS} pieces of the part stand above the bottom (Z {bottom:.3} mm)")));
+        }
+    }
+    let inside_another =
+        |i: usize, l: &Loop2| outers.iter().enumerate().any(|(j, other)| j != i && l.segs.first().is_some_and(|seg| other.contains(seg.start())));
+    let walls: Vec<Loop2> = outers.iter().enumerate().filter(|(i, l)| !inside_another(*i, l)).map(|(_, l)| l.clone()).collect();
+    if walls.is_empty() {
+        return Ok(Err(format!(
+            "nothing of the part stands above the bottom (Z {bottom:.3} mm) beside the open chains: along the top edge of a wall, give the bottom in the heights, below the edge"
+        )));
+    }
+    if let Some(name) = reaching_past(bodies, &plane.offset(bottom), &walls)? {
+        return Ok(Err(format!(
+            "something of body '{name}' above the bottom (Z {bottom:.3} mm) reaches out past what stands at the bottom, so a cut along the open chains would cut into it: raise the bottom to its underside"
+        )));
+    }
+    Ok(Ok(walls.into_iter().map(|outer| Region2 { outer, holes: Vec::new() }).collect()))
 }
 
 #[cfg(test)]

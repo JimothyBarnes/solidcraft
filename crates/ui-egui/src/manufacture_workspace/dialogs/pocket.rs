@@ -469,6 +469,9 @@ impl PocketForm {
                     None if edges => {
                         ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
                         ui_kit::text(ui, tr("manufacture.pocket_chains_hint"), ui_kit::Text::Note("manufacture_pocket_chains_hint"));
+                        if self.chains.iter().any(|(_, chain)| !chain.closed) {
+                            ui_kit::text(ui, tr("manufacture.pocket_open_chains_note"), ui_kit::Text::Note("manufacture_pocket_open_chains_note"));
+                        }
                         if let Some(why) = &self.chain_trouble {
                             ui_kit::text(ui, why, ui_kit::Text::Note("manufacture_pocket_chain_trouble"));
                         }
