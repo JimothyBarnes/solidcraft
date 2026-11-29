@@ -298,7 +298,11 @@ fn scaled_field(ui: &mut egui::Ui, held: &mut f64, per: f64, most: f64, step: f6
         shown = last;
     }
     let before = shown;
-    let response = ui_kit::number_field(ui, &mut shown, 0.0..=most * per, step, suffix);
+    // Never a limit below the number there is: the field would lower it to that when it is drawn,
+    // or when Tab goes through it, which counts as a change. One worked out from another field can
+    // be past the limit, if only while that one is being typed (a feed a tooth at the 1 rev/min
+    // that 12000 starts with). The command refuses one that is too much.
+    let response = ui_kit::number_field(ui, &mut shown, 0.0..=(most * per).max(shown), step, suffix);
     let typed = response.changed() && (shown - before).abs() > WORDED * step;
     if typed {
         *held = shown / per;
@@ -412,7 +416,7 @@ fn speed_and_feed(
     }
     let mut each = match held {
         Some(held) => held.each,
-        None if a_minute > 0.0 => *feed / a_minute,
+        None if a_minute > 0.0 => Some(*feed / a_minute).filter(|each| each.is_finite()).unwrap_or(0.0),
         None => 0.0,
     };
     let label = tr(if flutes.is_some() { "manufacture.tool_chip_load" } else { "manufacture.feed_per_rev" });
