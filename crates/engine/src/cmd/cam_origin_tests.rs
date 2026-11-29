@@ -117,13 +117,13 @@ fn an_origin_that_is_gone_refuses_the_setup_and_never_takes_the_nearest() {
 #[test]
 fn an_origin_selected_on_a_sketch_follows_its_point() {
     let mut s = plate();
-    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Zero"}))["feature"].as_u64().unwrap();
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Zero"}))["sketch"].as_u64().unwrap();
     run(&mut s, "sketch.point", json!({"point": [12, 7], "id": "here"}));
     run(&mut s, "sketch.finish", json!({}));
     let id = setup(&mut s, json!({"sketch": sketch, "point": "here"}));
     assert!(close(zero(&mut s, &id), [12.0, 7.0, 0.0]));
     let words = run(&mut s, "cam.setup.sheet", json!({"setup": id}));
-    assert!(words.to_string().contains("the point here of 'Zero'"), "{words}");
+    assert!(words.to_string().contains("the point here of &#39;Zero&#39;"), "{words}");
     // Nothing that is not there is taken, and a sketch that goes takes the zero with it.
     for on in [json!({"sketch": sketch, "point": "there"}), json!({"sketch": 9999, "point": "here"}), json!({"sketch": sketch})] {
         refused(&mut s, "cam.setup.create", json!({"wcs": selected(on)}));
@@ -243,7 +243,47 @@ fn everything_made_from_a_setup_has_its_one_zero() {
         assert_eq!((down[0].as_f64(), down[1].as_f64()), (Some(x), Some(-25.0)), "{down}");
         let text = run(&mut s, "cam.post", json!({"setup": id, "post": "haas_mill", "units": "mm"}))["text"].as_str().unwrap().to_string();
         assert!(text.contains(&format!("X{x:.0}. Y-25.")), "{text}");
-        assert!(run(&mut s, "cam.setup.sheet", json!({"setup": id})).to_string().contains("the corner selected on 'Plate'"));
+        assert!(run(&mut s, "cam.setup.sheet", json!({"setup": id})).to_string().contains("the corner selected on &#39;Plate&#39;"));
     }
     assert!(close([previewed.origin.x, previewed.origin.y, previewed.origin.z], [60.0, 40.0, 20.0]));
+}
+
+#[test]
+fn a_click_selects_the_very_edge_clicked_though_its_point_is_only_near_it() {
+    let mut s = plate();
+    // A hole of 10 whose rim is broken by 0.1: two round edges 0.1 apart.
+    run(&mut s, "solid.chamfer", json!({"edges": [[20, 15, 20]], "distance": 0.1}));
+    let st = s.world_state().unwrap();
+    let body = st.bodies.iter().find(|b| b.name == "Plate").unwrap();
+    let rims: Vec<(usize, kernel::EdgeCircle)> =
+        (0..body.body.record().edges.len()).filter_map(|k| kernel::edge_circle(&body.body, k).map(|c| (k, c))).collect();
+    let mut tried = 0;
+    for (index, circle) in rims {
+        // Off it by far more than the rims are apart, as a chord of the edge drawn coarsely is.
+        let on = kernel::edge_middle(&body.body, index).unwrap().unwrap();
+        let point =
+            Vec3 { x: on.x + 0.5 * (circle.center.x - on.x) / circle.radius, y: on.y + 0.5 * (circle.center.y - on.y) / circle.radius, z: on.z };
+        let clicked = manufacture_click_origin(&s, &Sel::Edge { body: "Plate".into(), index, point }).unwrap();
+        assert_eq!((clicked.kind, clicked.of.as_str()), (OriginKind::Center, "Plate"));
+        let found = find(&s, &clicked.reference).unwrap();
+        assert!(measure::apart_in_space(found.0, circle.center) < 1e-9 && found.1.is_none(), "{found:?}");
+        tried += 1;
+        // One that is no longer there, or is another now, is not taken.
+        let far = Vec3 { x: point.x + 50.0, ..point };
+        assert!(manufacture_click_origin(&s, &Sel::Edge { body: "Plate".into(), index, point: far }).is_err_and(|why| why.contains("click again")));
+    }
+    assert_eq!(tried, 3, "the rim's two edges and the one at the bottom");
+    for sel in [
+        Sel::Edge { body: "Plate".into(), index: usize::MAX, point: Vec3::ZERO },
+        Sel::Edge { body: "Gone".into(), index: 0, point: Vec3::ZERO },
+        Sel::Edge { body: "Plate".into(), index: 0, point: Vec3 { x: f64::NAN, ..Vec3::ZERO } },
+        Sel::Vertex { body: String::new(), point: Vec3::ZERO },
+        Sel::Vertex { body: "Plate".into(), point: Vec3 { x: f64::NAN, ..Vec3::ZERO } },
+        Sel::Face { body: "Plate".into(), index: 0, point: Vec3::ZERO },
+        Sel::ExternalSketchPoint { sketch: u64::MAX, id: "~".into() },
+    ] {
+        assert!(manufacture_click_origin(&s, &sel).is_err(), "{sel:?}");
+    }
+    let corner = manufacture_click_origin(&s, &Sel::Vertex { body: "Plate".into(), point: Vec3 { x: 60.0, y: 0.0, z: 20.0 } }).unwrap();
+    assert_eq!((corner.kind, find(&s, &corner.reference).unwrap().0), (OriginKind::Corner, Vec3 { x: 60.0, y: 0.0, z: 20.0 }));
 }

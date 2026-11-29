@@ -16,10 +16,13 @@ use solidcraft_doc::{ModelBody, ModelState, construct, naming};
 use solidcraft_kernel as kernel;
 
 use super::cam::model_box;
-use crate::{Result, Session, params::bad};
+use crate::{Result, Sel, Session, params::bad};
 
 /// How near a corner or an edge of the model a point given for it has to be, mm.
 const REACH: f64 = 1e-2;
+/// How far from its edge the point of an edge clicked may be, mm: it is on the edge as the screen
+/// draws it. Which edge it is comes with it, so this only tells one that has changed since.
+const DRAWN_REACH: f64 = 2.0;
 /// Two things this much nearer or further than each other are as near, mm.
 const AS_NEAR: f64 = 1e-6;
 
@@ -149,13 +152,39 @@ pub fn manufacture_select_origin(s: &Session, on: &Value) -> Found<SelectedOrigi
         On { corner: None, edge: None, body: None, sketch: Some(sketch), point: Some(point) } => Link::Sketch { sketch, point },
         _ => return Err("select one thing: a corner, an edge, or a sketch and its point".into()),
     };
-    // It is found now as it will be from now on, and is what was selected.
-    let hit = hit(s, &st, &link)?;
+    checked(s, &st, &link)
+}
+
+/// The work origin selected by clicking `picked` in the viewport: a corner, an edge (the very one
+/// clicked: the point that comes with it is only near it) or a sketch's point, as
+/// [`manufacture_select_origin`] takes them. It reads the design and changes nothing.
+pub fn manufacture_click_origin(s: &Session, picked: &Sel) -> Found<SelectedOrigin> {
+    let st = s.world_state().map_err(|e| e.to_string())?;
+    let link = match picked {
+        Sel::Vertex { body, point } if !body.is_empty() => corner_at(&st, [point.x, point.y, point.z], Some(body))?,
+        Sel::Edge { body, index, point } => {
+            let solids = solids(&st, Some(body))?;
+            let b = solids.first().ok_or_else(|| format!("there is no body '{body}'"))?;
+            match kernel::edge_distance(&b.body, *index, *point).map_err(|e| e.to_string())? {
+                Some(far) if far <= DRAWN_REACH => edge_link(b, *index)?,
+                _ => return Err("the model has changed since that click: click again".into()),
+            }
+        }
+        Sel::ExternalSketchPoint { sketch, id } => Link::Sketch { sketch: *sketch, point: id.clone() },
+        _ => return Err("click a corner, an edge or a sketch point".into()),
+    };
+    checked(s, &st, &link)
+}
+
+/// `link` as a setup keeps it, if it is found now as it will be from now on, and is what was
+/// selected.
+fn checked(s: &Session, st: &ModelState, link: &Link) -> Found<SelectedOrigin> {
+    let hit = hit(s, st, link)?;
     if !hit.still_there {
-        return Err(format!("{} can't be told from another: select something else", words(s, &link)));
+        return Err(format!("{} can't be told from another: select something else", words(s, link)));
     }
-    let reference = serde_json::to_string(&link).map_err(|e| e.to_string())?;
-    named(s, &link, reference)
+    let reference = serde_json::to_string(link).map_err(|e| e.to_string())?;
+    named(s, link, reference)
 }
 
 /// What the work origin kept as `reference` was selected on, also where it is lost; `None` where
@@ -345,12 +374,19 @@ fn edge_at(st: &ModelState, given: [f64; 3], body: Option<&str>) -> Found<Link> 
         }
     }
     let (b, edge) = one_nearest(near, "edge")?;
+    edge_link(b, edge)
+}
+
+/// The link to edge `edge` of `b`, with a point that is on it and on no other.
+fn edge_link(b: &ModelBody, edge: usize) -> Found<Link> {
+    let was = kernel::edge_middle(&b.body, edge).map_err(|e| e.to_string())?.ok_or("that edge can't be followed")?;
+    let was = [was.x, was.y, was.z];
     let name = naming::edge_names(b).get(edge).filter(|name| !name.is_empty()).cloned().ok_or("that edge has no name to follow it by")?;
     let body = b.name.clone();
     if straight(b, edge) {
-        Ok(Link::Middle { body, edge: name, was: given })
+        Ok(Link::Middle { body, edge: name, was })
     } else if kernel::edge_circle(&b.body, edge).is_some() {
-        Ok(Link::Center { body, edge: name, was: given })
+        Ok(Link::Center { body, edge: name, was })
     } else {
         Err("that edge is neither round nor straight, so it has no center or middle to use".into())
     }

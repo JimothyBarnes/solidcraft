@@ -3259,6 +3259,96 @@ fn click_model(h: &mut Harness, at: [f64; 3]) {
 }
 
 #[test]
+fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
+    let mut h = harness();
+    // The block of 60 x 40 x 20 with its holes, and a sketch with a point beside it.
+    holed(&mut h);
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "Zero"})).unwrap();
+    h.app.run("sketch.point", json!({"point": [75, -10], "id": "here"})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.setup.create");
+    let zero = |h: &mut Harness| {
+        let form = setup_form(h);
+        let placed = form.placed.get().map(|(_, placement)| placement.origin);
+        placed.map(|o| [o.x, o.y, o.z].map(|v| (v * 1e6).round() / 1e6)).unwrap_or_else(|| panic!("{:?}", form.placed.trouble()))
+    };
+    // A click before Select is none of the form's.
+    let corner = [60.0, 0.0, 20.0];
+    click_model(&mut h, corner);
+    assert_eq!((setup_form(&mut h).origin, crate::manufacture_workspace::picking::active(&h.app)), (0, false));
+    assert_eq!(zero(&mut h), [30.0, 20.0, 21.0]);
+    // A corner; a straight edge, away from its middle; the rim of a hole; the sketch's point.
+    for (click, at, kind) in [
+        (corner, corner, OriginKind::Corner),
+        ([18.0, 0.0, 20.0], [30.0, 0.0, 20.0], OriginKind::Middle),
+        ([30.0, 6.0, 20.0], [30.0, 10.0, 20.0], OriginKind::Center),
+        ([75.0, -10.0, 0.0], [75.0, -10.0, 0.0], OriginKind::SketchPoint),
+    ] {
+        press(&mut h, tr("manufacture.origin_select"));
+        assert!(setup_form(&mut h).selecting && h.widget(tr("manufacture.origin_selecting")).is_some(), "{kind:?}");
+        click_model(&mut h, click);
+        let form = setup_form(&mut h);
+        assert_eq!((form.selecting, form.origin, form.not_taken.clone()), (false, ORIGINS.len(), None), "{kind:?}");
+        assert!(matches!(&form.own, Some(OwnOrigin::Selected(selected)) if selected.kind == kind), "{kind:?}: {:?}", form.own);
+        assert_eq!(zero(&mut h), at, "{kind:?}");
+        assert!(!crate::manufacture_workspace::picking::active(&h.app), "{kind:?}");
+    }
+    assert!(h.widget(&solidcraft_ui_text::format("manufacture.origin_sketch_point", &[("name", "Zero")])).is_some());
+    // Escape while it waits, and a second press, leave the origin as it was and the form open.
+    for escape in [true, false] {
+        press(&mut h, tr("manufacture.origin_select"));
+        if escape {
+            h.step(&json!({"key": "Escape"})).unwrap();
+            h.frames(3);
+        } else {
+            press(&mut h, tr("manufacture.origin_select"));
+        }
+        assert_eq!((open(&h), setup_form(&mut h).selecting, setup_form(&mut h).origin), ("setup", false, ORIGINS.len()));
+        assert_eq!(zero(&mut h), [75.0, -10.0, 0.0]);
+    }
+    // One of the stock's points instead, and back to a corner; made, it is kept as selected.
+    setup_form(&mut h).origin = 0;
+    h.frames(3);
+    assert_eq!(zero(&mut h), [30.0, 20.0, 21.0]);
+    press(&mut h, tr("manufacture.origin_select"));
+    click_model(&mut h, corner);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let kept = data(&mut h)["setups"][0]["wcs"]["origin"].clone();
+    assert_eq!(kept["kind"], json!("model_point"));
+    // Opened again it is as it was, and OK changes nothing.
+    edit(&mut h.app, &Target::Setup("setup-1".into()));
+    h.frames(3);
+    assert_eq!((setup_form(&mut h).origin, zero(&mut h)), (ORIGINS.len(), corner));
+    press(&mut h, "OK");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["origin"], kept);
+    // The corner rounded away: no zero, the form says so, and OK does nothing until there is one.
+    h.app.run("solid.fillet", json!({"edges": [[60, 0, 10]], "radius": 3})).unwrap();
+    edit(&mut h.app, &Target::Setup("setup-1".into()));
+    h.frames(3);
+    let trouble = setup_form(&mut h).placed.trouble().unwrap_or_default().to_string();
+    assert!(trouble.contains("is not found") && trouble.contains("select it again"), "{trouble}");
+    assert!(h.widget(&trouble).is_some());
+    let form = SetupForm::edit(&h.app, "setup-1").unwrap();
+    assert!(form.accept(&mut h.app).is_some(), "a setup with no zero is not changed");
+    press(&mut h, tr("manufacture.origin_select"));
+    click_model(&mut h, [30.0, 6.0, 20.0]);
+    assert_eq!(zero(&mut h), [30.0, 10.0, 20.0]);
+    press(&mut h, "OK");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert_ne!(data(&mut h)["setups"][0]["wcs"]["origin"], kept);
+    // A fixed point a script gave is shown, and kept as it is.
+    let fixed = json!({"origin": {"kind": "explicit", "point": [1.0, 2.0, 3.0]}, "orientation": {"kind": "model"}});
+    h.app.run("cam.setup.edit", json!({"id": "setup-1", "wcs": fixed})).unwrap();
+    edit(&mut h.app, &Target::Setup("setup-1".into()));
+    h.frames(3);
+    assert_eq!((setup_form(&mut h).origin, zero(&mut h)), (ORIGINS.len(), [1.0, 2.0, 3.0]));
+    press(&mut h, "OK");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"], fixed);
+}
+
+#[test]
 fn slot_takes_the_slots_clicked_on_the_model() {
     // The plate's two slots, the one through it first (12 wide, along Y at X 85), then the one
     // 6 deep (10 wide, along X at Y 15). T1 is a 10 mm end mill.

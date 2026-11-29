@@ -17,9 +17,10 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
     CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
-    OperationPreview, Placement, ProgramPreview, Simulated, ToolAt, ToolChoice, manufacture_data, manufacture_hole_at, manufacture_hole_depth,
-    manufacture_holes, manufacture_library, manufacture_measure, manufacture_post_folder, manufacture_post_library, manufacture_preview,
-    manufacture_program, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
+    OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, Simulated, ToolAt, ToolChoice, manufacture_click_origin,
+    manufacture_data, manufacture_hole_at, manufacture_hole_depth, manufacture_holes, manufacture_library, manufacture_measure,
+    manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview, manufacture_program,
+    manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number, unit_scale};
 use solidcraft_ui_text::{tr, tr_label};
@@ -131,6 +132,7 @@ impl Dialog {
             return true;
         }
         match self {
+            Dialog::Setup(form) => form.selecting,
             Dialog::Pocket(form) => form.editing.is_none(),
             Dialog::Drill(form) => form.editing.is_none(),
             Dialog::Bore(_) => true,
@@ -1093,7 +1095,15 @@ pub(crate) struct SetupForm {
     /// and how high it lifts within one (retract), mm.
     pub clearance: f64,
     pub retract: f64,
+    /// One of the stock's points ([`ORIGINS`]), or after them the one in `own`.
     pub origin: usize,
+    /// An origin that is none of the stock's points: the one selected, or the one a setup being
+    /// changed has.
+    own: Option<OwnOrigin>,
+    /// Whether the form waits for the origin to be clicked on the model or on a sketch.
+    pub selecting: bool,
+    /// Why what was clicked last can't be the origin.
+    not_taken: Option<String>,
     /// 0 for G54 up to 5 for G59.
     pub work_offset: usize,
     /// The name the command gives the setup when none is typed.
@@ -1103,6 +1113,48 @@ pub(crate) struct SetupForm {
     /// The setup being changed, when the form changes one.
     editing: Option<Edited>,
     pub error: Option<String>,
+}
+
+/// A setup's work origin that is none of the stock's points.
+#[derive(Clone, Debug, PartialEq)]
+enum OwnOrigin {
+    /// Selected on the model or on a sketch (decision 0048 of the CAM work).
+    Selected(SelectedOrigin),
+    /// A point in model coordinates, mm (one a script gave).
+    Point([f64; 3]),
+}
+
+impl OwnOrigin {
+    fn params(&self) -> Value {
+        match self {
+            OwnOrigin::Selected(selected) => json!({"kind": "model_point", "reference": selected.reference}),
+            OwnOrigin::Point(point) => json!({"kind": "explicit", "point": point}),
+        }
+    }
+
+    /// The one a setup keeps, if it is one a form can show.
+    fn kept(app: &SolveApp, origin: &Value) -> Option<OwnOrigin> {
+        match origin["kind"].as_str()? {
+            "model_point" => manufacture_selected_origin(&app.session, origin["reference"].as_str()?).map(OwnOrigin::Selected),
+            "explicit" => serde_json::from_value(origin["point"].clone()).ok().map(OwnOrigin::Point),
+            _ => None,
+        }
+    }
+
+    fn label(&self, units: &str, decimals: u8) -> String {
+        match self {
+            OwnOrigin::Selected(SelectedOrigin { kind, of, .. }) => {
+                let key = match kind {
+                    OriginKind::Corner => "manufacture.origin_corner",
+                    OriginKind::Center => "manufacture.origin_center",
+                    OriginKind::Middle => "manufacture.origin_middle",
+                    OriginKind::SketchPoint => "manufacture.origin_sketch_point",
+                };
+                solidcraft_ui_text::format(key, &[("name", of)])
+            }
+            OwnOrigin::Point(point) => point.iter().map(|v| format_length(*v, units, decimals)).collect::<Vec<_>>().join(", "),
+        }
+    }
 }
 
 impl SetupForm {
@@ -1123,6 +1175,9 @@ impl SetupForm {
             clearance: if inch { 25.4 } else { 25.0 },
             retract: if inch { 5.08 } else { 5.0 },
             origin: 0,
+            own: None,
+            selecting: false,
+            not_taken: None,
             work_offset: 0,
             usual_name: format!("Setup {}", data.setups.len() + 1),
             placed: Worked::new(),
@@ -1139,16 +1194,19 @@ impl SetupForm {
         let base = serde_json::to_value(setup).map_err(|e| e.to_string())?;
         let other = || tr("manufacture.edit_unsupported_setup").to_string();
         // A box round the model with the same stock on all four sides, and the origin at one of
-        // the stock's top points the form offers, turned as the model is.
+        // the stock's top points the form offers, selected on the model or a sketch, or a point,
+        // turned as the model is.
         let offset = |side: &str| base["stock"]["offsets"][side].as_f64();
         let (Some(side), Some(top), Some(bottom)) = (offset("x_min"), offset("z_max"), offset("z_min")) else { return Err(other()) };
         let even = ["x_max", "y_min", "y_max"].iter().all(|k| offset(k).is_some_and(|v| (v - side).abs() < 1e-9));
         let anchor = &base["wcs"]["origin"]["anchor"];
-        let origin = ORIGINS.iter().position(|o| json!({"x": o.1[0], "y": o.1[1], "z": o.1[2]}) == *anchor);
-        let shown = base["stock"]["kind"] == "relative_box"
-            && even
-            && base["wcs"]["origin"]["kind"] == "stock_box"
-            && base["wcs"]["orientation"]["kind"] == "model";
+        let own = OwnOrigin::kept(app, &base["wcs"]["origin"]);
+        let origin = match (&own, base["wcs"]["origin"]["kind"] == "stock_box") {
+            (Some(_), _) => Some(ORIGINS.len()),
+            (None, true) => ORIGINS.iter().position(|o| json!({"x": o.1[0], "y": o.1[1], "z": o.1[2]}) == *anchor),
+            (None, false) => None,
+        };
+        let shown = base["stock"]["kind"] == "relative_box" && even && base["wcs"]["orientation"]["kind"] == "model";
         let Some(origin) = origin.filter(|_| shown) else { return Err(other()) };
         Ok(SetupForm {
             name: setup.name.clone(),
@@ -1159,6 +1217,9 @@ impl SetupForm {
             clearance: setup.safe_heights.clearance,
             retract: setup.safe_heights.retract,
             origin,
+            own,
+            selecting: false,
+            not_taken: None,
             work_offset: usize::from(setup.work_offset.clamp(1, 6)) - 1,
             usual_name: setup.name.clone(),
             placed: Worked::new(),
@@ -1171,11 +1232,15 @@ impl SetupForm {
     /// bodies are not given, so they stay as they are).
     pub fn params(&self) -> Value {
         let [x, y, z] = ORIGINS.get(self.origin).or(ORIGINS.first()).map_or(["center", "center", "max"], |o| o.1);
+        let origin = match &self.own {
+            Some(own) if self.origin >= ORIGINS.len() => own.params(),
+            _ => json!({"kind": "stock_box", "anchor": {"x": x, "y": y, "z": z}}),
+        };
         let mut params = json!({
             "stock": {"kind": "relative_box", "offsets": {
                 "x_min": self.side, "x_max": self.side, "y_min": self.side, "y_max": self.side, "z_min": self.bottom, "z_max": self.top
             }},
-            "wcs": {"origin": {"kind": "stock_box", "anchor": {"x": x, "y": y, "z": z}}, "orientation": {"kind": "model"}},
+            "wcs": {"origin": origin, "orientation": {"kind": "model"}},
             "work_offset": self.work_offset.min(5) + 1,
             "safe_heights": {"clearance": self.clearance, "retract": self.retract},
         });
@@ -1227,6 +1292,34 @@ impl SetupForm {
         }
     }
 
+    /// While the form waits for its origin: takes what was clicked, or why it can't be one, and
+    /// waits on; Escape leaves the origin as it was (and is not for the window).
+    fn select(&mut self, app: &mut SolveApp, ctx: &egui::Context) {
+        if !self.selecting {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            (self.selecting, self.not_taken) = (false, None);
+            return;
+        }
+        let Some(picked) = super::picking::clicked_origin(app, ctx) else { return };
+        match manufacture_click_origin(&app.session, &picked) {
+            Ok(selected) => {
+                (self.own, self.origin) = (Some(OwnOrigin::Selected(selected)), ORIGINS.len());
+                (self.selecting, self.not_taken) = (false, None);
+            }
+            Err(why) => self.not_taken = Some(why),
+        }
+    }
+
+    /// What to check about how the origin selected is found now, if anything.
+    fn origin_note(&self, app: &SolveApp) -> Option<String> {
+        match &self.own {
+            Some(OwnOrigin::Selected(selected)) if self.origin >= ORIGINS.len() => manufacture_origin_note(&app.session, &selected.reference),
+            _ => None,
+        }
+    }
+
     /// The stock's size along X, Y and Z, in the units shown.
     fn stock_size(&self, units: &str, decimals: u8) -> Option<String> {
         let size = self.placed.get()?.1.stock.size();
@@ -1236,8 +1329,11 @@ impl SetupForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<SetupForm> {
+        self.select(app, ctx);
         self.refresh(app);
-        let origins: Vec<&str> = ORIGINS.iter().map(|o| tr(o.0)).collect();
+        let own = self.own.as_ref().map(|own| own.label(units, decimals));
+        let origins: Vec<&str> = ORIGINS.iter().map(|o| tr(o.0)).chain(own.as_deref()).collect();
+        let origin_note = self.origin_note(app);
         let machines = machine_labels();
         let machines: Vec<&str> = machines.iter().map(String::as_str).collect();
         let size = self.stock_size(units, decimals);
@@ -1258,13 +1354,22 @@ impl SetupForm {
                     ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
                 }
                 ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins);
+                if ui_kit::icon_label_button(ui, tr("manufacture.origin_select"), "point", true, false).clicked() {
+                    (self.selecting, self.not_taken) = (!self.selecting, None);
+                }
+                if self.selecting {
+                    ui_kit::text(ui, tr("manufacture.origin_selecting"), ui_kit::Text::Note("manufacture_origin_selecting"));
+                }
+                if let Some(note) = &origin_note {
+                    ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
+                }
                 ui_kit::choice_row(ui, tr("manufacture.setup_work_offset"), "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS);
                 ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals));
                 ui_kit::row(ui, tr("manufacture.setup_retract"), |ui| ui_kit::length_field(ui, &mut self.retract, units, decimals));
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_setup_preview_note"));
                 }
-                refusal(ui, self.error.as_deref().or(self.placed.trouble()));
+                refusal(ui, self.not_taken.as_deref().or(self.error.as_deref()).or(self.placed.trouble()));
             });
         match action {
             ui_kit::Action::Ok => self.accept(app),

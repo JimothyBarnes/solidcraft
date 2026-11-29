@@ -16,7 +16,7 @@ use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
 use crate::dialogs::{Dialog, Kind};
-use crate::selection::{Accept, FACES, SNAP_POINTS, SelInput, VERTICES, same_item};
+use crate::selection::{Accept, EDGES, EXTERNAL_POINTS, FACES, SNAP_POINTS, SelInput, VERTICES, same_item};
 
 /// Whether the viewport picks for a Manufacture form.
 pub(crate) fn active(app: &SolveApp) -> bool {
@@ -80,6 +80,27 @@ pub(crate) fn clicked_spot(app: &mut SolveApp, ctx: &egui::Context) -> Option<Ve
     });
     shown.clear();
     point
+}
+
+/// What a work origin can be clicked on (decision 0048 of the CAM work): a corner, an edge (its
+/// center or its middle) or a point of a sketch that is shown. Never a centre an edge or a face
+/// offers: which edge it is of would not come with it.
+const ORIGINS: Accept = VERTICES | EDGES | EXTERNAL_POINTS;
+
+/// For New Setup waiting for its work origin: starts a picking of what one can be on (in place of
+/// another), and takes what was clicked since the last frame, if anything was. Nothing is left
+/// lit: the form says what it took, and the origin is drawn there.
+pub(crate) fn clicked_origin(app: &mut SolveApp, ctx: &egui::Context) -> Option<Sel> {
+    if taking(app).is_some_and(|accept| accept != ORIGINS) {
+        stop(app);
+    }
+    if on_model(app, ctx) {
+        start_taking(app, "manufacture.setup_origin", ORIGINS);
+    }
+    let shown = shown(app)?;
+    let picked = shown.last().cloned();
+    shown.clear();
+    picked
 }
 
 /// For a form that takes edges picked on the model (a contour's chains, decision 0038 of the CAM
