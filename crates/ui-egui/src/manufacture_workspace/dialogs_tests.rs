@@ -3688,10 +3688,13 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     assert_eq!(data(&mut h)["tools"].as_array().map(Vec::len), Some(1), "nothing was made");
     press(&mut h, "Cancel");
 
-    // Drill with no tool that drills: a drill, made and picked by hand, so the form keeps it
-    // whatever the holes' size.
+    // Drill with only a face mill: it may drill, with a warning, and the new tool offered is a
+    // drill. Made there it is picked by hand, so the form keeps it whatever the holes' size.
     ribbon(&mut h, "cam.op.drill");
-    assert!(h.widget(tr("manufacture.no_tool_for_drill")).is_some());
+    let form = drill_form(&mut h);
+    let warning = form.tools[form.tool].drilling_warning.clone().unwrap_or_default();
+    assert!(form.tools.len() == 1 && warning.contains("tool 1 is a face mill, not a drill"), "{warning}");
+    assert!(h.widget(&warning).is_some() && h.widget(tr("manufacture.no_tool_for_drill")).is_none());
     press(&mut h, tr("manufacture.new_tool"));
     let kind = match h.app.manufacture_workspace.dialog.as_ref() {
         Some(Dialog::Tool(form)) => KINDS[form.kind].0,
