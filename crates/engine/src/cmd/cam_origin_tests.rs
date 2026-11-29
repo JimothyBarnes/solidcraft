@@ -231,7 +231,7 @@ fn everything_made_from_a_setup_has_its_one_zero() {
         let corner = [length, 40.0, 20.0];
         assert!(close(zero(&mut s, &id), corner));
         let view = crate::cmd::manufacture_view(&s, Some(&id)).unwrap().unwrap();
-        let played = crate::cmd::manufacture_playback(&s, &id, None).unwrap();
+        let played = crate::cmd::manufacture_playback(&s, &id, None).unwrap().at(0.0).unwrap().0;
         let simulated = crate::cmd::manufacture_simulation(&s, &id, None).unwrap();
         for (what, placement) in [("view", view.placement), ("playback", played.placement), ("simulation", simulated.placement)] {
             assert!(close([placement.origin.x, placement.origin.y, placement.origin.z], corner), "{what}: {:?}", placement.origin);

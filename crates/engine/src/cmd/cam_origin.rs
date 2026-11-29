@@ -299,7 +299,7 @@ fn at(p: [f64; 3]) -> Vec3 {
 
 /// The bodies something can be selected on: the one named, or every one that has exact edges.
 fn solids<'a>(st: &'a ModelState, body: Option<&str>) -> Found<Vec<&'a ModelBody>> {
-    let found: Vec<&ModelBody> = st.bodies.iter().map(|b| &**b).filter(|b| body.is_none_or(|name| b.name == name)).collect();
+    let found: Vec<&ModelBody> = st.bodies.iter().filter(|b| body.is_none_or(|name| b.name == name)).collect();
     match (body, found.as_slice()) {
         (Some(name), []) => Err(format!("there is no body '{name}'")),
         (Some(name), [one]) if one.body.is_mesh() => {

@@ -2880,9 +2880,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let placement = match placed {
         Some(placement) => placement,
-        None => {
-            cam_origin::place(s, CMD, setup)?.placement
-        }
+        None => cam_origin::place(s, CMD, setup)?.placement,
     };
     notes.extend(cam_origin::note(s, setup));
     // What the simulation found, in a line each: it is the last look before the machine.
