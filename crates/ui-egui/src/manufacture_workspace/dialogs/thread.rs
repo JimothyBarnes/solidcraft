@@ -197,11 +197,11 @@ impl ThreadForm {
         (self.diameter, self.depth, self.passes) = (self.diameter.max(0.0), self.depth.max(0.0), self.passes.clamp(1, 20));
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+            if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
-            if self.group >= self.groups().len() {
+            if self.found.get().is_some() && self.group >= self.groups().len() {
                 self.group = 0;
             }
             if self.suited_to != Some((self.group, self.tool)) {
@@ -380,6 +380,7 @@ impl ThreadForm {
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_thread_preview_note"));
                 }
+                super::found_changed(ui, &self.found);
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });
         if new_tool {

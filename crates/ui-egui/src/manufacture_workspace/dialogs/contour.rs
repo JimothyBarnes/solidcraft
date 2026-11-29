@@ -486,10 +486,12 @@ impl ContourForm {
         // is picked by hand. A contour being changed keeps its openings: nothing is looked for.
         if self.inside() && self.editing.is_none() && self.geometry != EDGES_PICKED {
             let id = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &setup, || manufacture_openings(&app.session, &id)) {
+            if self.found.find(app, &setup, || manufacture_openings(&app.session, &id)) {
                 (self.opening, self.suited_to) = (0, None);
             }
-            self.opening = self.opening.min(self.choices().len().saturating_sub(1));
+            if self.found.get().is_some() {
+                self.opening = self.opening.min(self.choices().len().saturating_sub(1));
+            }
             let suited = self.suited_to.as_ref().is_some_and(|(choice, picks)| *choice == self.opening && *picks == self.picks);
             if !suited {
                 self.suited_to = Some((self.opening, self.picks.clone()));
@@ -808,6 +810,10 @@ impl ContourForm {
                 }
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_contour_preview_note"));
+                }
+                // Round the outside, or round edges picked, nothing found is cut.
+                if inside && !edges {
+                    super::found_changed(ui, &self.found);
                 }
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
             });

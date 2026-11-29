@@ -264,11 +264,13 @@ impl PocketForm {
         // An operation being changed keeps its pockets: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &json!({"id": setup}), || manufacture_pockets(&app.session, &setup)) {
+            if self.found.find(app, &json!({"id": setup}), || manufacture_pockets(&app.session, &setup)) {
                 self.suited_to = None;
             }
             let choices = self.pockets().len() + usize::from(self.offers_all()) + usize::from(!self.picks.is_empty());
-            self.pocket = self.pocket.min(choices.saturating_sub(1));
+            if self.found.get().is_some() {
+                self.pocket = self.pocket.min(choices.saturating_sub(1));
+            }
             let suited = self.suited_to.as_ref().is_some_and(|(choice, picks)| *choice == self.pocket && *picks == self.picks);
             if !suited && !self.picked().is_empty() {
                 if !self.picked_tool {
@@ -548,6 +550,9 @@ impl PocketForm {
                 }
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_pocket_preview_note"));
+                }
+                if !edges {
+                    super::found_changed(ui, &self.found);
                 }
                 // Why the pockets could not be looked for matters only for those found.
                 let found_trouble = if edges { None } else { self.found.trouble() };

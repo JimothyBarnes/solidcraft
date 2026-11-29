@@ -214,6 +214,13 @@ impl<K: Clone + PartialEq> Picks<K> {
         if self.awake {
             start(app, label);
         }
+        // Nothing is picked or let go while there is nothing to find (the bodies are hidden, say).
+        if found.is_none() {
+            if let Some(shown) = shown(app) {
+                *shown = self.faces.iter().map(|(sel, _)| sel.clone()).collect();
+            }
+            return None;
+        }
         let before: Vec<K> = self.faces.iter().map(|(_, thing)| thing.clone()).collect();
         // The picks were made on the things as they were found then: on others none stands;
         // and none stands while the viewport does not pick for the form.
