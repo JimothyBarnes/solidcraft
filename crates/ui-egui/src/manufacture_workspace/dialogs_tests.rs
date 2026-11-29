@@ -3266,6 +3266,8 @@ fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
     h.app.run("sketch.create", json!({"plane": "XY", "name": "Zero"})).unwrap();
     h.app.run("sketch.point", json!({"point": [75, -10], "id": "here"})).unwrap();
     h.app.run("sketch.finish", json!({})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.setup.create");
     let zero = |h: &mut Harness| {
