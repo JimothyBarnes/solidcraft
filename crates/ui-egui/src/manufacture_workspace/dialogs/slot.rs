@@ -57,6 +57,8 @@ pub(crate) struct SlotForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<super::HeldFeed>,
     /// The slotting these parameters would make.
     pub(super) worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -102,6 +104,7 @@ impl SlotForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -213,7 +216,7 @@ impl SlotForm {
         set_or_clear(&mut slot, "bottom", self.typed_bottom.then_some(self.bottom));
         set_or_clear(&mut slot, "stepdown", self.typed_stepdown.then_some(self.stepdown));
         set_or_clear(&mut slot, "rpm", self.typed_rpm.then_some(self.rpm));
-        set_or_clear(&mut slot, "feed", self.typed_feed.then_some(self.feed));
+        set_or_clear(&mut slot, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
         super::with_heights(
             &self.heights,
             json!({
@@ -253,21 +256,25 @@ impl SlotForm {
         if !self.typed_stepdown {
             self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |tool| STEPDOWN_SHARE * tool.diameter);
         }
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.slot", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.slot", &params)) {
+                return;
             }
-            if !self.typed_feed {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
             }
         }
     }
@@ -426,7 +433,8 @@ impl SlotForm {
                     self.typed_stepdown = true;
                 }
                 self.heights.show(ui, units, decimals);
-                let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                let (rpm, feed) =
+                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
                 if let Some(levels) = &levels {

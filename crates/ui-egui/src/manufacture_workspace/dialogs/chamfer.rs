@@ -82,6 +82,8 @@ pub(crate) struct ChamferForm {
     pub feed: f64,
     pub typed_rpm: bool,
     pub typed_feed: bool,
+    /// The feed typed for each tooth, when that was typed last: it is held.
+    pub feed_held: Option<super::HeldFeed>,
     /// The chamfer these parameters would make.
     pub(super) worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -135,6 +137,7 @@ impl ChamferForm {
             feed: 0.0,
             typed_rpm: false,
             typed_feed: false,
+            feed_held: None,
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -225,7 +228,7 @@ impl ChamferForm {
         set_or_clear(&mut chamfer, "width", self.typed_width.then_some(self.width));
         set_or_clear(&mut chamfer, "tip_below", self.typed_tip_below.then_some(self.tip_below));
         set_or_clear(&mut chamfer, "rpm", self.typed_rpm.then_some(self.rpm));
-        set_or_clear(&mut chamfer, "feed", self.typed_feed.then_some(self.feed));
+        set_or_clear(&mut chamfer, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
         super::with_heights(
             &self.heights,
             json!({
@@ -319,21 +322,25 @@ impl ChamferForm {
         (self.width, self.tip_below) = (self.width.max(0.0), self.tip_below.max(0.0));
         let asked = self.asked();
         self.rims.refresh(app, &asked, || manufacture_rims(&app.session, &asked));
-        let params = self.params();
-        if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.chamfer", &params)) {
-            return;
-        }
-        self.error = None;
-        if self.worked.result.is_err() {
-            let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
-            (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
-        }
-        if let Ok(preview) = &self.worked.result {
-            if !self.typed_rpm {
-                self.rpm = preview.rpm.round();
+        // Twice: a feed held for each tooth follows the speed the first gives.
+        for _ in 0..2 {
+            super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
+            let params = self.params();
+            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.chamfer", &params)) {
+                return;
             }
-            if !self.typed_feed {
-                self.feed = preview.feed;
+            self.error = None;
+            if self.worked.result.is_err() {
+                let (typed, shown) = ((self.typed_rpm, self.typed_feed), (self.rpm, self.feed));
+                (self.rpm, self.feed) = super::unworked(&self.tools, self.tool, self.worked.tool, typed, shown);
+            }
+            if let Ok(preview) = &self.worked.result {
+                if !self.typed_rpm {
+                    self.rpm = preview.rpm.round();
+                }
+                if !self.typed_feed {
+                    self.feed = preview.feed;
+                }
             }
         }
     }
@@ -494,7 +501,8 @@ impl ChamferForm {
                     self.typed_tip_below = true;
                 }
                 self.heights.show(ui, units, decimals);
-                let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, &mut self.feed, units);
+                let (rpm, feed) =
+                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
                 if let Some(tip) = &tip {

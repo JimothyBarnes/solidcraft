@@ -571,6 +571,7 @@ fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_fir
         number: 1,
         name: String::new(),
         diameter,
+        flutes: 2,
         pitch: None,
         reams: false,
         rpm: None,
@@ -727,6 +728,159 @@ fn a_speed_typed_stays_when_tab_goes_on_through_the_fields_after_it() {
     typed(&mut h, "manufacture.face_feed", "30", 1);
     let form = face_form(&mut h);
     assert!(form.typed_feed && (form.feed - 762.0).abs() < 1e-9, "{}", form.feed);
+}
+
+#[test]
+fn a_feed_a_minute_and_a_feed_a_tooth_follow_each_other_and_the_one_typed_last_is_held() {
+    let mut h = harness();
+    let typed = |h: &mut Harness, field: &str, text: &str, tabs: usize| {
+        h.step(&json!({"click": {"handle": format!("dialog:{}", tr(field))}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": text})).unwrap();
+        h.frames(3);
+        for _ in 0..tabs {
+            h.step(&json!({"key": "Tab"})).unwrap();
+            h.frames(3);
+        }
+    };
+    block(&mut h);
+    // T1 with four flutes and T2 with three, 20 and 10 mm across, at 200 m/min: 3183 and 6366 rev/min.
+    add_mill(&mut h, true);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.preferences.manufacture_units = "in".into();
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    let choose = |h: &mut Harness, tool: usize| {
+        face_form(h).tool = tool;
+        h.frames(3);
+    };
+    choose(&mut h, 0);
+    let (rpm, feed) = (face_form(&mut h).rpm, face_form(&mut h).feed);
+    assert!(rpm == 3183.0 && (feed - 0.05 * 4.0 * 3183.1).abs() < 0.1, "{rpm} {feed}");
+    assert!(h.widget(tr("manufacture.face_feed")).is_some() && h.widget(tr("manufacture.tool_chip_load")).is_some());
+    // 0.003 in a tooth: 0.0762 x 4 x 3183 mm/min, kept whole however far Tab goes.
+    typed(&mut h, "manufacture.tool_chip_load", "0.003", 3);
+    let form = face_form(&mut h);
+    assert!(form.typed_feed && form.feed_held.is_some_and(|held| (held.each - 0.0762).abs() < 1e-12));
+    assert!((form.feed - 0.0762 * 4.0 * 3183.0).abs() < 1e-6, "{}", form.feed);
+    // Another speed, and a tool with other flutes, at once when it is made: the feed a tooth holds.
+    typed(&mut h, "manufacture.face_spindle_speed", "5000", 4);
+    assert!((face_form(&mut h).feed - 0.0762 * 4.0 * 5000.0).abs() < 1e-6, "{}", face_form(&mut h).feed);
+    (face_form(&mut h).typed_rpm, face_form(&mut h).tool) = (false, 1);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let face = data(&mut h)["setups"][0]["operations"][0]["operation"]["face"].clone();
+    let made = face["feed"].as_f64().unwrap();
+    assert!((made - 0.0762 * 3.0 * 6366.0).abs() < 1e-6 && face["rpm"].is_null(), "{face}");
+    // A smaller change than the feeds a minute are told apart by is one here: 0.0031 in.
+    ribbon(&mut h, "cam.op.face");
+    choose(&mut h, 0);
+    typed(&mut h, "manufacture.tool_chip_load", "0.0031", 1);
+    assert!((face_form(&mut h).feed - 0.0031 * 25.4 * 4.0 * 3183.0).abs() < 1e-6, "{}", face_form(&mut h).feed);
+    // A feed a minute typed after it is held instead, at any speed.
+    typed(&mut h, "manufacture.face_feed", "30", 2);
+    typed(&mut h, "manufacture.face_spindle_speed", "2000", 1);
+    let form = face_form(&mut h);
+    assert!(form.feed_held.is_none() && (form.feed - 762.0).abs() < 1e-9, "{}", form.feed);
+    press(&mut h, "Cancel");
+    // Opened again, a kept operation holds its feed a minute, unchanged.
+    let form = FaceForm::edit(&h.app, "op-1").unwrap();
+    assert!(form.feed_held.is_none() && form.feed == made);
+    // A feed a tooth with no speed yet is no feed to give: the form asks for the speed.
+    assert_eq!(given_feed(true, Some(HeldFeed { each: 0.05, a_minute: 0.0 }), 0.0), None);
+    assert_eq!(given_feed(true, Some(HeldFeed { each: 0.0, a_minute: 100.0 }), 0.0), Some(0.0));
+    assert_eq!((given_feed(true, None, 5.0), given_feed(false, None, 5.0)), (Some(5.0), None));
+}
+
+/// Types `text` in a form's field as a person does, a frame and more between its digits, and goes
+/// on with Tab through the fields after it.
+fn type_by_digits(h: &mut Harness, field: &str, text: &str, tabs: usize) {
+    h.step(&json!({"click": {"handle": format!("dialog:{}", tr(field))}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"key": "A", "cmd": true})).unwrap();
+    for digit in text.chars() {
+        h.step(&json!({"text": digit.to_string()})).unwrap();
+        h.frames(3);
+    }
+    for _ in 0..tabs {
+        h.step(&json!({"key": "Tab"})).unwrap();
+        h.frames(3);
+    }
+}
+
+#[test]
+fn a_speed_typed_digit_by_digit_types_no_feed() {
+    let mut h = harness();
+    holed(&mut h);
+    // T1, 20 mm, four flutes, 3183 rev/min; T2 a 6 mm drill.
+    add_mill(&mut h, true);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    h.app.preferences.manufacture_units = "in".into();
+    // Nothing typed but the speed: its first digit is 1 rev/min, where the feed there was is
+    // 159 mm a tooth, more than the field takes. The feed goes on following the tool.
+    ribbon(&mut h, "cam.op.face");
+    face_form(&mut h).tool = 0;
+    h.frames(3);
+    type_by_digits(&mut h, "manufacture.face_spindle_speed", "12000", 3);
+    let form = face_form(&mut h);
+    assert!(!form.typed_feed && form.feed_held.is_none(), "{} {:?}", form.feed, form.feed_held);
+    assert!(form.rpm == 12000.0 && (form.feed - 0.05 * 4.0 * 12000.0).abs() < 1e-6, "{} {}", form.rpm, form.feed);
+    // A feed a minute typed is held: 100 in/min is 5 in a tooth at the first digit's 5 rev/min.
+    type_by_digits(&mut h, "manufacture.face_feed", "100", 1);
+    type_by_digits(&mut h, "manufacture.face_spindle_speed", "5000", 3);
+    let form = face_form(&mut h);
+    assert!(form.feed_held.is_none() && (form.feed - 2540.0).abs() < 1e-9, "{} {:?}", form.feed, form.feed_held);
+    // A feed a tooth typed is held, also by way of a feed a minute past the most its field takes.
+    type_by_digits(&mut h, "manufacture.tool_chip_load", "0.05", 1);
+    type_by_digits(&mut h, "manufacture.face_spindle_speed", "900000", 3);
+    type_by_digits(&mut h, "manufacture.face_spindle_speed", "2000", 3);
+    let form = face_form(&mut h);
+    assert!(form.feed_held.is_some() && (form.feed - 1.27 * 4.0 * 2000.0).abs() < 1e-6, "{} {:?}", form.feed, form.feed_held);
+    press(&mut h, "Cancel");
+    // Drill too, where 1 rev/min makes the feed there was 1000 mm a revolution.
+    ribbon(&mut h, "cam.op.drill");
+    (drill_form(&mut h).tool, drill_form(&mut h).picked_tool) = (1, true);
+    h.frames(3);
+    type_by_digits(&mut h, "manufacture.face_spindle_speed", "1200", 2);
+    let form = drill_form(&mut h);
+    assert!(!form.typed_feed && (form.feed - 0.1 * 1200.0).abs() < 1e-6, "{} {:?}", form.feed, form.feed_held);
+}
+
+#[test]
+fn drill_shows_its_feed_a_revolution_alone_and_holds_it() {
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    // 0.05 mm on two lips is 0.1 mm a revolution, 1000 mm/min at 10 000 rev/min.
+    assert!(h.widget(tr("manufacture.feed_per_rev")).is_some());
+    assert!(h.widget(tr("manufacture.face_feed")).is_none() && h.widget(tr("manufacture.tool_chip_load")).is_none());
+    let form = drill_form(&mut h);
+    assert!((form.feed / form.rpm - 0.1).abs() < 1e-9 && !form.typed_feed, "{} {}", form.rpm, form.feed);
+    h.step(&json!({"click": {"handle": format!("dialog:{}", tr("manufacture.feed_per_rev"))}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"key": "A", "cmd": true})).unwrap();
+    h.step(&json!({"text": "0.15"})).unwrap();
+    h.frames(3);
+    h.step(&json!({"key": "Tab"})).unwrap();
+    h.frames(3);
+    assert!((drill_form(&mut h).feed - 1500.0).abs() < 1e-9, "{}", drill_form(&mut h).feed);
+    (drill_form(&mut h).rpm, drill_form(&mut h).typed_rpm) = (2000.0, true);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let drill = data(&mut h)["setups"][0]["operations"][0]["operation"]["drill"].clone();
+    assert!((drill["feed"].as_f64().unwrap() - 300.0).abs() < 1e-9, "{drill}");
+    // Opened again it shows and holds 0.15 mm a revolution, and the feed kept is not touched.
+    row_menu(&mut h, "Drill 1 (T1)", "manufacture.edit");
+    let form = drill_form(&mut h);
+    assert!(form.feed == drill["feed"].as_f64().unwrap() && form.feed_held.is_some_and(|held| (held.each - 0.15).abs() < 1e-12));
+    (form.rpm, form.typed_rpm) = (1000.0, true);
+    h.frames(3);
+    assert!((drill_form(&mut h).feed - 150.0).abs() < 1e-9, "{}", drill_form(&mut h).feed);
+    press(&mut h, "Cancel");
 }
 
 #[test]
@@ -1787,14 +1941,15 @@ fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some() && h.widget("1.00 mm").is_some());
     assert!(h.widget(tr("manufacture.drill_cycle")).is_none() && h.widget(tr("manufacture.drill_tool_wider")).is_none());
     assert!(h.widget(tr("manufacture.drill_depth_tap")).is_some() && h.widget(tr("manufacture.drill_tap_feed")).is_some());
-    assert!(h.widget("9095.00 mm/min").is_some(), "the feed is shown, not typed");
-    // A speed typed is the tap's; the feed follows it and is never sent.
+    assert!(h.widget("1.00 mm/rev").is_some(), "the feed is its pitch, shown and not typed");
+    // A speed typed is the tap's; its feed stays its pitch, and a feed typed is never sent.
     let form = drill_form(&mut h);
     (form.rpm, form.typed_rpm, form.typed_feed) = (400.0, true, true);
     h.frames(3);
     let form = drill_form(&mut h);
-    assert_eq!((form.feed, form.params()["drill"].get("feed"), form.params()["drill"]["rpm"].as_f64()), (400.0, None, Some(400.0)));
-    assert!(h.widget("400.00 mm/min").is_some());
+    assert_eq!((form.params()["drill"].get("feed"), form.params()["drill"]["rpm"].as_f64()), (None, Some(400.0)));
+    assert_eq!(form.worked.get().map(|(_, preview)| preview.feed), Some(400.0));
+    assert!(h.widget("1.00 mm/rev").is_some());
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     let kept = data(&mut h)["setups"][0]["operations"][0].clone();
@@ -1810,6 +1965,29 @@ fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     h.frames(3);
     assert_eq!(drill_form(&mut h).depth, 9.0);
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn a_feed_typed_to_drill_with_is_not_the_taps_after_a_tap_was_chosen() {
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    add_tool(&mut h, "tap", 7.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let form = drill_form(&mut h);
+    (form.rpm, form.typed_rpm, form.feed, form.typed_feed) = (500.0, true, 100.0, true);
+    h.frames(3);
+    // The tap goes 1 mm a turn, 500 mm/min, and the drill after it at the 100 typed for it.
+    for tool in [1, 0] {
+        let form = drill_form(&mut h);
+        (form.tool, form.picked_tool) = (tool, true);
+        h.frames(3);
+        let form = drill_form(&mut h);
+        assert!(form.worked.get().is_some(), "{:?}", form.worked.trouble());
+    }
+    let form = drill_form(&mut h);
+    assert_eq!((form.params()["drill"]["feed"].clone(), form.feed), (json!(100.0), 100.0));
 }
 
 fn chamfer_form(h: &mut Harness) -> &mut ChamferForm {
