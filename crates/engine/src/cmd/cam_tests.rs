@@ -1400,11 +1400,11 @@ fn a_simulation_finds_a_cut_into_the_part_and_a_rapid_through_the_stock() {
     assert_eq!(hits, vec![(7, 3.0), (8, 3.0), (9, 3.0)]);
     assert_eq!(sim["operations"][0]["gouges"].as_u64(), Some(2));
     // An operation whose toolpath can't be worked out is left out, with the reason; the rest run.
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": "titanium"}));
+    without_numbers(&mut s, 2);
     run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 2}));
     let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1"}));
     let skipped = sim["operations"][1]["skipped"].as_str().unwrap_or_default();
-    assert!(skipped.contains("rpm and feed") || skipped.contains("cutting data"), "{sim:#}");
+    assert!(skipped.contains("give the tool its speed") && skipped.contains("rpm and feed"), "{sim:#}");
     assert_eq!(sim["operations"][0]["gouges"].as_u64(), Some(2));
 }
 
@@ -1756,7 +1756,9 @@ fn a_setup_sheet_lists_what_the_shop_sets_up_and_what_to_check() {
     assert!(html.contains("T4 goes 21.00 mm below the top of the stock and sticks out 20.00 mm from its holder"), "{html}");
     assert!(html.contains("<h2>To check</h2>"));
     // An operation whose toolpath can't be worked out is listed as not in the program.
-    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "material": "titanium"}));
+    for tool in [3, 4] {
+        without_numbers(&mut s, tool);
+    }
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
     assert_eq!((sheet["left_out"].as_u64(), sheet["minutes"].as_f64()), (Some(3), Some(0.0)));
     assert!(sheet["html"].as_str().unwrap().contains("Not in the program:"));

@@ -383,12 +383,14 @@ mod tests {
         crate::workspace::enter(&mut h.app, "manufacture").unwrap();
         h.frames(3);
         assert!(scene::operation_trouble(&h.app, "op-1").is_none());
-        // Without its stock material the setup can't give the facing its feeds: the reason is
-        // under the operation's row, and its toolpath is gone from the viewport.
-        h.app.run("cam.setup.edit", json!({"id": "setup-1", "material": ""})).unwrap();
+        // With no numbers its tool can't give the facing its speed and feed: the reason is under
+        // the operation's row, and its toolpath is gone from the viewport.
+        let mut tool = h.app.run("cam.data", json!({})).unwrap()["data"]["tools"][0].clone();
+        tool["cutting_data"] = json!([]);
+        h.app.run("cam.tool.edit", json!({"number": tool["number"].clone(), "tool": tool})).unwrap();
         h.frames(3);
         let why = scene::operation_trouble(&h.app, "op-1").unwrap();
-        assert!(why.starts_with("operation op-1 (Face 1): ") && why.contains("stock material"), "{why}");
+        assert!(why.starts_with("operation op-1 (Face 1): ") && why.contains("give the tool its speed"), "{why}");
         assert!(h.widget(&why).is_some(), "{why}");
         assert_eq!(scene::counts(&h.app), (12, 15, 0));
     }
