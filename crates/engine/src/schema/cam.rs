@@ -1103,21 +1103,28 @@ pub struct CamLibraryReadParams {
     pub path: String,
 }
 
-/// How a library tool compares with the design's tool of the same number.
+/// What a library tool is to the design's tools. Its number alone makes it none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CamLibraryToolStatus {
     /// The design has no tool of that number.
     New,
+    /// The design has other tools of that number, of another kind or with another name and
+    /// geometry: importing adds it beside them.
+    Beside,
     /// The design's copy is the same.
     Same,
     /// The design's copy differs: importing with `replace` updates it.
     Differs,
+    /// It could be any of several of the design's tools: importing it is refused.
+    Unclear,
 }
 
 /// One tool of a library.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CamLibraryTool {
+    /// Where it is in the library, from 0: several may have one number.
+    pub place: usize,
     pub number: u32,
     pub name: String,
     pub kind: Value,
@@ -1141,6 +1148,10 @@ pub struct CamLibraryImportParams {
     /// The tool numbers to copy; default all.
     #[serde(default)]
     pub numbers: Option<Vec<u32>>,
+    /// The places in the library of the tools to copy, as `cam.library.read` lists them; default
+    /// all. With `numbers` too, only what both name.
+    #[serde(default)]
+    pub places: Option<Vec<usize>>,
     /// Update design tools that differ from the library's. Default false: a difference is refused.
     #[serde(default)]
     pub replace: bool,
@@ -1152,4 +1163,6 @@ pub struct CamLibraryImported {
     pub added: Vec<u32>,
     pub updated: Vec<u32>,
     pub same: Vec<u32>,
+    /// What to check, where tools that were added or updated share their number.
+    pub notes: Vec<String>,
 }

@@ -195,9 +195,14 @@ fn a_library_round_trips_refuses_clashes_and_searches() {
     assert_eq!(lib.search("BALL", None, None).len(), 1);
     assert_eq!(lib.search("", Some(ToolKind::FlatEndMill), None).len(), 2);
     assert_eq!(lib.search("", None, Some((5.0, 7.0))).len(), 2);
-    let mut clash = lib.clone();
-    clash.tools[1].number = 1;
-    assert!(clash.to_json().unwrap_err().to_string().contains("used twice"));
+    // Two tools may have one number. An id is a design's: none is written, and one that is read is dropped.
+    let mut shared = lib.clone();
+    shared.tools[1].number = 1;
+    assert_eq!(ToolLibrary::from_json(&shared.to_json().unwrap()).unwrap(), shared);
+    let mut with_id = lib.clone();
+    with_id.tools[1].id = Some(100_000);
+    assert!(with_id.to_json().unwrap_err().to_string().contains("tool 2 has an id of a design"));
+    assert_eq!(ToolLibrary::from_json(&serde_json::to_string(&with_id).unwrap()).unwrap(), lib);
     assert!(ToolLibrary::from_json(&json.replacen("\"format\": 1", "\"format\": 2", 1)).is_err());
     assert!(ToolLibrary::from_json(&json.replacen("\"flutes\": 3", "\"flutes\": 3, \"magic\": 1", 1)).is_err());
     assert!(ToolLibrary::from_json("[]").is_err());
