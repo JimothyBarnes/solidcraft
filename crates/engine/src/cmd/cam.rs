@@ -2008,7 +2008,7 @@ fn worked_out(
                 "levels": done.levels, "stepdown": done.stepdown, "widths": done.widths, "lengths": done.lengths, "legs": done.legs,
                 "left": done.left
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Engrave { engrave } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;

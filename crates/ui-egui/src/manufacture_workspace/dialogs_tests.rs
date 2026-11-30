@@ -3108,9 +3108,11 @@ fn slot_offers_the_slots_found_and_the_widest_tool_that_goes_into_them() {
     assert_eq!(form.params()["slot"]["slots"].as_array().map(Vec::len), Some(2));
     let notes = form.worked.get().map(|(_, preview)| preview.notes.join(" ")).unwrap_or_default();
     assert!(notes.contains("1.000 mm stays on each wall"), "{notes}");
+    form_tab(&mut h, "geometry");
     assert!(h.widget(tr("manufacture.slot_note")).is_some() && h.widget(tr("manufacture.slot_tool_wide")).is_none());
     // They end at different heights, so there is no one bottom to show.
-    assert!(h.widget(tr("manufacture.contour_bottom")).is_none());
+    form_tab(&mut h, "heights");
+    assert!(h.widget(tr("manufacture.contour_bottom")).is_none() && h.widget(tr("manufacture.height_bottom")).is_some());
     // The one through the part alone: the 12 mm tool, as wide as it, down to the part's bottom
     // unless a bottom is typed: a millimetre under it breaks through.
     slot_form(&mut h).slot = 1;
@@ -3959,6 +3961,80 @@ fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
 }
 
 #[test]
+fn slot_has_its_rows_in_tabs_and_takes_any_tool_with_warnings() {
+    let mut h = slotted_plate();
+    // T1 a drill and T2 an end mill, both as wide as the narrower slot. The form starts with the end mill.
+    add_tool(&mut h, "drill", 10.0);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    panel_menu(&mut h, "MILLING", "cam.op.slot");
+    assert_eq!(slot_form(&mut h).tool, 1);
+    let rows = [
+        ("tool", tr("manufacture.face_spindle_speed")),
+        ("geometry", tr("manufacture.slot_note")),
+        ("heights", tr("manufacture.height_bottom")),
+        ("passes", tr("manufacture.face_stepdown")),
+    ];
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.face_time")).is_some() && h.widget(tr("manufacture.contour_levels")).is_some(), "{tab}");
+    }
+    // The drill, picked: a click on its warning opens Tool, and it is made.
+    (slot_form(&mut h).tool, slot_form(&mut h).picked_tool) = (0, true);
+    h.frames(3);
+    let warnings = slot_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+    let text = solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text);
+    assert!(text.contains("is a drill, not made to cut a slot") && h.widgets(&text).len() == 1, "{warnings:?}");
+    press(&mut h, &text);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
+}
+
+#[test]
+fn slot_with_another_tab_open_picks_nothing_and_keeps_no_pick_of_another_list() {
+    let mut h = slotted_plate();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "MILLING", "cam.op.slot");
+    form_tab(&mut h, "geometry");
+    let (through, floored) = ([79.0, 45.0, 18.0], [40.0, 20.0, 18.0]);
+    click_model(&mut h, floored);
+    assert_eq!((slot_form(&mut h).slot, slot_form(&mut h).picked()[0].width), (2, 10.0));
+    let wanted = slot_form(&mut h).params()["slot"]["slots"].clone();
+    // With Passes or Tool open a click on the other slot is neither the form's pick nor the app's own.
+    for tab in ["passes", "tool"] {
+        form_tab(&mut h, tab);
+        click_model(&mut h, through);
+        assert_eq!(slot_form(&mut h).params()["slot"]["slots"], wanted, "{tab}");
+        assert!(h.app.selection.is_empty(), "{tab}: {:?}", h.app.selection);
+    }
+    // Another slot is cut through the part, and comes before that one in the list. The place picked is
+    // another slot's now, so it is let go of, as with Geometry open: all of them are chosen, and the form says to check.
+    let mut cut = |command: &str, mut params: Value| {
+        params["operation"] = json!("cut");
+        h.app.run(command, params).unwrap();
+    };
+    cut("solid.box", json!({"length": 30, "width": 14, "height": 30, "corner": [25, 53, -5]}));
+    for x in [25, 55] {
+        cut("solid.cylinder", json!({"diameter": 14, "height": 30, "base": [x, 60, -5]}));
+    }
+    h.frames(3);
+    let form = slot_form(&mut h);
+    let widths: Vec<f64> = form.slots().iter().map(|slot| slot.width).collect();
+    assert!(widths.len() == 3 && widths[1] != 10.0, "the slot picked is at another place: {widths:?}");
+    assert_eq!((form.slot, form.picked().len(), form.picks.clone()), (0, 3, vec![]), "{widths:?}");
+    assert!(h.widget(tr("manufacture.found_changed")).is_some());
+    press(&mut h, tr("manufacture.found_changed"));
+    assert!(h.widget(tr("manufacture.slot_note")).is_some());
+    assert_eq!((slot_form(&mut h).slot, slot_form(&mut h).picked().len()), (0, 3));
+}
+
+#[test]
 fn slot_takes_the_slots_clicked_on_the_model() {
     // The plate's two slots, the one through it first (12 wide, along Y at X 85), then the one
     // 6 deep (10 wide, along X at Y 15). T1 is a 10 mm end mill.
@@ -3967,7 +4043,7 @@ fn slot_takes_the_slots_clicked_on_the_model() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     panel_menu(&mut h, "MILLING", "cam.op.slot");
-    h.frames(3);
+    form_tab(&mut h, "geometry");
     let form = slot_form(&mut h);
     assert_eq!((form.slot, form.picked().len(), form.picks.clone()), (0, 2, vec![]));
     assert!(!crate::manufacture_workspace::picking::active(&h.app) && h.widget(tr("manufacture.slot_pick_hint")).is_some());
@@ -4170,6 +4246,7 @@ fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     panel_menu(&mut h, "MILLING", "cam.op.slot");
+    form_tab(&mut h, "geometry");
     check(&mut h, [40.0, 20.0, 18.0]);
 
     // One of the three holes of 6 through the block.

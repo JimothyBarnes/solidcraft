@@ -1,0 +1,34 @@
+{
+  "en": {
+    "manufacture.help_slot_bottom": "The Z of the bottom of the cut, from the setup's zero. Each slot is cut to its own bottom until you type one.",
+    "manufacture.help_slot_choice": "The slots to cut: all that were found, or the ones you pick here or on the model."
+  },
+  "ar": {
+    "manufacture.help_slot_bottom": "قيمة Z لأسفل القطع، من نقطة صفر الإعداد. يُقطع كل مجرى حتى قاعه إلى أن تكتب قيمة.",
+    "manufacture.help_slot_choice": "المجاري المراد قطعها: كل ما عُثر عليه، أو ما تختاره هنا أو على النموذج."
+  },
+  "he": {
+    "manufacture.help_slot_bottom": "ערך ה-Z של תחתית החיתוך, מנקודת האפס של ההגדרה. כל חריץ נחתך עד לתחתיתו עד שמקלידים ערך.",
+    "manufacture.help_slot_choice": "החריצים לחיתוך: כל מה שנמצא, או אלה שבוחרים כאן או על המודל."
+  },
+  "ja": {
+    "manufacture.help_slot_bottom": "セットアップの原点から見た、切削の底の Z です。入力するまでは、各スロットをその底まで切削します。",
+    "manufacture.help_slot_choice": "加工するスロットです。見つかったすべて、またはここかモデル上で選んだものです。"
+  },
+  "vi": {
+    "manufacture.help_slot_bottom": "Giá trị Z của đáy vết cắt, tính từ gốc của thiết lập. Mỗi rãnh được cắt đến đáy của nó cho đến khi bạn nhập giá trị.",
+    "manufacture.help_slot_choice": "Các rãnh cần cắt: mọi rãnh tìm thấy, hoặc những rãnh bạn chọn ở đây hay trên mô hình."
+  },
+  "zh": {
+    "manufacture.help_slot_bottom": "切削底部的 Z 值，从设置的零点算起。输入之前，每个槽都切到自身的底部。",
+    "manufacture.help_slot_choice": "要切削的槽：找到的所有槽，或在此处或模型上选择的槽。"
+  },
+  "de": {
+    "manufacture.help_slot_bottom": "Das Z am Boden des Schnitts, vom Nullpunkt der Aufspannung aus. Bis zu einer Eingabe wird jede Nut bis zu ihrem Grund gefräst.",
+    "manufacture.help_slot_choice": "Die zu fräsenden Nuten: alle gefundenen oder die hier oder am Modell ausgewählten."
+  },
+  "ko": {
+    "manufacture.help_slot_bottom": "셋업 원점에서 본 절삭 바닥의 Z입니다. 값을 입력하기 전에는 각 슬롯을 그 바닥까지 절삭합니다.",
+    "manufacture.help_slot_choice": "절삭할 슬롯입니다. 찾은 모든 슬롯이거나 여기 또는 모델에서 선택한 슬롯입니다."
+  }
+}
