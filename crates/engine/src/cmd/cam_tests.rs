@@ -3290,31 +3290,54 @@ fn a_chamfer_breaks_the_edges_picked_and_a_point_on_the_model_says_which() {
 fn a_hole_in_what_stands_in_a_pocket_is_an_opening_of_its_own_to_a_chamfer() {
     use std::f64::consts::PI;
     // A pocket 50 x 40, 8 deep, about (-15, 0) in the WCS, with a round post of 20 standing in its
-    // middle and a hole of 8 in the post, 10 deep: the pocket's wall goes round the hole as well.
-    let mut s = plate();
-    boxed(&mut s, [10.0, 20.0, 12.0], [50.0, 40.0, 8.0], "cut");
-    run(&mut s, "solid.cylinder", json!({"diameter": 20, "height": 8, "base": [35, 40, 12], "axis": "Z", "operation": "join", "targets": ["Plate"]}));
-    run(&mut s, "solid.cylinder", json!({"diameter": 8, "height": 20, "base": [35, 40, 10], "axis": "Z", "operation": "cut", "targets": ["Plate"]}));
-    run(&mut s, "cam.tool.create", json!({"tool": chamfer10()}));
-    let asked = json!({"setup": "setup-1", "tool": 6});
-    let rims = crate::cmd::manufacture_rims(&s, &asked).unwrap();
-    let in_hole = |at: &[f64; 2]| (at[0] + 15.0).hypot(at[1]) < 4.0;
-    assert!(rims.len() == 2 && !in_hole(&rims[0]) && in_hole(&rims[1]), "the pocket is listed first: {rims:?}");
-    // Each point says its own opening: 1 inside the pocket's wall (172) and a circle of radius 11
-    // round the post; a circle of radius 3 in the hole.
-    let mut rounds = Vec::new();
-    run(&mut s, "cam.op.chamfer", asked.clone());
-    for at in &rims {
-        run(&mut s, "cam.op.edit", json!({"id": "op-1", "chamfer": {"edges": "picked", "openings": [at]}}));
-        rounds.push(run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"]["round"].clone());
+    // middle and a hole of 8 down the post: the pocket's wall goes round the hole as well. With the
+    // post a part of the plate the hole is listed first, and with it a body of its own the pocket is.
+    let mut first = Vec::new();
+    let mut wrong = Vec::new();
+    for joined in [true, false] {
+        let mut s = plate();
+        boxed(&mut s, [10.0, 20.0, 12.0], [50.0, 40.0, 8.0], "cut");
+        let post = json!({"diameter": 20, "height": 8, "base": [35, 40, 12], "axis": "Z"});
+        let with = |more: Value| {
+            let mut all = post.clone();
+            all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            all
+        };
+        let of = if joined { "Plate" } else { "Post" };
+        run(
+            &mut s,
+            "solid.cylinder",
+            with(if joined { json!({"operation": "join", "targets": ["Plate"]}) } else { json!({"operation": "new", "body_name": "Post"}) }),
+        );
+        run(&mut s, "solid.cylinder", with(json!({"diameter": 8, "operation": "cut", "targets": [of]})));
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer10()}));
+        let asked = json!({"setup": "setup-1", "tool": 6});
+        let rims = crate::cmd::manufacture_rims(&s, &asked).unwrap();
+        let in_hole = |at: &[f64; 2]| (at[0] + 15.0).hypot(at[1]) < 4.0;
+        let hole = rims.iter().position(in_hole).unwrap();
+        let pocket = 1 - hole;
+        assert!(rims.len() == 2 && !in_hole(&rims[pocket]), "{rims:?}");
+        first.push(if hole == 0 { "hole" } else { "pocket" });
+        // Each point says its own opening: 1 inside the pocket's wall (172) and a circle of radius 11
+        // round the post; a circle of radius 3 in the hole.
+        run(&mut s, "cam.op.chamfer", asked.clone());
+        for (what, k, round) in [("the pocket", pocket, 172.0 + 22.0 * PI), ("the hole", hole, 6.0 * PI)] {
+            run(&mut s, "cam.op.edit", json!({"id": "op-1", "chamfer": {"edges": "picked", "openings": [rims[k]]}}));
+            let got = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"]["round"].clone();
+            if !about(&got, round) {
+                wrong.push(format!("joined: {joined}, the point in {what}: round {got}, not {round}"));
+            }
+        }
+        // So do a click on the pocket's floor and one on the hole's, each away from every wall.
+        for (what, k, (x, y)) in [("the pocket", pocket, (15.0, 25.0)), ("the hole", hole, (35.0, 40.0))] {
+            let got = crate::cmd::manufacture_rim_at(&s, &asked, solidcore_record::Vec3 { x, y, z: 12.0 }).unwrap();
+            if got != Some(k + 1) {
+                wrong.push(format!("joined: {joined}, a click on the floor of {what}: {got:?}, not {:?}", k + 1));
+            }
+        }
     }
-    // So do a click on the pocket's floor and one on the hole's, each away from every wall.
-    let rim_at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_rim_at(&s, &asked, solidcore_record::Vec3 { x, y, z }).unwrap();
-    let floors = (rim_at(15.0, 25.0, 12.0), rim_at(35.0, 40.0, 10.0));
-    assert!(
-        about(&rounds[0], 172.0 + 22.0 * PI) && about(&rounds[1], 6.0 * PI) && floors == (Some(1), Some(2)),
-        "round {rounds:?}; clicks on the floors: {floors:?}"
-    );
+    assert_eq!(first, ["hole", "pocket"], "both orders are to be seen");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Tool 7: a 6 mm, 90 degree engraving tool with a tip of 0.2.
