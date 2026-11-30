@@ -1,4 +1,5 @@
 use solidcore_record::Loop2;
+use solidcraft_geom::Loop2Geom;
 
 use super::*;
 
