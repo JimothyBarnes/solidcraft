@@ -5108,8 +5108,9 @@ fn engrave_follows_the_sketch_chosen_when_its_own_is_no_longer_there() {
     for row in [1, 2] {
         row_menu(&mut h, "Engrave 1 (T1)", "manufacture.edit");
         h.frames(3);
-        assert_eq!((engrave_form(&mut h).sketch_name.as_str(), engrave_form(&mut h).sketch), ("Gone", 0));
-        engrave_form(&mut h).sketch = row;
+        let form = engrave_form(&mut h);
+        assert_eq!((form.sketch_name.as_str(), form.sketch), ("Gone", 0));
+        form.sketch = row;
         h.frames(3);
         chosen.push(engrave_form(&mut h).sketch_name.clone());
         press(&mut h, "Cancel");
