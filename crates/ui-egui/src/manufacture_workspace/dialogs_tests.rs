@@ -2049,6 +2049,51 @@ fn simulate_draws_the_stock_as_it_is_left_and_says_what_it_found() {
 }
 
 #[test]
+fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_own() {
+    // A hole of 5 (drilled for M6), 12 deep in the block (its top at Z -1); a 5 mm drill (T1), and taps of 6 x 1
+    // (T2) and 10 x 1.5 (T3).
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.cylinder", json!({"diameter": 5, "height": 12, "base": [30, 20, 8], "operation": "cut"})).unwrap();
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_tool(&mut h, "drill", 5.0);
+    for (diameter, pitch) in [(6.0, 1.0), (10.0, 1.5)] {
+        let mut tool = ToolForm::new(&h.app);
+        tool.kind = KINDS.iter().position(|k| k.0 == "tap").unwrap();
+        (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (diameter, pitch, 25.0, 80.0);
+        (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+        assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    }
+    ribbon(&mut h, "cam.op.drill");
+    let pick = |h: &mut Harness, tool: usize| {
+        let form = drill_form(h);
+        (form.tool, form.picked_tool) = (tool, true);
+        h.frames(3);
+    };
+    let bottom = |h: &mut Harness| drill_form(h).worked.get().and_then(|(_, preview)| preview.numbers["bottom"].as_f64()).unwrap();
+    pick(&mut h, 1);
+    assert_eq!(bottom(&mut h), -12.0, "a pitch short of the hole's bottom");
+    // With the drill the bottom is set to the model's own. A tap is kept to it as well, and shows it.
+    pick(&mut h, 0);
+    drill_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
+    h.frames(3);
+    pick(&mut h, 1);
+    form_tab(&mut h, "heights");
+    assert_eq!(
+        (bottom(&mut h), h.widget(tr("manufacture.height_bottom")).is_some()),
+        (-21.0, true),
+        "Z of the tap's tip, and whether the form shows why"
+    );
+    // The M6 tap is for that hole, and the M10 tap is not: that is said with any tab, and a click on it opens Tool.
+    let said = "manufacture.drill_tap_hole";
+    form_tab(&mut h, "geometry");
+    assert!(h.widget(tr(said)).is_none());
+    pick(&mut h, 2);
+    press(&mut h, tr(said));
+    assert!(h.widget(tr("manufacture.field_tool")).is_some());
+}
+
+#[test]
 fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     let mut h = harness();
     holed(&mut h);
