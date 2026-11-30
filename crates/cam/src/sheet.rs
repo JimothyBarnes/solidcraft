@@ -30,6 +30,8 @@ const PICTURE_STEP: f64 = 0.2;
 /// One tool as the sheet lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetTool {
+    /// What its operations call it by ([`SheetOperation::tool`]): two may share a number.
+    pub reference: u32,
     pub number: u32,
     pub name: String,
     /// Its kind in words ("flat end mill").
@@ -47,6 +49,7 @@ pub struct SheetTool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetOperation {
     pub name: String,
+    /// Its tool, by [`SheetTool::reference`].
     pub tool: u32,
     /// Its kind in words ("pocket").
     pub kind: String,
@@ -170,9 +173,14 @@ impl SetupSheet {
         Ok(())
     }
 
-    /// The lowest Z the tip of tool `number` reaches in any operation, if any uses it.
-    fn lowest(&self, number: u32) -> Option<f64> {
-        self.operations.iter().filter(|o| o.tool == number).filter_map(|o| o.lowest_z).min_by(f64::total_cmp)
+    /// The lowest Z the tip of the tool called `reference` reaches in any operation, if any uses it.
+    fn lowest(&self, reference: u32) -> Option<f64> {
+        self.operations.iter().filter(|o| o.tool == reference).filter_map(|o| o.lowest_z).min_by(f64::total_cmp)
+    }
+
+    /// The name of `tool` where its number does not say which it is, as another tool has it too.
+    fn told_apart<'a>(&self, tool: &'a SheetTool) -> Option<&'a str> {
+        self.tools.iter().any(|t| t.number == tool.number && t.reference != tool.reference).then_some(tool.name.as_str())
     }
 
     /// The sheet as one page of HTML: its own style, its picture drawn in it, nothing fetched.
@@ -234,8 +242,8 @@ impl SetupSheet {
         );
         for t in &self.tools {
             // No operation names it, or those that do have no toolpath.
-            let used = self.operations.iter().any(|o| o.tool == t.number);
-            let lowest = self.lowest(t.number).map_or_else(|| if used { "–" } else { "not used" }.to_string(), |z| self.length(z));
+            let used = self.operations.iter().any(|o| o.tool == t.reference);
+            let lowest = self.lowest(t.reference).map_or_else(|| if used { "–" } else { "not used" }.to_string(), |z| self.length(z));
             let _ = writeln!(
                 h,
                 "<tr><td class=\"n\">{}</td><td>{}{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{lowest}</td></tr>",
@@ -259,13 +267,15 @@ impl SetupSheet {
         for (k, o) in self.operations.iter().enumerate() {
             let trouble =
                 o.trouble.as_deref().map(|why| format!("<br><span class=\"bad\">Not in the program: {}</span>", escaped(why))).unwrap_or_default();
+            let tool = self.tools.iter().find(|t| t.reference == o.tool);
+            let which = tool.and_then(|t| self.told_apart(t)).map(|name| format!("<br>{}", escaped(name))).unwrap_or_default();
             let _ = writeln!(
                 h,
                 "<tr><td class=\"n\">{}</td><td>{}{}{trouble}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td></tr>",
                 k + 1,
                 escaped(&o.name),
                 kind_after(&o.name, &o.kind),
-                o.tool,
+                format_args!("{}{which}", tool.map_or(o.tool, |t| t.number)),
                 o.rpm.map_or_else(dash, |v| format!("{v:.0}")),
                 o.feed.map_or_else(dash, |v| self.feed(v)),
                 o.lowest_z.map_or_else(dash, |v| self.length(v)),
@@ -299,11 +309,12 @@ impl SetupSheet {
         self.tools
             .iter()
             .filter_map(|t| {
-                let down = top - self.lowest(t.number)?;
+                let down = top - self.lowest(t.reference)?;
                 (down > t.stick_out + 1e-9).then(|| {
                     format!(
-                        "T{} goes {} {unit} below the top of the stock and sticks out {} {unit} from its holder: the holder would reach the stock unless it is clear beside the cut.",
+                        "T{}{} goes {} {unit} below the top of the stock and sticks out {} {unit} from its holder: the holder would reach the stock unless it is clear beside the cut.",
                         t.number,
+                        self.told_apart(t).map(|name| format!(" ({})", escaped(name))).unwrap_or_default(),
                         self.length(down),
                         self.length(t.stick_out)
                     )
@@ -366,7 +377,7 @@ impl SetupSheet {
             };
             // A cut straight down shows as the tool's own circle: a drilled hole, where a tool
             // went in.
-            let radius = self.tools.iter().find(|t| t.number == o.tool).map_or(0.0, |t| 0.5 * t.diameter);
+            let radius = self.tools.iter().find(|t| t.reference == o.tool).map_or(0.0, |t| 0.5 * t.diameter);
             let mut holes: Vec<[f64; 2]> = Vec::new();
             for piece in &o.cuts {
                 let (from, to) = ([piece[0], piece[1]], [piece[2], piece[3]]);

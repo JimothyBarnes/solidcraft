@@ -25,6 +25,7 @@ fn block() -> Placement {
 
 fn tool(number: u32, name: &str, diameter: f64, stick_out: f64) -> SheetTool {
     SheetTool {
+        reference: number,
         number,
         name: name.into(),
         kind: "flat end mill".into(),
@@ -301,4 +302,37 @@ fn a_kind_is_said_in_the_words_its_name_does_not_have() {
     ] {
         assert!(html.contains(row), "no {row:?} in:\n{html}");
     }
+}
+
+#[test]
+fn tools_that_share_a_number_each_have_their_own_operations_on_the_sheet() {
+    // Two tools 4: one faces to Z -1, and sticks out 10; the other contours to Z -21, and sticks out 50. Neither
+    // goes deeper than it sticks out, as each would with the other's.
+    let mut d = sheet();
+    d.tools = vec![
+        SheetTool { reference: 100_000, ..tool(4, "Face mill", 50.0, 10.0) },
+        SheetTool { reference: 100_001, ..tool(4, "Long <mill>", 20.0, 50.0) },
+        tool(3, "10 mm drill", 10.0, 50.0),
+    ];
+    for both in [[100_000, 100_001], [100_001, 100_000]] {
+        (d.operations[0].tool, d.operations[1].tool) = (both[0], both[1]);
+        let html = d.html().unwrap();
+        let row = |of: &str| html.lines().find(|l| l.starts_with("<tr><td") && l.contains(of)).unwrap().to_string();
+        // Each operation says which tool 4 it has, and no one sees what they are called by.
+        let (first, second) = if both[0] == 100_000 { ("Face mill", "Long &lt;mill&gt;") } else { ("Long &lt;mill&gt;", "Face mill") };
+        assert!(row("Face 1").contains(&format!(">4<br>{first}</td>")) && row("Contour 2").contains(&format!(">4<br>{second}</td>")), "{html}");
+        assert!(!html.contains("100000") && !html.contains("100001") && html.contains("not used"), "{html}");
+        // Each tool's lowest Z is its own, and so is what is said of its reach.
+        let short_goes_deep = both[1] == 100_000;
+        assert_eq!(html.contains("T4 (Face mill) goes 21"), short_goes_deep, "{html}");
+        assert!(!html.contains("T4 (Long &lt;mill&gt;) goes"), "{html}");
+        let tools = html.split("<h2>Tools</h2>").nth(1).unwrap().split("<h2>").next().unwrap();
+        let of = |name: &str| tools.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert_eq!((of("Face mill").contains("-21"), of("Long &lt;mill&gt;").contains("-21")), (short_goes_deep, !short_goes_deep), "{tools}");
+    }
+    // Alone with its number a tool is said by that, whatever calls it.
+    d.tools.remove(0);
+    d.operations.remove(1);
+    let html = d.html().unwrap();
+    assert!(html.contains(">4</td>") && !html.contains("<br>Long"), "{html}");
 }
