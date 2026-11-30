@@ -8,36 +8,60 @@
 //!
 //! [`TypingOrder::later`] leaves in a frame what it can take in order and gives back the rest,
 //! which waits with a click that comes after typing (`SolveApp::hold_click_after_typing`).
+//!
+//! The app's hook is not run once a frame. While its window is not drawn (it is covered, its
+//! redraw is late, or a control request is answered before it) eframe runs the app's logic
+//! alone: no pass takes the input, and the hook gets it again in front of what has come since.
+//! What waits goes after that ([`TypingOrder::not_taken`]), and only passes count
+//! ([`TypingOrder::pass`]).
 use egui::{Event, Key};
 
-/// How many frames after a Tab's take nothing typed. Shift+Tab moves the focus a frame later
+/// How many passes after a Tab's take nothing typed. Shift+Tab moves the focus a frame later
 /// than Tab, and the field that gets it has to select its text before it is typed in.
 const SETTLE: u8 = 2;
 
 #[derive(Default)]
 pub(crate) struct TypingOrder {
-    /// How many frames are still to pass before one takes what is typed after a Tab.
+    /// Whether a pass has taken what the hook last left, which is `left` events.
+    passed: bool,
+    left: usize,
+    /// Whether there is a Tab among them.
+    left_tab: bool,
+    /// How many passes are still to come before one takes what is typed after a Tab.
     settling: u8,
 }
 
 impl TypingOrder {
-    /// Leaves in `events` what this frame can take in order, and gives back the rest for the
-    /// frames after it: typing up to a Tab, or one Tab and nothing typed after it. A Tab that
-    /// comes first in a frame never waits: only what is typed needs the field to be ready.
+    /// A pass takes the input: the window's UI is run.
+    pub(crate) fn pass(&mut self) {
+        self.passed = true;
+    }
+
+    /// How many of `events` the hook left before and no pass has taken: they come first.
+    pub(crate) fn not_taken(&self, events: &[Event]) -> usize {
+        if self.passed { 0 } else { self.left.min(events.len()) }
+    }
+
+    /// Leaves in `events` what the next pass can take in order, and gives back the rest for the
+    /// ones after it: typing up to a Tab, or one Tab and nothing typed after it. A Tab that
+    /// comes first never waits: only what is typed needs the field to be ready.
     pub(crate) fn later(&mut self, events: &mut Vec<Event>) -> Vec<Event> {
-        let (mut typed, mut tabbed, settling) = (false, false, self.settling > 0);
-        self.settling = self.settling.saturating_sub(1);
+        if std::mem::take(&mut self.passed) {
+            self.settling = if self.left_tab { SETTLE } else { self.settling.saturating_sub(1) };
+        }
+        let (mut typed, mut tabbed) = (false, false);
+        let mut take = events.len();
         for (at, event) in events.iter().enumerate() {
             let tab = moves_focus(event);
-            if (tab && (typed || tabbed)) || (typing(event) && (tabbed || settling)) {
-                return events.split_off(at);
+            if (tab && (typed || tabbed)) || (typing(event) && (tabbed || self.settling > 0)) {
+                take = at;
+                break;
             }
-            if tab {
-                (tabbed, self.settling) = (true, SETTLE);
-            }
+            tabbed |= tab;
             typed |= typing(event);
         }
-        Vec::new()
+        (self.left, self.left_tab) = (take, tabbed);
+        events.split_off(take)
     }
 }
 

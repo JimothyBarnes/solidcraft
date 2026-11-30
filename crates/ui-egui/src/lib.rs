@@ -4771,9 +4771,8 @@ impl SolveApp {
     /// field reads the frame's typing, which lost what was typed. Drop once emilk/egui#8763 is fixed.
     fn hold_click_after_typing(&mut self, raw: &mut egui::RawInput) {
         if !self.held_click.is_empty() {
-            let mut events = std::mem::take(&mut self.held_click);
-            events.append(&mut raw.events);
-            raw.events = events;
+            let at = self.typing_order.not_taken(&raw.events);
+            raw.events.splice(at..at, std::mem::take(&mut self.held_click));
             self.pen_release = self.pen_release.or(self.held_pen_release.take());
         }
         let button = raw.events.iter().position(|e| matches!(e, egui::Event::PointerButton { .. }));
@@ -4894,6 +4893,7 @@ impl SolveApp {
 
     /// Lay out the whole window.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.typing_order.pass();
         let host = self.view_windows.current_window();
         let opening_host = self.view_windows.opening_host(Some(host));
         plugins::tick(self, ui.ctx(), false);

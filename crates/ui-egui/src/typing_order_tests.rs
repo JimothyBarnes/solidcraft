@@ -10,13 +10,14 @@ fn tab() -> Event {
     key(Key::Tab, true, Modifiers::NONE)
 }
 
-/// What each frame takes of `events`, all of which come with the first, until none is left.
+/// What each pass takes of `events`, all of which come before the first, until none is left.
 fn frames(events: Vec<Event>) -> Vec<Vec<Event>> {
     let (mut order, mut waiting, mut taken) = (TypingOrder::default(), events, Vec::new());
     while !waiting.is_empty() {
         assert!(taken.len() < 100, "an event waits for ever: {waiting:?}");
         let later = order.later(&mut waiting);
         taken.push(std::mem::replace(&mut waiting, later));
+        order.pass();
     }
     taken
 }
@@ -59,11 +60,15 @@ fn nothing_waits_that_needs_no_order_and_every_event_is_taken_once_in_order() {
     ] {
         assert_eq!(frames(events.clone()), vec![events]);
     }
-    // A later frame's typing waits no longer than it has to, and then does not wait at all.
+    // A later pass's typing waits no longer than it has to, and then does not wait at all. Runs of
+    // the hook with no pass between them count for nothing.
     let mut order = TypingOrder::default();
     assert!(order.later(&mut vec![tab()]).is_empty());
     for waits in [true, true, false, false] {
-        assert_eq!(!order.later(&mut vec![text.clone()]).is_empty(), waits);
+        order.pass();
+        for _ in 0..4 {
+            assert_eq!(!order.later(&mut vec![text.clone()]).is_empty(), waits);
+        }
     }
     // Every event of a long run is taken once, in the order it came in.
     let run: Vec<Event> = (0..40)
@@ -74,4 +79,49 @@ fn nothing_waits_that_needs_no_order_and_every_event_is_taken_once_in_order() {
         })
         .collect();
     assert_eq!(frames(run.clone()).concat(), run);
+}
+
+#[test]
+fn every_event_is_taken_once_in_order_however_often_the_hook_runs_between_passes() {
+    // As eframe and the app do it: what no pass has taken comes back to the hook first, what waits
+    // goes after that, and what is new after both.
+    for seed in 1..400_u32 {
+        let mut state = seed.wrapping_mul(2_654_435_761);
+        let mut next = |n: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) % n
+        };
+        let (mut order, mut pending, mut waits) = (TypingOrder::default(), Vec::new(), Vec::new());
+        let (mut sent, mut taken): (Vec<Event>, Vec<Vec<Event>>) = (Vec::new(), Vec::new());
+        for run in 0..700 {
+            // After the first half nothing new comes, and all that waits is taken.
+            for k in 0..if run < 60 { next(4) } else { 0 } {
+                let event = match next(5) {
+                    0 => tab(),
+                    1 => key(Key::Tab, true, Modifiers::SHIFT),
+                    2 => key(Key::Tab, false, Modifiers::NONE),
+                    _ => Event::Text(format!("{run}.{k}")),
+                };
+                sent.push(event.clone());
+                pending.push(event);
+            }
+            let at = order.not_taken(&pending);
+            pending.splice(at..at, std::mem::take(&mut waits));
+            waits = order.later(&mut pending);
+            if run >= 60 || next(3) == 0 {
+                taken.push(std::mem::take(&mut pending));
+                order.pass();
+            }
+        }
+        assert!(pending.is_empty() && waits.is_empty(), "seed {seed}: {pending:?} {waits:?}");
+        assert_eq!(taken.concat(), sent, "seed {seed}");
+        // Each pass has typing or one Tab, not both, and the two after a Tab's have no typing.
+        let tabs = |events: &[Event]| events.iter().filter(|e| super::moves_focus(e)).count();
+        let typed = |events: &[Event]| events.iter().any(super::typing);
+        for (at, events) in taken.iter().enumerate() {
+            assert!(tabs(events) <= 1 && !(tabs(events) == 1 && typed(events)), "seed {seed}, pass {at}: {events:?}");
+            let after = taken[at.saturating_sub(2)..at].iter().any(|before| tabs(before) > 0);
+            assert!(!(after && typed(events)), "seed {seed}, pass {at}: {events:?}");
+        }
+    }
 }

@@ -2715,35 +2715,52 @@ fn what_is_typed_stays_in_its_field_when_it_comes_in_one_frame_with_tabs() {
 
 #[test]
 fn what_is_typed_stays_in_its_field_however_its_keys_fall_into_frames() {
-    // The control channel's own keys, each with its release, as an agent's or a script's are, with
-    // every gap of up to four frames between one and the next.
+    // The control channel's own events, a key with its release, as a script's are: pushed as it
+    // pushes them, as the harness's own calls draw frames until they are taken. Between one key and
+    // the next the app draws some frames, or only runs its logic, as it does for a request while the
+    // window waits to be drawn (or is covered): then no pass takes the input, and eframe gives it to
+    // the app's hook again in front of what has come since.
+    let mut h = harness();
+    h.app.preferences.manufacture_units = "in".into();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_mill(&mut h, true);
+    // How often only the logic is run between two keys, and how many frames are drawn after that.
+    let between = [(0, 0), (0, 1), (0, 3), (1, 0), (2, 1)];
     let mut wrong = Vec::new();
-    for gaps in 0..5_usize.pow(3) {
-        let mut h = harness();
-        h.app.preferences.manufacture_units = "in".into();
-        block(&mut h);
-        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
-        add_mill(&mut h, true);
+    for way in 0..between.len().pow(3) {
+        let gaps = [0, 1, 2].map(|k| between[way / between.len().pow(k) % between.len()]);
         ribbon(&mut h, "cam.op.contour");
         h.step(&json!({"click": {"handle": format!("dialog:{}", tr("manufacture.face_spindle_speed"))}})).unwrap();
         h.frames(3);
         h.step(&json!({"key": "A", "cmd": true})).unwrap();
         h.frames(3);
-        let gap = |k: u32| gaps / 5_usize.pow(k) % 5;
-        h.call("ui.text", json!({"text": "5000"}));
-        h.frames(gap(0));
-        h.call("ui.key", json!({"key": "Tab"}));
-        h.frames(gap(1));
-        h.call("ui.text", json!({"text": "20"}));
-        h.frames(gap(2));
-        h.call("ui.key", json!({"key": "Tab"}));
+        let mut pending: Vec<egui::Event> = Vec::new();
+        let none = egui::Modifiers::NONE;
+        let tab = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: none };
+        let tab = || vec![egui::Event::ModifiersChanged(none), tab(true), tab(false), egui::Event::ModifiersChanged(none)];
+        let text = |text: &str| vec![egui::Event::Text(text.into())];
+        for (events, (logic, frames)) in [text("5000"), tab(), text("20")].into_iter().zip(gaps) {
+            h.app.synthetic.extend(events);
+            for _ in 0..logic {
+                let mut raw = egui::RawInput { events: std::mem::take(&mut pending), ..Default::default() };
+                h.app.raw_input_hook(&mut raw);
+                pending = raw.events;
+            }
+            for _ in 0..frames {
+                h.frame_with(std::mem::take(&mut pending));
+            }
+        }
+        h.app.synthetic.extend(tab());
+        h.frame_with(std::mem::take(&mut pending));
         h.frames(20);
         let form = contour_form(&mut h);
         if (form.rpm - 5000.0).abs() > 1e-6 || (form.feed - 508.0).abs() > 1e-6 {
-            wrong.push(format!("{} {} {} frames between: {} rev/min, {} mm/min", gap(0), gap(1), gap(2), form.rpm, form.feed));
+            wrong.push(format!("logic alone and frames {gaps:?}: {} rev/min, {} mm/min", form.rpm, form.feed));
         }
+        press(&mut h, "Cancel");
     }
-    assert!(wrong.is_empty(), "{} of 125: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+    assert!(wrong.is_empty(), "{} of 125: {:#?}", wrong.len(), &wrong[..wrong.len().min(8)]);
 }
 
 #[test]
