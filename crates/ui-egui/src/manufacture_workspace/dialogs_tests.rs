@@ -2341,6 +2341,7 @@ fn bore_offers_the_holes_and_the_widest_end_mill_that_leaves_room_for_its_helix(
     h.frames(3);
     let form = bore_form(&mut h);
     assert_eq!(form.tool, 1, "the 10 mm tool for the hole of 16");
+    form_tab(&mut h, "geometry");
     assert!(h.widget(tr("manufacture.bore_note")).is_some() && h.widget(tr("manufacture.preview_note")).is_some());
     assert!(scene::counts(&h.app).2 > 0, "drawn before it exists");
     // Create: an inside contour named Bore on the hole's centre, down to its floor (Z -9: the
@@ -2734,6 +2735,9 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     let warnings = said(bore_form(&mut h).worked.get().map(|(_, preview)| preview));
     assert!(warnings.iter().any(|text| text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
     assert!(warnings.iter().all(|text| h.widgets(text).len() == 1), "{warnings:?}");
+    form_tab(&mut h, "passes");
+    press(&mut h, warnings.iter().find(|text| text.contains("is a drill")).unwrap());
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][1]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
 }
@@ -3204,6 +3208,7 @@ fn bore_goes_to_the_bottom_typed_to_break_through() {
     // The form shows where the hole ends, and leaves it to the command until it is typed.
     let form = bore_form(&mut h);
     assert_eq!((form.bottom, form.typed_bottom, form.params()["contour"]["bottom"].clone()), (-21.0, false, json!(null)));
+    form_tab(&mut h, "heights");
     assert!(h.widget(tr("manufacture.contour_bottom")).is_some());
     // Half a millimetre under the part: the helix goes that far, and the operation keeps it.
     let form = bore_form(&mut h);
@@ -3818,7 +3823,7 @@ fn bore_takes_the_holes_clicked_on_the_model() {
     h.step(&json!({"call": "ui.camera", "params": {"distance": 2.2 * distance}})).unwrap();
     h.frames(3);
     ribbon(&mut h, "cam.op.bore");
-    h.frames(3);
+    form_tab(&mut h, "geometry");
     let form = bore_form(&mut h);
     let sizes: Vec<(f64, usize)> = form.groups().iter().map(|group| (group.diameter, group.holes.len())).collect();
     assert_eq!((sizes, form.group, form.holes.picks.clone()), (vec![(14.0, 2), (24.0, 1)], 0, vec![]));
@@ -3854,6 +3859,73 @@ fn bore_takes_the_holes_clicked_on_the_model() {
     let made = data(&mut h)["setups"][0]["operations"][0].clone();
     assert_eq!((made["name"].as_str(), made["operation"]["contour"]["openings"].clone()), (Some("Bore 1"), json!([[15.0, -10.0]])));
     assert!(h.app.dialog.is_none());
+}
+
+#[test]
+fn bore_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list() {
+    // A block with nothing in it: that there are no holes is said with any tab, and a click on it
+    // opens Geometry.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "flat_end_mill", 4.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.bore");
+    form_tab(&mut h, "passes");
+    press(&mut h, tr("manufacture.drill_no_holes"));
+    assert!(h.widget(tr("manufacture.field_setup")).is_some() && h.widget(tr("manufacture.drill_holes")).is_none());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("bore", json!([])));
+    // The holes of 6 are the first group: at (20, -10), (-20, 10) and (20, 10) in the WCS, in that order.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "flat_end_mill", 4.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.bore");
+    let rows = [
+        ("tool", tr("manufacture.face_spindle_speed")),
+        ("geometry", tr("manufacture.hole_pick_hint")),
+        ("heights", tr("manufacture.contour_bottom")),
+        ("passes", tr("manufacture.contour_direction")),
+    ];
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.face_time")).is_some(), "{tab}");
+    }
+    let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
+    let wall = |x: f64, y: f64| [x - across, y + across, 18.0];
+    let holes = |h: &mut Harness| bore_form(h).params()["contour"]["openings"].clone();
+    // One of them is clicked. With another tab open a click on the next is neither the form's pick nor the app's own.
+    form_tab(&mut h, "geometry");
+    click_model(&mut h, wall(50.0, 30.0));
+    assert_eq!((bore_form(&mut h).holes.picks.clone(), holes(&mut h)), (vec![2], json!([[20.0, 10.0]])));
+    for tab in ["passes", "heights", "tool"] {
+        form_tab(&mut h, tab);
+        click_model(&mut h, wall(50.0, 10.0));
+        assert_eq!(holes(&mut h), json!([[20.0, 10.0]]), "{tab}");
+        assert!(h.app.session.selection.is_empty(), "{tab}: {:?}", h.app.session.selection);
+    }
+    // A hole of 6 is cut that comes first in the group, so the third is another one now: all four are bored, and
+    // the form says to check. The same while a height waits for its point.
+    for (x, waits) in [(20.0, false), (40.0, true)] {
+        if waits {
+            press(&mut h, tr("manufacture.found_changed"));
+            click_model(&mut h, wall(50.0, 30.0));
+            assert_eq!(holes(&mut h), json!([[20.0, 10.0]]));
+            form_tab(&mut h, "heights");
+            bore_form(&mut h).heights.pick("top");
+            h.frames(2);
+        }
+        h.app.run("solid.cylinder", json!({"diameter": 6, "height": 30, "base": [x, 4, -5], "operation": "cut"})).unwrap();
+        h.frames(3);
+        assert_eq!(bore_form(&mut h).heights.picking(), waits);
+        let group = bore_form(&mut h).groups()[0].holes.clone();
+        assert!(group.len() == if waits { 5 } else { 4 } && group[2] != [20.0, 10.0], "the one picked is at another place: {group:?}");
+        assert_eq!((bore_form(&mut h).holes.picks.clone(), holes(&mut h)), (vec![], json!(group)), "waits: {waits}");
+    }
 }
 
 /// The view from the corner, far enough back that the part is in the middle of the window: the
@@ -4520,6 +4592,7 @@ fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.op.bore");
+    form_tab(&mut h, "geometry");
     check(&mut h, wall(45.0, 30.0, 14.0));
     let mut h = harness();
     block(&mut h);

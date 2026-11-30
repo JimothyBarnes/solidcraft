@@ -8,6 +8,7 @@ use solidcraft_engine::cmd::{HoleBottom, HoleGroup, OperationPreview, ToolChoice
 use solidcraft_ui_text::tr;
 
 use super::contour::DIRECTIONS;
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     SetupChoice, Worked, group_label, labels, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed, window_words, word,
 };
@@ -17,6 +18,9 @@ use crate::ui_kit;
 
 /// The widest tool picked for a hole, as a share of the hole's diameter: room for the helix.
 const WIDEST_TOOL: f64 = 0.9;
+
+/// Its name among the forms whose open tab is kept.
+const TAB_OF: &str = "bore";
 
 /// Bore: round holes found on the model, a group at a time, each wider than the tool.
 pub(crate) struct BoreForm {
@@ -215,16 +219,28 @@ impl BoreForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<BoreForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is picked on the model is what is bored (decision 0030 of the CAM work): a group
-        // chosen from the row's list forgets it, and a hole clicked is taken and worked out.
+        // With Geometry open, what is picked on the model is what is bored (decision 0030 of the CAM
+        // work): a group chosen from the row's list forgets it, and a hole clicked is taken and
+        // worked out. With another tab open a click is taken, and nothing is done with it.
+        let (choosing, busy) = (tab == Tab::Geometry, self.heights.picking());
         self.holes.follow_row(app, self.group);
         self.refresh(app);
         let found = self.found.get().map(|(key, _)| key);
-        let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-        let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
-        if self.holes.take(app, ctx, found, &setup, groups, &mut self.group) {
+        let changed = if choosing {
+            let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
+            let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
+            self.holes.take(app, ctx, found, &setup, groups, &mut self.group)
+        } else {
+            self.holes.hold(app, ctx, None, busy)
+        };
+        if changed {
             self.refresh(app);
         }
         let picking = self.picked().map(|group| self.holes.says(group.holes.len()));
@@ -244,11 +260,23 @@ impl BoreForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // What there is to put right, said below the rows whichever tab is open, and the tabs it is in:
+        // why no holes could be looked for, or that there are none to bore from here.
+        let none_found = group_labels
+            .is_empty()
+            .then(|| self.found.trouble().filter(|why| !why.is_empty()).unwrap_or(tr("manufacture.drill_no_holes")).to_string());
+        let changed = self.found.changed;
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let mut tabs = [(Tab::Tool, false), (Tab::Geometry, none_found.is_some() || changed), (Tab::Heights, false), (Tab::Passes, false)];
+        for (tab, look) in &mut tabs {
+            *look |= form_tabs::warned(&warnings, *tab);
+        }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&None, "cmd.cam_op_bore");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_bore"), "cam_bore", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -260,49 +288,73 @@ impl BoreForm {
                     }
                     return;
                 }
-                ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_bore_setup", &mut self.setup, &setup_labels);
-                if group_labels.is_empty() {
-                    // Why no holes could be looked for, or that there are none to bore from here.
-                    match self.found.trouble().filter(|why| !why.is_empty()) {
-                        Some(why) => refusal(ui, Some(why)),
-                        None => {
-                            ui_kit::text(ui, tr("manufacture.drill_no_holes"), ui_kit::Text::Note("manufacture_bore_no_holes"));
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        let tool = self.tool;
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_bore_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        self.picked_tool |= self.tool != tool;
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
+                    }
+                    Tab::Geometry => {
+                        helped(ui, "manufacture.help_setup", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_bore_setup", &mut self.setup, &setup_labels)
+                        });
+                        // With none found, that is said below, with every tab.
+                        if !group_labels.is_empty() {
+                            helped(ui, "manufacture.help_bore_holes", |ui| {
+                                ui_kit::choice_row(ui, tr("manufacture.drill_holes"), "manufacture_bore_holes", &mut self.group, &group_labels)
+                            });
+                            if let Some(picking) = &picking {
+                                said(ui, picking);
+                            }
+                            said(ui, tr("manufacture.bore_note"));
                         }
                     }
-                    return;
-                }
-                ui_kit::choice_row(ui, tr("manufacture.drill_holes"), "manufacture_bore_holes", &mut self.group, &group_labels);
-                if let Some(picking) = &picking {
-                    ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_bore_pick"));
-                }
-                let tool = self.tool;
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_bore_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                self.picked_tool |= self.tool != tool;
-                ui_kit::choice_row(ui, tr("manufacture.contour_direction"), "manufacture_bore_direction", &mut self.direction, &directions);
-                if ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals)).changed() {
-                    self.typed_bottom = true;
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::warned(ui, &self.worked);
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_bore_engine_note"));
-                }
-                ui_kit::text(ui, tr("manufacture.bore_note"), ui_kit::Text::Note("manufacture_bore_note"));
-                if ready {
-                    ui_kit::text(ui, preview_note(&None), ui_kit::Text::Note("manufacture_bore_preview_note"));
-                }
-                super::found_changed(ui, &self.found);
-                refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                    Tab::Heights => {
+                        self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
+                            ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
+                        })
+                        .changed();
+                        self.heights.rows(ui, units, decimals);
+                    }
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_direction", |ui| {
+                            let label = tr("manufacture.contour_direction");
+                            ui_kit::choice_row(ui, label, "manufacture_bore_direction", &mut self.direction, &directions)
+                        });
+                    }
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    if let Some(what) = &none_found {
+                        let what = super::in_units(ui, what);
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&None), ui_kit::Text::Note("manufacture_bore_preview_note"));
+                    }
+                    // With no holes found that is said above; the engine's refusal says less.
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| none_found.is_none())));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "flat_end_mill";
             super::new_tool_for(app, super::Dialog::Bore(self), kind);
