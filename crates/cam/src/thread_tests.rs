@@ -99,6 +99,9 @@ fn a_right_hand_thread_is_milled_from_the_bottom_up_round_the_hole() {
     // hole's middle at full depth, and 0.812 x (1 - sqrt 0.5) = 0.238 less on the first of two
     // passes. One row of teeth: a turn for each of the four pitches in 6 mm.
     let d = threaded(&m10(), &thread_mill()).unwrap();
+    // Each feed it speaks of has its unit, and so is said in inches too in a form in inches.
+    let feeds = d.notes.iter().find(|note| note.contains("the edge is fed")).unwrap();
+    assert!(crate::with_inches(feeds).matches(" in/min)").count() == 2, "{feeds}");
     assert!(close(d.minor, 10.0 - 2.0 * THREAD_DEPTH * 1.5) && (d.minor - 8.376).abs() < 1e-3, "{}", d.minor);
     let first = 1.5 - (1.0 - 0.5_f64.sqrt()) * THREAD_DEPTH * 1.5;
     assert!(d.passes.len() == 2 && close(d.passes[0], first) && close(d.passes[1], 1.5) && (first - 1.2622).abs() < 1e-4, "{:?}", d.passes);

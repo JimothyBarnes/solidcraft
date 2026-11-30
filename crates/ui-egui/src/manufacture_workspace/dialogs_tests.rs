@@ -5378,6 +5378,8 @@ fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
     thread_form(&mut h).tool = 0;
     h.frames(3);
     assert_eq!(state(&mut h), (json!(1), 0.0, None));
+    // With no pitch there is no size to suggest, and not the last tool's.
+    assert_eq!(thread_form(&mut h).diameter, 0.0);
 }
 
 #[test]
