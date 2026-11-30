@@ -362,7 +362,7 @@ impl ManufactureData {
                 OperationKind::Contour { contour } => contour.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Pocket { pocket } => pocket.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Chamfer { chamfer } => chamfer.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
-                OperationKind::Slot { slot } => slot.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::Slot { slot } => slot.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Engrave { engrave } => engrave.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Thread { thread } => thread.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
             }
