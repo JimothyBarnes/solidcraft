@@ -111,7 +111,7 @@ impl ManufactureData {
     /// Takes `tools` for the design's, each the same tool as the one in its place now and any more
     /// added at the end: gives an id to each that shares its number and has none, and has every
     /// operation call its own tool as it is called now. All of it, or nothing.
-    fn set_tools(&mut self, mut tools: Vec<Tool>) -> Result<()> {
+    pub(crate) fn set_tools(&mut self, mut tools: Vec<Tool>) -> Result<()> {
         let mut having: BTreeMap<u32, usize> = BTreeMap::new();
         for t in &tools {
             *having.entry(t.number).or_default() += 1;
@@ -123,8 +123,9 @@ impl ManufactureData {
             };
             (t.id, last) = (Some(next), Some(next));
         }
-        // From what all of them were called to what all of them are, at once: one at a time, an
-        // operation could be taken along with a tool that has got the number another one had.
+        // From what all of them were called to what all of them are, at once. With one tool changed
+        // at a time that is the same, but where two swap their numbers, one after the other would
+        // give both of their operations one tool.
         let now: BTreeMap<u32, u32> = self.tools.iter().zip(&tools).map(|(was, is)| (was.reference(), is.reference())).collect();
         for op in self.setups.iter_mut().flat_map(|s| &mut s.operations) {
             if let Some(reference) = now.get(&op.tool) {

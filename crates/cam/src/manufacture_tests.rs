@@ -285,6 +285,11 @@ fn an_operation_follows_its_tool_when_its_number_changes() {
     assert_eq!(d.change_tool(2, named(1, "T2")).unwrap(), 1);
     assert_eq!((cuts_with(&d), d.last_tool_id), (vec!["T1".to_string(), "T2".to_string()], None));
     d.validate().unwrap();
+    // Two that swap theirs at once.
+    let mut d = two_tools();
+    d.set_tools(vec![named(2, "T1"), named(1, "T2")]).unwrap();
+    assert_eq!((cuts_with(&d), d.last_tool_id), (vec!["T1".to_string(), "T2".to_string()], None));
+    d.validate().unwrap();
     // To one that another tool has: both get an id, and each operation calls its own.
     let mut d = two_tools();
     assert_eq!(d.change_tool(1, named(2, "T1")).unwrap(), 100_000);
