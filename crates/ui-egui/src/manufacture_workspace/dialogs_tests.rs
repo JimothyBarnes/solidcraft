@@ -5656,10 +5656,10 @@ fn an_operations_heights_are_set_in_its_form_kept_and_picked_on_the_model() {
     pocketed_plate(&mut h);
     add_tool(&mut h, "flat_end_mill", 10.0);
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
-    // Face: its own heights give no `heights`; the section is there to open.
+    // Face: its own heights give no `heights`; the tab is there to open.
     ribbon(&mut h, "cam.op.face");
     assert_eq!(face_form(&mut h).params().get("heights"), None);
-    assert!(h.widget(tr("manufacture.heights")).is_some());
+    assert!(h.widget(tr("manufacture.tab_heights")).is_some());
     // From 2 above the stock's top down to half a millimetre under the model's top: one level,
     // at Z -1.5, previewed.
     let form = face_form(&mut h);
