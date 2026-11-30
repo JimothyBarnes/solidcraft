@@ -208,12 +208,16 @@ const ORIGINS: [(&str, [&str; 3]); 5] = [
     ("manufacture.origin_top_back_right", ["max", "max", "max"]),
 ];
 /// The drilling cycles Drill offers: the command's word and the label.
-const CYCLES: [(&str, &str); 4] = [
+const CYCLES: [(&str, &str); 5] = [
     ("drill", "manufacture.cycle_drill"),
     ("peck", "manufacture.cycle_peck"),
     ("chip_break", "manufacture.cycle_chip_break"),
     ("ream", "manufacture.cycle_ream"),
+    ("tap", "manufacture.cycle_tap"),
 ];
+/// How much narrower than its tap a hole to be tapped is, in pitches: from a hole for a tap that forms
+/// its thread to one a little narrower than the thread's minor diameter (`research/thread-milling.md`).
+const TAP_HOLES: (f64, f64) = (0.4, 1.25);
 /// What Drill drills (decision 0040 of the CAM work): a group of the holes found on the model,
 /// holes of any size picked on it, or points picked on it.
 const DRILL_GEOMETRIES: [(&str, &str); 3] =
@@ -1902,6 +1906,17 @@ fn group_label(group: &HoleGroup, units: &str, decimals: u8) -> String {
     solidcraft_ui_text::format("manufacture.drill_group", &[("count", &count), ("diameter", &diameter), ("depth", &depth), ("bottom", bottom)])
 }
 
+/// The cycle and the feed of Drill's form for the sort of tool that is not picked, a tap or any other,
+/// for when one is picked again. A tap is not pecked, or fed, as the drill before it was.
+#[derive(Default)]
+struct Aside {
+    cycle: usize,
+    picked_cycle: bool,
+    feed: f64,
+    typed_feed: bool,
+    feed_held: Option<HeldFeed>,
+}
+
 /// Drill: holes found on the model, a group at a time, or holes of any size or points picked on it.
 pub(crate) struct DrillForm {
     setups: Vec<SetupChoice>,
@@ -1929,8 +1944,16 @@ pub(crate) struct DrillForm {
     pub picked_tool: bool,
     pub cycle: usize,
     /// Whether the cycle was picked by hand: until then a reamer's holes are fed in and fed
-    /// back out, and another tool's are drilled.
+    /// back out, a tap's are tapped, and another tool's are drilled.
     pub picked_cycle: bool,
+    /// The pitch the tap cycle goes by, mm: the tool's own until typed, and 0 until then where it
+    /// has none. It is for the tool with this number: another one starts with its own.
+    pub pitch: f64,
+    pub typed_pitch: bool,
+    pitch_of: Option<u32>,
+    /// Whether the cycle and the feed are a tap's, and those of the other sort of tool.
+    for_tap: bool,
+    aside: Aside,
     /// mm a peck, for the pecking cycles: the tool's diameter until it is typed.
     pub peck: f64,
     pub typed_peck: bool,
@@ -1987,6 +2010,11 @@ impl DrillForm {
             picked_tool: false,
             cycle: 0,
             picked_cycle: false,
+            pitch: 0.0,
+            typed_pitch: false,
+            pitch_of: None,
+            for_tap: false,
+            aside: Aside::default(),
             peck: 0.0,
             typed_peck: false,
             depth: 0.0,
@@ -2017,6 +2045,10 @@ impl DrillForm {
         (form.tool, form.picked_tool) = (form.tools.iter().position(|t| t.number == tool).unwrap_or(0), true);
         (form.cycle, form.picked_cycle) = (CYCLES.iter().position(|c| Some(c.0) == base["cycle"]["type"].as_str()).unwrap_or(0), true);
         (form.peck, form.typed_peck) = base["cycle"]["peck"].as_f64().map_or((0.0, false), |v| (v, true));
+        // What it has is for the tool it has.
+        (form.for_tap, form.pitch_of) = (form.tap().is_some(), Some(tool));
+        let pitch = base["cycle"]["pitch"].as_f64();
+        (form.pitch, form.typed_pitch) = (pitch.or(form.tap()).unwrap_or(0.0), pitch.is_some() && pitch != form.tap());
         (form.depth, form.typed_depth) = (base["depth"].as_f64().unwrap_or(0.0), true);
         (form.rpm, form.typed_rpm) = base["rpm"].as_f64().map_or((0.0, false), |v| (v, true));
         (form.feed, form.typed_feed) = base["feed"].as_f64().map_or((0.0, false), |v| (v, true));
@@ -2103,22 +2135,57 @@ impl DrillForm {
         self.tools.get(self.tool).and_then(|tool| tool.pitch)
     }
 
+    /// The pitch that is tapped at, where the tool is a tap or the cycle is the tap's: 0 where
+    /// there is none yet.
+    fn tapped(&self) -> Option<f64> {
+        if word(&CYCLES, self.cycle) == "tap" { Some(self.pitch) } else { self.tap() }
+    }
+
+    /// Suits the cycle, the feed and the pitch to the tool, when another one is picked (decision
+    /// 0057 of the CAM work).
+    fn suit_cycle(&mut self) {
+        let Some((number, reams)) = self.tools.get(self.tool).map(|tool| (tool.number, tool.reams)) else { return };
+        let own = self.tap();
+        self.for_tap = own.is_some();
+        if self.pitch_of != Some(number) {
+            (self.pitch_of, self.typed_pitch) = (Some(number), false);
+        }
+        // No pitch typed is the tool's own.
+        self.typed_pitch &= self.pitch > 0.0;
+        if !self.typed_pitch {
+            self.pitch = own.unwrap_or(0.0);
+        }
+        // Until another cycle is picked a tap's holes are tapped, a reamer's are fed in and fed back
+        // out, and another tool's are neither.
+        if !self.picked_cycle {
+            let at = |name: &str| CYCLES.iter().position(|cycle| cycle.0 == name).unwrap_or(0);
+            if own.is_some() {
+                self.cycle = at("tap");
+            } else if reams {
+                self.cycle = at("ream");
+            } else if [at("ream"), at("tap")].contains(&self.cycle) {
+                self.cycle = 0;
+            }
+        }
+    }
+
     /// The depth the tool picked takes `group` to when none is typed, and what it is measured
     /// to: a drill's by the holes' bottom ([`drill_depth`]); a tap's to its tip, a few pitches
     /// past a through hole and one pitch short of a blind one's bottom.
     fn suited_depth(&self, group: &HoleGroup) -> (f64, &'static str) {
-        manufacture_hole_depth(group, self.tap())
+        manufacture_hole_depth(group, self.tapped().filter(|pitch| *pitch > 0.0))
     }
 
     /// The `cam.op.drill` parameters: the group's centres and top, the depth its bottom asks for
     /// or the one typed, and the cycle. A speed or feed that was not typed is left to the command.
     /// A drill operation being changed keeps its own holes, top and the rest as kept.
     pub fn params(&self) -> Value {
-        let cycle = match (self.tap(), word(&CYCLES, self.cycle)) {
-            (Some(pitch), _) => json!({"type": "tap", "pitch": pitch}),
-            (None, plain @ ("drill" | "ream")) => json!({"type": plain, "dwell": 0.0}),
-            (None, pecking) => json!({"type": pecking, "peck": self.peck}),
+        let cycle = match word(&CYCLES, self.cycle) {
+            "tap" => json!({"type": "tap", "pitch": self.pitch}),
+            plain @ ("drill" | "ream") => json!({"type": plain, "dwell": 0.0}),
+            pecking => json!({"type": pecking, "peck": self.peck}),
         };
+        let tap_cycle = cycle["type"] == "tap";
         // Holes picked go to their own bottoms unless a depth is typed (to the tip).
         let own = self.geometry == HOLES_PICKED && self.own_bottoms;
         let depth = if own { 0.0 } else { self.depth };
@@ -2152,8 +2219,8 @@ impl DrillForm {
             (None, None) => json!({"holes": [], "top": null, "depth": self.depth, "depth_to": "tip", "cycle": cycle}),
         };
         set_or_clear(&mut drill, "rpm", self.typed_rpm.then_some(self.rpm));
-        // A tap's feed is its pitch times its speed: never typed.
-        set_or_clear(&mut drill, "feed", given_feed(self.typed_feed && self.tap().is_none(), self.feed_held, self.feed));
+        // The tap cycle's feed is its pitch times its speed: never typed.
+        set_or_clear(&mut drill, "feed", given_feed(self.typed_feed && !tap_cycle, self.feed_held, self.feed));
         with_heights(
             &self.heights,
             json!({
@@ -2197,23 +2264,16 @@ impl DrillForm {
                         self.tool = self.fitting_tool(diameter);
                     }
                 }
+                // (Before its depth, which goes by the cycle.)
+                self.suit_cycle();
                 if let Some(suited) = self.picked().map(|group| self.suited_depth(group).0).filter(|_| !self.typed_depth) {
                     self.depth = suited;
                 }
             }
         }
+        self.suit_cycle();
         if !self.typed_peck {
             self.peck = self.tools.get(self.tool).map_or(self.peck, |tool| tool.diameter);
-        }
-        // A reamer's holes are fed in and fed back out unless another cycle was picked, and
-        // another tool's are not unless that was.
-        if !self.picked_cycle {
-            let ream = CYCLES.iter().position(|c| c.0 == "ream").unwrap_or(0);
-            if self.tools.get(self.tool).is_some_and(|tool| tool.reams) {
-                self.cycle = ream;
-            } else if self.cycle == ream {
-                self.cycle = 0;
-            }
         }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
@@ -2231,7 +2291,6 @@ impl DrillForm {
                 if !self.typed_rpm {
                     self.rpm = preview.rpm.round();
                 }
-                // A tap's feed is its pitch's, and not the one typed for a drill.
                 if !self.typed_feed {
                     self.feed = preview.feed;
                 }
@@ -2357,7 +2416,8 @@ impl DrillForm {
         let time = self.worked.get().filter(|_| !nothing).map(|(_, preview)| minutes_seconds(preview.cut_minutes));
         // How the depth is measured: for the holes picked, or as the operation being changed keeps it.
         let past = format_length(MANUFACTURE_BREAKTHROUGH, units, decimals);
-        let tap = self.tap();
+        let tap = self.tapped();
+        let tap_cycle = word(&CYCLES, self.cycle) == "tap";
         let own = self.geometry == HOLES_PICKED && self.own_bottoms;
         let measured = match &self.editing {
             _ if own && tap.is_some() => Some(tr("manufacture.drill_depth_own_tap").to_string()),
@@ -2386,7 +2446,17 @@ impl DrillForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
-        // A tap is wider than the hole it threads, and cuts with its own cycle at its pitch.
+        // A hole that is tapped is narrower than its tap by so many of its pitches: every hole there is.
+        let widest = match self.geometry {
+            HOLES_PICKED => picked_widths.iter().copied().max_by(f64::total_cmp),
+            _ => narrowest,
+        };
+        let no_pitch = tap_cycle && self.pitch <= 0.0;
+        let unsuited = kept_holes.is_none()
+            && tap.filter(|pitch| *pitch > 0.0).zip(tool_widths.get(self.tool)).zip(narrowest.zip(widest)).is_some_and(
+                |((pitch, width), (narrowest, widest))| narrowest < width - TAP_HOLES.1 * pitch - 1e-6 || widest > width - TAP_HOLES.0 * pitch + 1e-6,
+            );
+        // A tap is wider than the hole it threads.
         let wider =
             kept_holes.is_none() && tap.is_none() && narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
         // Points picked are drilled where they are, whatever is found.
@@ -2402,14 +2472,12 @@ impl DrillForm {
         let warnings = match self.worked.get() {
             Some((_, preview)) if !nothing => preview.warnings.clone(),
             _ => {
-                let text = self.tools.get(self.tool).and_then(|tool| tool.drilling_warning.clone());
+                let text = self.tools.get(self.tool).filter(|_| !tap_cycle).and_then(|tool| tool.drilling_warning.clone());
                 text.map(|text| Warning { about: About::Tool, text }).into_iter().collect()
             }
         };
-        let mut tabs = vec![(Tab::Tool, wider), (Tab::Geometry, changed || to_pick.is_some()), (Tab::Heights, false)];
-        if tap.is_none() {
-            tabs.push((Tab::Passes, false));
-        }
+        let mut tabs =
+            [(Tab::Tool, wider || unsuited), (Tab::Geometry, changed || to_pick.is_some()), (Tab::Heights, false), (Tab::Passes, no_pitch)];
         for (tab, look) in &mut tabs {
             *look |= form_tabs::warned(&warnings, *tab);
         }
@@ -2438,9 +2506,9 @@ impl DrillForm {
                         });
                         new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
                         self.picked_tool |= self.tool != tool;
-                        if let Some(pitch) = tap {
-                            ui_kit::value_row(ui, tr("manufacture.tool_thread_pitch"), &format_length(pitch, units, decimals));
-                            // A tap's speed is typed; its feed follows, one pitch a turn.
+                        if tap_cycle {
+                            // Its speed is typed; its feed follows, one pitch a turn.
+                            let pitch = self.pitch;
                             self.typed_rpm |= ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| {
                                 ui_kit::number_field(ui, &mut self.rpm, 0.0..=MAX_RPM, 10.0, " rpm")
                             })
@@ -2508,9 +2576,7 @@ impl DrillForm {
                         if let Some(measured) = &measured {
                             form_tabs::said(ui, measured);
                         }
-                        if tap.is_none() {
-                            self.heights.rows(ui, units, decimals);
-                        }
+                        self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
                         let cycle = self.cycle;
@@ -2518,6 +2584,12 @@ impl DrillForm {
                             ui_kit::choice_row(ui, tr("manufacture.drill_cycle"), "manufacture_drill_cycle", &mut self.cycle, &cycles)
                         });
                         self.picked_cycle |= self.cycle != cycle;
+                        if word(&CYCLES, self.cycle) == "tap" {
+                            self.typed_pitch |= helped(ui, "manufacture.help_thread_pitch", |ui| {
+                                ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals))
+                            })
+                            .changed();
+                        }
                         if matches!(word(&CYCLES, self.cycle), "peck" | "chip_break") {
                             self.typed_peck |= helped(ui, "manufacture.help_drill_peck", |ui| {
                                 ui_kit::row(ui, tr("manufacture.drill_peck"), |ui| ui_kit::length_field(ui, &mut self.peck, units, decimals))
@@ -2535,6 +2607,12 @@ impl DrillForm {
                     if wider {
                         form_tabs::to_do(ui, &mut tab, Tab::Tool, tr("manufacture.drill_tool_wider"));
                     }
+                    if no_pitch {
+                        form_tabs::to_do(ui, &mut tab, Tab::Passes, tr("manufacture.thread_pitch_missing"));
+                    }
+                    if unsuited {
+                        form_tabs::to_do(ui, &mut tab, Tab::Tool, tr("manufacture.drill_tap_hole"));
+                    }
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
@@ -2549,12 +2627,16 @@ impl DrillForm {
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
                     }
-                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing && !no_pitch)));
                 });
             });
         app.manufacture_workspace.form_tabs.insert(DRILL_TAB, tab);
         if new_tool {
-            let kind = if word(&CYCLES, self.cycle) == "ream" { "reamer" } else { "drill" };
+            let kind = match word(&CYCLES, self.cycle) {
+                "ream" => "reamer",
+                "tap" => "tap",
+                _ => "drill",
+            };
             new_tool_for(app, Dialog::Drill(self), kind);
             return None;
         }

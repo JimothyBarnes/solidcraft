@@ -1,7 +1,7 @@
 {
   "en": {
     "manufacture.drill_pick_missing": "Pick what to drill: click it on the model.",
-    "manufacture.help_drill_cycle": "How the tool goes down. Pecking lifts it clear of the hole to clear chips. Breaking chips backs it off a little.",
+    "manufacture.help_drill_cycle": "How the tool goes down. Pecking lifts it clear of the hole to clear chips. Breaking chips backs it off a little. Tapping goes one pitch down each turn and reverses the spindle to come out. Reaming feeds back out without reversing it.",
     "manufacture.help_drill_depth": "How deep each hole is, from its own top.",
     "manufacture.help_drill_geometry": "What to drill: a group of holes found on the model, holes of any size you pick, or points.",
     "manufacture.help_drill_holes": "The holes to drill, by size and depth. Click holes on the model to drill only those.",
@@ -10,7 +10,7 @@
   },
   "ar": {
     "manufacture.drill_pick_missing": "اختر ما تريد ثقبه: انقر عليه في النموذج.",
-    "manufacture.help_drill_cycle": "كيف تنزل الأداة. النقر يرفعها خارج الثقب لإخراج الرايش. كسر الرايش يرجعها قليلًا.",
+    "manufacture.help_drill_cycle": "كيف تنزل الأداة. النقر يرفعها خارج الثقب لإخراج الرايش. كسر الرايش يرجعها قليلًا. اللولبة تنزل خطوة واحدة في كل دورة وتعكس دوران المغزل للخروج. التوسيع يخرج بالتغذية دون عكسه.",
     "manufacture.help_drill_depth": "عمق كل ثقب، من أعلاه.",
     "manufacture.help_drill_geometry": "ما يُثقب: مجموعة ثقوب عُثر عليها في النموذج، أو ثقوب بأي مقاس تختارها، أو نقاط.",
     "manufacture.help_drill_holes": "الثقوب المراد ثقبها، حسب المقاس والعمق. انقر ثقوبًا على النموذج لثقبها وحدها.",
@@ -19,7 +19,7 @@
   },
   "he": {
     "manufacture.drill_pick_missing": "בחרו מה לקדוח: לחצו עליו במודל.",
-    "manufacture.help_drill_cycle": "איך הכלי יורד. קידוח בפסיעות מרים אותו אל מחוץ לקדח לפינוי שבבים. שבירת שבבים מחזירה אותו מעט.",
+    "manufacture.help_drill_cycle": "איך הכלי יורד. קידוח בפסיעות מרים אותו אל מחוץ לקדח לפינוי שבבים. שבירת שבבים מחזירה אותו מעט. הברזה יורדת פסיעה אחת בכל סיבוב והופכת את כיוון הציר ביציאה. קידוד יוצא בהזנה בלי להפוך אותו.",
     "manufacture.help_drill_depth": "העומק של כל קדח, מראשו.",
     "manufacture.help_drill_geometry": "מה לקדוח: קבוצת קדחים שנמצאה במודל, קדחים בכל גודל שבוחרים, או נקודות.",
     "manufacture.help_drill_holes": "הקדחים לקידוח, לפי גודל ועומק. לחצו על קדחים במודל כדי לקדוח רק אותם.",
@@ -28,7 +28,7 @@
   },
   "ja": {
     "manufacture.drill_pick_missing": "穴あけする対象をモデル上でクリックして選んでください。",
-    "manufacture.help_drill_cycle": "工具の下ろし方です。ペックでは切りくずを出すために穴の外まで上げます。切りくずの分断では少しだけ戻します。",
+    "manufacture.help_drill_cycle": "工具の下ろし方です。ペックでは切りくずを出すために穴の外まで上げます。切りくずの分断では少しだけ戻します。タップ加工は1回転に1ピッチ下り、主軸を逆転して戻ります。リーマは逆転せずに送りで戻ります。",
     "manufacture.help_drill_depth": "各穴の、その上端からの深さです。",
     "manufacture.help_drill_geometry": "穴あけする対象です。モデル上で見つかった穴のグループ、選んだ任意のサイズの穴、または点です。",
     "manufacture.help_drill_holes": "穴あけする穴を径と深さで選びます。モデル上で穴をクリックすると、その穴だけを加工します。",
@@ -37,7 +37,7 @@
   },
   "vi": {
     "manufacture.drill_pick_missing": "Hãy chọn chỗ cần khoan: nhấp vào đó trên mô hình.",
-    "manufacture.help_drill_cycle": "Cách dao đi xuống. Khoan mổ nhấc dao ra khỏi lỗ để thoát phoi. Bẻ phoi chỉ lùi dao lại một chút.",
+    "manufacture.help_drill_cycle": "Cách dao đi xuống. Khoan mổ nhấc dao ra khỏi lỗ để thoát phoi. Bẻ phoi chỉ lùi dao lại một chút. Taro đi xuống một bước ren mỗi vòng và đảo chiều trục chính để đi ra. Doa lùi ra bằng bước tiến mà không đảo chiều.",
     "manufacture.help_drill_depth": "Chiều sâu của mỗi lỗ, tính từ đỉnh của nó.",
     "manufacture.help_drill_geometry": "Đối tượng cần khoan: một nhóm lỗ tìm thấy trên mô hình, các lỗ cỡ bất kỳ bạn chọn, hoặc các điểm.",
     "manufacture.help_drill_holes": "Các lỗ cần khoan, theo cỡ và chiều sâu. Nhấp vào các lỗ trên mô hình để chỉ khoan các lỗ đó.",
@@ -46,7 +46,7 @@
   },
   "zh": {
     "manufacture.drill_pick_missing": "请选择要钻的对象：在模型上点击它。",
-    "manufacture.help_drill_cycle": "刀具向下进给的方式。啄钻会抬出孔外排屑。断屑只后退一点。",
+    "manufacture.help_drill_cycle": "刀具向下进给的方式。啄钻会抬出孔外排屑。断屑只后退一点。攻丝每转下降一个螺距，退出时主轴反转。铰孔以进给退出，主轴不反转。",
     "manufacture.help_drill_depth": "每个孔从其自身顶面算起的深度。",
     "manufacture.help_drill_geometry": "要钻的对象：在模型上找到的一组孔、您选择的任意尺寸的孔，或点。",
     "manufacture.help_drill_holes": "要钻的孔，按尺寸和深度分组。在模型上点击孔可只钻这些孔。",
@@ -55,7 +55,7 @@
   },
   "de": {
     "manufacture.drill_pick_missing": "Wähle aus, was gebohrt wird: am Modell anklicken.",
-    "manufacture.help_drill_cycle": "Wie das Werkzeug nach unten geht. Beim Entspanen fährt es aus der Bohrung heraus. Beim Spanbrechen geht es nur ein wenig zurück.",
+    "manufacture.help_drill_cycle": "Wie das Werkzeug nach unten geht. Beim Entspanen fährt es aus der Bohrung heraus. Beim Spanbrechen geht es nur ein wenig zurück. Beim Gewindebohren geht es pro Umdrehung eine Steigung nach unten, und die Spindel dreht zum Herausfahren um. Beim Reiben geht es mit Vorschub zurück, ohne dass sie umdreht.",
     "manufacture.help_drill_depth": "Wie tief jede Bohrung ist, von ihrer eigenen Oberkante aus.",
     "manufacture.help_drill_geometry": "Was gebohrt wird: eine am Modell gefundene Gruppe von Bohrungen, ausgewählte Bohrungen jeder Größe oder Punkte.",
     "manufacture.help_drill_holes": "Die zu bohrenden Bohrungen nach Größe und Tiefe. Mit Klicks am Modell werden nur die angeklickten gebohrt.",
@@ -64,7 +64,7 @@
   },
   "ko": {
     "manufacture.drill_pick_missing": "드릴할 대상을 모델에서 클릭하여 선택하세요.",
-    "manufacture.help_drill_cycle": "공구가 내려가는 방식입니다. 펙은 칩을 빼내기 위해 구멍 밖으로 올라옵니다. 칩 끊기는 조금만 뒤로 물러납니다.",
+    "manufacture.help_drill_cycle": "공구가 내려가는 방식입니다. 펙은 칩을 빼내기 위해 구멍 밖으로 올라옵니다. 칩 끊기는 조금만 뒤로 물러납니다. 탭핑은 한 바퀴에 한 피치씩 내려가고, 나올 때 주축을 역회전합니다. 리밍은 역회전하지 않고 이송으로 나옵니다.",
     "manufacture.help_drill_depth": "각 구멍의 윗면에서부터의 깊이입니다.",
     "manufacture.help_drill_geometry": "드릴할 대상입니다. 모델에서 찾은 구멍 그룹, 선택한 임의 크기의 구멍 또는 점입니다.",
     "manufacture.help_drill_holes": "드릴할 구멍을 크기와 깊이로 고릅니다. 모델에서 구멍을 클릭하면 그 구멍만 드릴합니다.",

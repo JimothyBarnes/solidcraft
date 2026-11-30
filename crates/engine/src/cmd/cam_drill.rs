@@ -53,6 +53,7 @@ fn point(p: &[f64; 3]) -> Vec3 {
 /// the point, where a hole picked is no longer found.
 pub(super) fn holes_of(
     drill: &DrillOp,
+    tool: &solidcraft_cam::Tool,
     placement: &Placement,
     groups: impl FnOnce() -> Result<Vec<HoleGroup>, String>,
 ) -> Result<Vec<HoleAt>, String> {
@@ -73,7 +74,8 @@ pub(super) fn holes_of(
     let groups = groups()?;
     let tap = match drill.cycle {
         DrillCycle::Tap { pitch } => Some(pitch),
-        _ => None,
+        // A tap goes as deep in any other cycle (decision 0057 of the CAM work).
+        _ => (tool.kind == solidcraft_cam::ToolKind::Tap).then_some(tool.geometry.thread_pitch),
     };
     let mut taken: Vec<(usize, usize)> = Vec::new();
     let mut holes = Vec::with_capacity(drill.picked.len());

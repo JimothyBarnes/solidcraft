@@ -19,6 +19,9 @@ use crate::units::MAX_COORDINATE;
 use crate::warning::{self, About, Warning};
 use crate::{Error, Result};
 
+/// How far a tap's feed in a cycle that is not its own may be from its pitch times its speed, as a
+/// share of it, with nothing said of it: what a posted feed is rounded by is less.
+const TAP_FEED_OFF: f64 = 1e-3;
 /// The most holes one drill operation may have.
 pub const MAX_HOLES: usize = 10_000;
 /// The highest R plane above the holes' top accepted, mm.
@@ -146,8 +149,8 @@ pub fn drilling_warning(tool: &Tool) -> Option<String> {
 }
 
 impl DrillOp {
-    /// Checks the parameters and that `tool` can drill them.
-    pub fn validate(&self, tool: &Tool) -> Result<()> {
+    /// Checks the parameters. Any tool can drill them.
+    pub fn validate(&self) -> Result<()> {
         let bad = |m: String| Err(Error::BadValue(m));
         let given = [self.holes.len(), self.picked.len(), self.points.len()];
         let all: usize = given.iter().sum();
@@ -176,11 +179,11 @@ impl DrillOp {
         if !own && !(self.depth > 0.0 && self.depth <= MAX_COORDINATE) {
             return bad(format!("the depth must be above 0 and at most {MAX_COORDINATE} mm, not {}", self.depth));
         }
-        self.numbers(tool)
+        self.numbers()
     }
 
-    /// Checks the parameters but the holes, and that `tool` can drill with them.
-    fn numbers(&self, tool: &Tool) -> Result<()> {
+    /// Checks the parameters but the holes.
+    fn numbers(&self) -> Result<()> {
         let bad = |m: String| Err(Error::BadValue(m));
         if !self.r_above.is_none_or(|r| r > 0.0 && r <= MAX_R_ABOVE) {
             return bad(format!("the R plane must be above the holes' top, at most {MAX_R_ABOVE} mm"));
@@ -191,29 +194,50 @@ impl DrillOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        // A tap cuts with the tap cycle at its own pitch, and nothing else does.
-        let pitch = tool.geometry.thread_pitch;
-        match (tool.kind, self.cycle) {
-            (ToolKind::Tap, DrillCycle::Tap { pitch: asked }) => {
-                if !(MIN_PITCH..=MAX_PITCH).contains(&pitch) {
-                    return bad(format!(
-                        "tool {} is a tap with no thread pitch ({pitch} mm): give it one of {MIN_PITCH} to {MAX_PITCH} mm",
-                        tool.number
-                    ));
-                }
-                if !((asked - pitch).abs() <= 1e-9 * pitch) {
-                    return bad(format!("the cycle's pitch ({asked} mm) is not tool {}'s ({pitch} mm)", tool.number));
-                }
-                if self.feed.is_some() {
-                    return bad("a tap's feed is its pitch times its spindle speed: give the speed (rpm), not a feed".into());
-                }
-                Ok(())
+        // Any tool can have any cycle (decisions 0047 and 0057 of the CAM work): what to check of them
+        // is in [`Drilled::warnings`]. The tap cycle's feed is its pitch's.
+        if let DrillCycle::Tap { pitch } = self.cycle {
+            if !(MIN_PITCH..=MAX_PITCH).contains(&pitch) {
+                return bad(format!("the tap cycle goes by its pitch, which must be {MIN_PITCH} to {MAX_PITCH} mm, not {pitch}: give it the tap's"));
             }
-            (ToolKind::Tap, _) => bad(format!("tool {} is a tap: it cuts with the tap cycle, at its pitch of {pitch} mm", tool.number)),
-            (other, DrillCycle::Tap { .. }) => bad(format!("the tap cycle needs a tap, and tool {} is a {other:?}", tool.number)),
-            // Any other tool may drill (decision 0047): one not made to is warned of (`drilling_warning`).
-            _ => Ok(()),
+            if self.feed.is_some() {
+                return bad("the tap cycle's feed is its pitch times its spindle speed: give the speed (rpm), not a feed".into());
+            }
         }
+        Ok(())
+    }
+
+    /// What to check of the cycle where a tap or the tap cycle is used, at `rpm` and `feed`
+    /// (decision 0057 of the CAM work).
+    fn tapping(&self, tool: &Tool, rpm: f64, feed: f64) -> Option<Warning> {
+        let (number, own) = (tool.number, tool.geometry.thread_pitch);
+        let is_tap = tool.kind == ToolKind::Tap;
+        let text = match self.cycle {
+            DrillCycle::Tap { pitch } if !is_tap => format!(
+                "tool {number} is {}, not saved as a tap: the tap cycle feeds it {pitch} mm each turn, and turns the spindle the other way to bring it out. Check that a tap of that pitch is in its holder",
+                warning::named(tool.kind)
+            ),
+            DrillCycle::Tap { pitch } if (pitch - own).abs() > 1e-9 * own.abs() => format!(
+                "tool {number} is a tap with a pitch of {own} mm, and the tap cycle feeds it {pitch} mm each turn: at a pitch that is not its own a tap tears the thread or breaks. Check which its pitch is"
+            ),
+            DrillCycle::Tap { .. } => return None,
+            _ if !is_tap => return None,
+            DrillCycle::Ream { .. } => {
+                let needed = own * rpm;
+                let now = if (feed - needed).abs() > TAP_FEED_OFF * needed {
+                    format!(", and it is {feed:.1} mm/min: that tears the thread or breaks the tap")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "tool {number} is a tap, and this cycle feeds it back out with the spindle still turning the same way: only a self-reversing tapping head works like that, and in any other holder the thread tears or the tap breaks. The feed has to be the pitch times the speed, {own} mm x {rpm} rpm = {needed:.1} mm/min{now}"
+                )
+            }
+            DrillCycle::Drill { .. } | DrillCycle::Peck { .. } | DrillCycle::ChipBreak { .. } => format!(
+                "tool {number} is a tap, and this cycle pulls it back at rapid while it is in its thread: that breaks the tap and ruins the thread. Use the tap cycle, or with a self-reversing tapping head the cycle that feeds back out"
+            ),
+        };
+        Some(Warning { about: About::Passes, text })
     }
 
     /// `holes` in the order they are drilled.
@@ -250,7 +274,7 @@ impl DrillOp {
     /// of `holes`, all from `top` (the model's top unless given) `depth` deep. Holes and points
     /// picked on the model are found by the engine and drilled with [`DrillOp::toolpath_of`].
     pub fn toolpath(&self, start: Option<Vec3>, tool: &Tool, placement: &Placement, material: Option<&str>) -> Result<Drilled> {
-        self.validate(tool)?;
+        self.validate()?;
         if self.holes.is_empty() {
             return Err(Error::BadValue("holes and points picked on the model are found there when the toolpath is worked out".into()));
         }
@@ -264,7 +288,7 @@ impl DrillOp {
     /// is its own (its top and `r_above`) or the setup's retract height; between holes the tool
     /// goes up to the highest R plane, or to the clearance height when the operation asks.
     pub fn toolpath_of(&self, holes: &[HoleAt], start: Option<Vec3>, tool: &Tool, placement: &Placement, material: Option<&str>) -> Result<Drilled> {
-        self.numbers(tool)?;
+        self.numbers()?;
         let bad = |m: String| Err(Error::BadValue(m));
         if holes.is_empty() || holes.len() > MAX_HOLES {
             return bad(format!("a drill operation has 1 to {MAX_HOLES} holes, not {}", holes.len()));
@@ -285,7 +309,10 @@ impl DrillOp {
         let Some(deepest) = holes.iter().max_by(|a, b| deep(a).total_cmp(&deep(b))).copied() else {
             return bad("a drill operation has holes to drill".into());
         };
-        let mut warnings: Vec<Warning> = drilling_warning(tool).map(|text| Warning { about: About::Tool, text }).into_iter().collect();
+        // In the tap cycle a tool that is no tap is warned of as that.
+        let tap_cycle = matches!(self.cycle, DrillCycle::Tap { .. });
+        let mut warnings: Vec<Warning> =
+            drilling_warning(tool).filter(|_| !tap_cycle).map(|text| Warning { about: About::Tool, text }).into_iter().collect();
         if deep(&deepest) > g.flute_length + 1e-9 {
             let which = if holes.iter().all(|h| deep(h) == deep(&deepest)) {
                 "the holes go".to_string()
@@ -314,11 +341,15 @@ impl DrillOp {
         let (rpm, notes) = (f.rpm, f.notes);
         let feed = if self.feed.is_some() || tool.kind.is_axial() { f.feed } else { f.plunge_feed };
         // A tap turns a whole number of times a minute, so that the speed and the feed a program
-        // gives say its pitch exactly, and feeds one pitch a turn.
+        // gives say its pitch exactly, and feeds one pitch a turn. In a cycle that is not the
+        // tap's, the operation can give it another feed.
+        let whole = rpm.round().max(1.0);
         let (rpm, feed) = match self.cycle {
-            DrillCycle::Tap { pitch } => (rpm.round().max(1.0), pitch * rpm.round().max(1.0)),
+            DrillCycle::Tap { pitch } => (whole, pitch * whole),
+            _ if tool.kind == ToolKind::Tap => (whole, self.feed.unwrap_or(g.thread_pitch * whole)),
             _ => (rpm, feed),
         };
+        warnings.extend(self.tapping(tool, rpm, feed));
         let holes = self.ordered(holes);
         let first = holes.first().copied().unwrap_or(deepest);
         let above = |h: [f64; 2], z: f64| Vec3 { x: h[0], y: h[1], z };

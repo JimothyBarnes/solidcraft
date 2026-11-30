@@ -2095,20 +2095,46 @@ fn a_tap_cuts_its_holes_in_step_with_the_spindle_and_posts_as_g84() {
     assert_eq!(offered, vec![(3, None), (5, Some(1.0))]);
     let contour: Vec<(u32, bool)> = crate::cmd::manufacture_tools(&s.doc, "contour").iter().map(|t| (t.number, t.starts)).collect();
     assert_eq!(contour, vec![(3, false), (5, false)]);
-    // A tap cuts with the tap cycle at its own pitch and takes no feed; the tap cycle needs a tap.
+    // The tap cycle goes by its pitch, and takes no feed.
     let edited = |s: &mut Session, drill: Value| refused(s, "cam.op.edit", json!({"id": "op-1", "drill": drill}));
-    assert!(edited(&mut s, tapped(1.25)).contains("the cycle's pitch (1.25 mm) is not tool 5's (1 mm)"));
-    assert!(edited(&mut s, three_holes()).contains("tool 5 is a tap: it cuts with the tap cycle, at its pitch of 1 mm"));
+    assert!(edited(&mut s, tapped(0.0)).contains("the tap cycle goes by its pitch"));
     let mut fed = tapped(1.0);
     fed["feed"] = json!(500);
     assert!(edited(&mut s, fed).contains("give the speed (rpm), not a feed"));
-    assert!(refused(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": tapped(1.0)})).contains("the tap cycle needs a tap"));
     // A speed given is taken to the whole turn, and the feed follows it.
     let mut slow = tapped(1.0);
     slow["rpm"] = json!(300.4);
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "drill": slow}));
     let n = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"].clone();
     assert_eq!((n["rpm"].as_f64(), n["feed"].as_f64()), (Some(300.0), Some(300.0)));
+}
+
+#[test]
+fn a_tap_in_another_cycle_and_a_drill_in_the_taps_are_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 3 is a drill and tool 5 the M6 x 1 tap, which turns 796 times a minute.
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": tap6()}));
+    let drill = |cycle: Value| json!({"holes": [[0, 0]], "depth": 12, "depth_to": "tip", "cycle": cycle});
+    let tap = json!({"type": "tap", "pitch": 1.0});
+    for (tool, cycle, words, line) in [
+        (5, json!({"type": "ream", "dwell": 0}), "1 mm x 796 rpm = 796.0 mm/min", "G85 X0. Y0. Z-13. R5. F796."),
+        (5, json!({"type": "drill", "dwell": 0}), "pulls it back at rapid while it is in its thread", "G81 X0. Y0. Z-13. R5. F796."),
+        (5, json!({"type": "peck", "peck": 3}), "pulls it back at rapid while it is in its thread", "G83 X0. Y0. Z-13. R5. Q3. F796."),
+        (5, json!({"type": "tap", "pitch": 0.75}), "the tap cycle feeds it 0.75 mm each turn", "G84 X0. Y0. Z-13. R5. F597."),
+        (3, tap, "tool 3 is a drill, not saved as a tap", "G84 X0. Y0. Z-13."),
+    ] {
+        let params = json!({"setup": "setup-1", "tool": tool, "drill": drill(cycle)});
+        let preview = crate::cmd::manufacture_preview(&s, "cam.op.drill", &params).unwrap();
+        assert!(preview.warnings.len() == 1 && preview.warnings[0].about == About::Passes, "{:?}", preview.warnings);
+        assert!(preview.warnings[0].text.contains(words), "{:?}", preview.warnings);
+        let id = run(&mut s, "cam.op.drill", params)["id"].clone();
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        assert!(posted["text"].as_str().unwrap().contains(line), "{line}: {}", posted["text"]);
+        for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+            assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{words}: {}", value["notes"]);
+        }
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+    }
 }
 
 /// A 10 mm chamfer mill, 90 degrees at its point, as tool 6, with data for aluminium.

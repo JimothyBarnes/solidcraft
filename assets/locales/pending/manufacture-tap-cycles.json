@@ -1,0 +1,34 @@
+{
+  "en": {
+    "manufacture.cycle_tap": "Tap",
+    "manufacture.drill_tap_hole": "These holes are not the size for this tap: it can break, or leave a poor thread. Check the tap, its pitch and the holes."
+  },
+  "ar": {
+    "manufacture.cycle_tap": "لولبة",
+    "manufacture.drill_tap_hole": "مقاس هذه الثقوب لا يناسب ذكر اللولبة هذا: قد ينكسر أو يترك لولبًا رديئًا. تحقق من ذكر اللولبة وخطوته ومن الثقوب."
+  },
+  "he": {
+    "manufacture.cycle_tap": "הברזה",
+    "manufacture.drill_tap_hole": "גודל הקדחים האלה לא מתאים למברז הזה: הוא עלול להישבר או להשאיר הברגה גרועה. בדקו את המברז, את הפסיעה שלו ואת הקדחים."
+  },
+  "ja": {
+    "manufacture.cycle_tap": "タップ加工",
+    "manufacture.drill_tap_hole": "この穴の大きさはこのタップに合っていません。タップが折れたり、ねじが正しく切れなかったりすることがあります。タップ、ピッチ、穴を確認してください。"
+  },
+  "vi": {
+    "manufacture.cycle_tap": "Taro",
+    "manufacture.drill_tap_hole": "Cỡ của các lỗ này không hợp với mũi taro này: nó có thể gãy hoặc để lại ren xấu. Hãy kiểm tra mũi taro, bước ren của nó và các lỗ."
+  },
+  "zh": {
+    "manufacture.cycle_tap": "攻丝",
+    "manufacture.drill_tap_hole": "这些孔的尺寸不适合此丝锥：丝锥可能折断，或螺纹不合格。请检查丝锥、其螺距和孔。"
+  },
+  "de": {
+    "manufacture.cycle_tap": "Gewindebohren",
+    "manufacture.drill_tap_hole": "Diese Bohrungen haben nicht die Größe für diesen Gewindebohrer: Er kann brechen oder ein schlechtes Gewinde hinterlassen. Gewindebohrer, Steigung und Bohrungen prüfen."
+  },
+  "ko": {
+    "manufacture.cycle_tap": "탭핑",
+    "manufacture.drill_tap_hole": "이 구멍들의 크기는 이 탭에 맞지 않습니다. 탭이 부러지거나 나사가 제대로 나지 않을 수 있습니다. 탭, 피치, 구멍을 확인하세요."
+  }
+}

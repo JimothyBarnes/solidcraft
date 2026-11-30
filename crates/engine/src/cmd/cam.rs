@@ -1873,10 +1873,10 @@ fn worked_out(
         }),
         OperationKind::Drill { drill } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
-            drill.validate(tool).map_err(failed)?;
+            drill.validate().map_err(failed)?;
             // Each hole from its own top to its own depth, as the operation's heights have them
             // (decision 0040 of the CAM work).
-            let each = super::cam_drill::holes_of(drill, &placement, || holes(s, cmd, setup).map_err(said))
+            let each = super::cam_drill::holes_of(drill, tool, &placement, || holes(s, cmd, setup).map_err(said))
                 .and_then(|found| {
                     let deep = |h: solidcraft_cam::HoleAt| deep_enough(Some(h.top), h.depth, &placement, op);
                     found
@@ -2203,28 +2203,10 @@ pub struct ToolChoice {
 /// command would refuse.
 pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec<ToolChoice> {
     let Ok(data) = manufacture_data(doc) else { return Vec::new() };
-    let drill = DrillOp {
-        holes: vec![[0.0, 0.0]],
-        picked: Vec::new(),
-        points: Vec::new(),
-        order: Default::default(),
-        top: None,
-        depth: 1.0,
-        depth_to: Default::default(),
-        r_above: None,
-        between: Default::default(),
-        cycle: solidcraft_cam::DrillCycle::Drill { dwell: 0.0 },
-        rpm: None,
-        feed: None,
-    };
-    // A tap drills with the tap cycle at its own pitch.
+    // To Drill a tap has a pitch, at which its own cycle feeds.
     let pitch = |tool: &Tool| (tool.kind == solidcraft_cam::ToolKind::Tap).then_some(tool.geometry.thread_pitch);
-    let taps = |tool: &Tool| {
-        pitch(tool).is_some_and(|pitch| DrillOp { cycle: solidcraft_cam::DrillCycle::Tap { pitch }, ..drill.clone() }.validate(tool).is_ok())
-    };
     let can = |tool: &Tool| match operation {
         "face" => FaceOp::default().validate(tool).is_ok(),
-        "drill" => drill.validate(tool).is_ok() || taps(tool),
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),

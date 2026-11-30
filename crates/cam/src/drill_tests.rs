@@ -224,9 +224,8 @@ fn what_a_tool_or_the_heights_cannot_do_is_refused() {
         o
     };
     let cases: Vec<(DrillOp, Tool, &str)> = vec![
-        (base.clone(), tap.clone(), "tool 3 is a tap: it cuts with the tap cycle, at its pitch of 1.5 mm"),
-        (with(&|o| o.cycle = DrillCycle::Tap { pitch: 1.5 }), drill10(), "the tap cycle needs a tap, and tool 3 is a Drill"),
-        (with(&|o| o.cycle = DrillCycle::Tap { pitch: 1.25 }), tap.clone(), "the cycle's pitch (1.25 mm) is not tool 3's (1.5 mm)"),
+        (with(&|o| o.cycle = DrillCycle::Tap { pitch: 0.0 }), drill10(), "the tap cycle goes by its pitch"),
+        (with(&|o| o.cycle = DrillCycle::Tap { pitch: f64::NAN }), tap.clone(), "the tap cycle goes by its pitch"),
         (with(&|o| (o.cycle, o.feed) = (DrillCycle::Tap { pitch: 1.5 }, Some(100.0))), tap.clone(), "give the speed (rpm), not a feed"),
         (
             with(&|o| o.cycle = DrillCycle::Tap { pitch: 0.0 }),
@@ -235,7 +234,7 @@ fn what_a_tool_or_the_heights_cannot_do_is_refused() {
                 t.geometry.thread_pitch = 0.0;
                 t
             },
-            "a tap with no thread pitch",
+            "the tap cycle goes by its pitch",
         ),
         (with(&|o| o.holes.clear()), drill10(), "1 to 10000 holes"),
         (with(&|o| o.holes = vec![[f64::NAN, 0.0]]), drill10(), "finite"),
@@ -320,6 +319,130 @@ fn a_tap_turns_a_whole_number_of_times_a_minute_and_feeds_one_pitch_a_turn() {
     let ctx = crate::ProgramContext { program_number: 7, program_name: "Tapped".into(), ..crate::ProgramContext::default() };
     let posted = crate::Post::builtin("haas_mill").unwrap().write(&drilled(&tapping, &tap).unwrap().toolpath, &ctx).unwrap();
     assert!(posted.text.contains("\nS318 M3\n") && posted.text.contains("\nG99 G84 X0. Y0. Z-13. R5. F477.\nX20. Y0.\nG80\n"), "{}", posted.text);
+}
+
+/// An M10 x 1.5 tap with data for aluminium at 10 m/min: 318 whole turns a minute.
+fn tap10() -> Tool {
+    let mut t = drill10();
+    (t.kind, t.name) = (ToolKind::Tap, "M10 x 1.5 tap".into());
+    (t.geometry.tip_angle, t.geometry.thread_pitch) = (0.0, 1.5);
+    t.cutting_data[0].surface_speed = 10.0;
+    t
+}
+
+#[test]
+fn a_tap_in_another_cycle_goes_as_the_cycle_does_and_is_warned_of() {
+    // 12 deep from the part's top at Z -1, from R 5. What each cycle does on the way out, as plain
+    // moves: the heights it goes up to at the feed, and the ones it goes up to at rapid.
+    let up = |d: &Drilled| {
+        let mut out: (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+        for m in &d.toolpath.moves {
+            let Move::Drill { to, r, retract, cycle, feed } = *m else { continue };
+            let mut plain = Vec::new();
+            crate::cycle::expand(p(to.x, to.y, r), to, r, retract, cycle, feed, &crate::cycle::CycleMotion::default(), &mut plain);
+            let mut z = r;
+            for m in plain {
+                match m {
+                    Move::Linear { to, .. } if to.z > z => out.0.push(to.z),
+                    Move::Rapid { to } if to.z > z && z < -1.0 => out.1.push(to.z),
+                    _ => {}
+                }
+                z = match m {
+                    Move::Linear { to, .. } | Move::Rapid { to } => to.z,
+                    _ => z,
+                };
+            }
+        }
+        out
+    };
+    let of = |cycle: DrillCycle, feed: Option<f64>| drilled(&DrillOp { cycle, feed, ..op(vec![[0.0, 0.0]], 12.0) }, &tap10()).unwrap();
+    // Its own cycle: back out at the feed, and nothing to check.
+    let own = of(DrillCycle::Tap { pitch: 1.5 }, None);
+    assert_eq!((own.rpm, own.feed, up(&own), own.warnings.len()), (318.0, 477.0, (vec![5.0], vec![]), 0));
+    // Fed back out with the spindle turning as it was: the same speed and feed unless one is given, and
+    // what the feed has to be.
+    let cycle = DrillCycle::Ream { dwell: 0.0 };
+    let head = of(cycle, None);
+    assert_eq!((head.rpm, head.feed, up(&head)), (318.0, 477.0, (vec![5.0], vec![])));
+    let [warning] = head.warnings.as_slice() else { panic!("{:?}", head.warnings) };
+    assert!(warning.about == About::Passes && warning.text.contains("only a self-reversing tapping head works like that"), "{warning:?}");
+    assert!(warning.text.ends_with("1.5 mm x 318 rpm = 477.0 mm/min"), "{warning:?}");
+    // There is one direction the spindle is ever told to turn.
+    let turns = |d: &Drilled| d.toolpath.moves.iter().filter(|m| matches!(m, Move::Spindle { .. })).count();
+    assert_eq!((turns(&own), turns(&head)), (1, 1));
+    let fast = of(cycle, Some(500.0));
+    assert_eq!((fast.rpm, fast.feed), (318.0, 500.0));
+    assert!(
+        fast.warnings[0].text.ends_with("= 477.0 mm/min, and it is 500.0 mm/min: that tears the thread or breaks the tap"),
+        "{:?}",
+        fast.warnings
+    );
+    // As near as a program's decimals are, there is nothing more to say.
+    assert!(of(cycle, Some(477.2)).warnings[0].text.ends_with("= 477.0 mm/min"));
+    // The others come up at rapid out of the thread, and that is what is said.
+    for (cycle, rapid) in [
+        (DrillCycle::Drill { dwell: 0.0 }, vec![5.0]),
+        (DrillCycle::Peck { peck: 20.0 }, vec![5.0]),
+        (DrillCycle::ChipBreak { peck: 20.0 }, vec![5.0]),
+    ] {
+        let d = of(cycle, None);
+        assert_eq!((d.rpm, d.feed, up(&d)), (318.0, 477.0, (vec![], rapid)), "{cycle:?}");
+        let [warning] = d.warnings.as_slice() else { panic!("{cycle:?}: {:?}", d.warnings) };
+        assert!(
+            warning.about == About::Passes && warning.text.contains("pulls it back at rapid while it is in its thread: that breaks the tap"),
+            "{warning:?}"
+        );
+    }
+}
+
+#[test]
+fn any_tool_takes_the_tap_cycle_at_its_pitch_and_is_warned_of() {
+    let at = |pitch: f64| DrillOp { cycle: DrillCycle::Tap { pitch }, rpm: Some(500.4), ..op(vec![[0.0, 0.0]], 12.0) };
+    // A tap at its own pitch, and at another: it goes by the cycle's.
+    let (own, other) = (drilled(&at(1.5), &tap10()).unwrap(), drilled(&at(1.25), &tap10()).unwrap());
+    assert_eq!((own.rpm, own.feed, own.warnings.len(), other.rpm, other.feed), (500.0, 750.0, 0, 500.0, 625.0));
+    let [warning] = other.warnings.as_slice() else { panic!("{:?}", other.warnings) };
+    assert!(
+        warning.about == About::Passes && warning.text.contains("a pitch of 1.5 mm, and the tap cycle feeds it 1.25 mm each turn"),
+        "{warning:?}"
+    );
+    // Every other kind goes as the tap does, and is warned of once: as no tap, not as no drill.
+    for kind in crate::warning::testing::KINDS.into_iter().filter(|kind| *kind != ToolKind::Tap) {
+        let flat = {
+            let mut t = drill10();
+            (t.kind, t.geometry.tip_angle) = (ToolKind::FlatEndMill, 0.0);
+            t
+        };
+        let d = drilled(&at(1.5), &crate::warning::testing::of_kind(&flat, kind)).unwrap();
+        assert_eq!((d.toolpath, d.warnings.len()), (own.toolpath.clone(), 1), "{kind:?}");
+        let text = &d.warnings[0].text;
+        assert!(text.contains("not saved as a tap: the tap cycle feeds it 1.5 mm each turn, and turns the spindle the other way"), "{text}");
+    }
+}
+
+#[test]
+fn what_the_haas_post_writes_for_a_tap_in_each_cycle() {
+    // 12 deep at 500 rev/min, in mm and, for 20 an inch, in inches: G84 as it has been, and G85 with the
+    // spindle started once, clockwise, and no other word about it.
+    let ctx = |units| crate::ProgramContext { program_number: 7, program_name: "Taps".into(), units, ..crate::ProgramContext::default() };
+    let inch = {
+        let mut t = tap10();
+        (t.geometry.diameter, t.geometry.thread_pitch) = (6.35, 1.27);
+        t
+    };
+    let cases = [
+        (tap10(), DrillCycle::Tap { pitch: 1.5 }, crate::LengthUnit::Millimetre, "G99 G84 X0. Y0. Z-13. R5. F750."),
+        (tap10(), DrillCycle::Ream { dwell: 0.0 }, crate::LengthUnit::Millimetre, "G99 G85 X0. Y0. Z-13. R5. F750."),
+        (tap10(), DrillCycle::Drill { dwell: 0.0 }, crate::LengthUnit::Millimetre, "G99 G81 X0. Y0. Z-13. R5. F750."),
+        (inch.clone(), DrillCycle::Tap { pitch: 1.27 }, crate::LengthUnit::Inch, "G99 G84 X0. Y0. Z-0.5118 R0.1969 F25."),
+        (inch, DrillCycle::Ream { dwell: 0.0 }, crate::LengthUnit::Inch, "G99 G85 X0. Y0. Z-0.5118 R0.1969 F25."),
+    ];
+    for (tool, cycle, units, line) in cases {
+        let d = drilled(&DrillOp { cycle, rpm: Some(500.0), ..op(vec![[0.0, 0.0]], 12.0) }, &tool).unwrap();
+        let text = crate::Post::builtin("haas_mill").unwrap().write(&d.toolpath, &ctx(units)).unwrap().text;
+        assert!(text.contains(&format!("\n{line}\n")), "{line}:\n{text}");
+        assert_eq!((text.matches("M3").count(), text.matches("M4").count()), (1, 0), "{text}");
+    }
 }
 
 /// Three holes of a stepped part, as the engine gives holes picked on the model (decision 0040 of
@@ -436,7 +559,7 @@ fn holes_of_their_own_heights_are_warned_of_by_the_deepest_and_refused_by_the_hi
 fn holes_picked_and_points_are_plain_json_too() {
     let o: DrillOp = serde_json::from_str(r#"{"picked": [[1, 2, 3]], "cycle": {"type": "drill", "dwell": 0}}"#).unwrap();
     assert_eq!((o.picked.clone(), o.depth, o.holes.len()), (vec![[1.0, 2.0, 3.0]], 0.0, 0));
-    assert!(o.validate(&drill10()).is_ok());
+    assert!(o.validate().is_ok());
     let json = serde_json::to_string(&o).unwrap();
     assert!(!json.contains("holes") && !json.contains("points") && json.contains("picked"), "{json}");
     let o: DrillOp = serde_json::from_str(r#"{"points": [[1, 2, 3]], "depth": 2, "cycle": {"type": "drill", "dwell": 0}}"#).unwrap();
@@ -482,7 +605,7 @@ fn any_tool_drills_to_its_full_diameter_and_one_not_made_to_is_warned_of() {
     for kind in [ToolKind::ThreadMill, ToolKind::SlotCutter, ToolKind::Dovetail, ToolKind::Lollipop] {
         let warning = drilling_warning(&of(kind, 0.0, 0.0, 0.0)).unwrap_or_default();
         assert!(warning.contains("not a drill") && warning.contains("simulation can't show"), "{kind:?}: {warning}");
-        assert!(op(vec![[0.0, 0.0]], 5.0).validate(&of(kind, 0.0, 0.0, 0.0)).is_ok(), "{kind:?}");
+        assert!(op(vec![[0.0, 0.0]], 5.0).validate().is_ok(), "{kind:?}");
     }
     for kind in [ToolKind::Drill, ToolKind::SpotDrill, ToolKind::Reamer, ToolKind::Tap] {
         assert_eq!(drilling_warning(&of(kind, 0.0, 0.0, 0.0)), None, "{kind:?}");
