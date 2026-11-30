@@ -2668,6 +2668,102 @@ fn contour_says_what_a_row_is_for_over_its_name_and_over_its_box() {
 }
 
 #[test]
+fn what_is_typed_stays_in_its_field_when_it_comes_in_one_frame_with_tabs() {
+    use egui::{Event, Key, Modifiers};
+    let key = |key: Key, modifiers: Modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let (tab, back) = (key(Key::Tab, Modifiers::NONE), key(Key::Tab, Modifiers::SHIFT));
+    let text = |text: &str| Event::Text(text.into());
+    // Contour's form on its speed and feeds, with the speed's text selected as a click and Ctrl+A
+    // leave it. A slow frame takes all of the keys pressed while the one before it was drawn.
+    let typed = |events: Vec<Event>| -> (f64, f64, f64) {
+        let mut h = harness();
+        block(&mut h);
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+        add_mill(&mut h, true);
+        ribbon(&mut h, "cam.op.contour");
+        h.step(&json!({"click": {"handle": format!("dialog:{}", tr("manufacture.face_spindle_speed"))}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.frames(3);
+        h.app.synthetic.extend(events);
+        h.frames(20);
+        let form = contour_form(&mut h);
+        (form.rpm, form.feed, form.feed / form.rpm / 4.0)
+    };
+    // The speed, and Tab: the speed is what was typed, and the feed follows it as it does when
+    // it is typed slowly (the same each time, as 4 flutes at the tool's 0.05 mm a tooth).
+    let mut wrong = Vec::new();
+    let mut check = |what: &str, got: (f64, f64, f64), want: (f64, f64)| {
+        if (got.0 - want.0).abs() > 1e-6 || (got.1 - want.1).abs() > 1e-6 {
+            wrong.push(format!("{what}: {} rev/min and {} mm/min, not {} and {}", got.0, got.1, want.0, want.1));
+        }
+    };
+    let slow = typed(vec![text("5000")]);
+    assert_eq!(slow.0, 5000.0);
+    check("a speed and Tab", typed(vec![text("5000"), tab.clone()]), (5000.0, slow.1));
+    // The speed, Tab, the feed and Tab: each in its own field, the feed in place of the one there.
+    let both = vec![text("5000"), tab.clone(), text("600"), tab.clone()];
+    check("a speed, Tab, a feed and Tab", typed(both), (5000.0, 600.0));
+    // A digit at a time, as keys give them.
+    let digits = vec![text("5"), text("0"), text("0"), text("0"), tab.clone(), text("6"), text("0"), text("0"), tab.clone()];
+    check("the same a digit at a time", typed(digits), (5000.0, 600.0));
+    // On to the feed and back, and another speed in place of the first.
+    let there_and_back = vec![text("5000"), tab, text("600"), back, text("7000")];
+    check("a speed, Tab, a feed, Shift+Tab and another speed", typed(there_and_back), (7000.0, 600.0));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn what_is_typed_stays_in_its_field_however_its_keys_fall_into_frames() {
+    // The control channel's own events, a key with its release, as a script's are: pushed as it
+    // pushes them, as the harness's own calls draw frames until they are taken. Between one key and
+    // the next the app draws some frames, or only runs its logic, as it does for a request while the
+    // window waits to be drawn (or is covered): then no pass takes the input, and eframe gives it to
+    // the app's hook again in front of what has come since.
+    let mut h = harness();
+    h.app.preferences.manufacture_units = "in".into();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_mill(&mut h, true);
+    // How often only the logic is run between two keys, and how many frames are drawn after that.
+    let between = [(0, 0), (0, 1), (0, 3), (1, 0), (2, 1)];
+    let mut wrong = Vec::new();
+    for way in 0..between.len().pow(3) {
+        let gaps = [0, 1, 2].map(|k| between[way / between.len().pow(k) % between.len()]);
+        ribbon(&mut h, "cam.op.contour");
+        h.step(&json!({"click": {"handle": format!("dialog:{}", tr("manufacture.face_spindle_speed"))}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.frames(3);
+        let mut pending: Vec<egui::Event> = Vec::new();
+        let none = egui::Modifiers::NONE;
+        let tab = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: none };
+        let tab = || vec![egui::Event::ModifiersChanged(none), tab(true), tab(false), egui::Event::ModifiersChanged(none)];
+        let text = |text: &str| vec![egui::Event::Text(text.into())];
+        for (events, (logic, frames)) in [text("5000"), tab(), text("20")].into_iter().zip(gaps) {
+            h.app.synthetic.extend(events);
+            for _ in 0..logic {
+                let mut raw = egui::RawInput { events: std::mem::take(&mut pending), ..Default::default() };
+                h.app.raw_input_hook(&mut raw);
+                pending = raw.events;
+            }
+            for _ in 0..frames {
+                h.frame_with(std::mem::take(&mut pending));
+            }
+        }
+        h.app.synthetic.extend(tab());
+        h.frame_with(std::mem::take(&mut pending));
+        h.frames(20);
+        let form = contour_form(&mut h);
+        if (form.rpm - 5000.0).abs() > 1e-6 || (form.feed - 508.0).abs() > 1e-6 {
+            wrong.push(format!("logic alone and frames {gaps:?}: {} rev/min, {} mm/min", form.rpm, form.feed));
+        }
+        press(&mut h, "Cancel");
+    }
+    assert!(wrong.is_empty(), "{} of 125: {:#?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+}
+
+#[test]
 fn contour_says_that_nothing_holds_the_part_by_the_depth_it_cuts_to() {
     let mut h = harness();
     block(&mut h);
