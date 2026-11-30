@@ -637,6 +637,46 @@ fn a_feed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere()
 }
 
 #[test]
+fn a_spindle_speed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere() {
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "machine": "haas_vf4ss"}));
+    let face = |rpm: f64, feed: f64| json!({"setup": "setup-1", "tool": 4, "face": {"rpm": rpm, "feed": feed}});
+    let preview = |s: &Session, rpm: f64, feed: f64| crate::cmd::manufacture_preview(s, "cam.op.face", &face(rpm, feed)).unwrap();
+    // 12 000 rev/min is its top speed. (Past 200 000 there is no operation, on any machine.)
+    assert_eq!(preview(&s, 12_000.0, 600.0).too_fast, None);
+    let fast = preview(&s, 150_000.0, 600.0);
+    let warning = fast.too_fast.unwrap_or_default();
+    assert!(warning.contains("150000 rpm") && warning.contains("the Haas VF-4SS") && warning.contains("12000"), "{warning:?}");
+    assert!(!fast.notes.contains(&warning), "it is said once: {:?}", fast.notes);
+    let id = run(&mut s, "cam.op.face", face(150_000.0, 600.0))["id"].clone();
+    let said = |value: &Value| value.to_string().matches("150000 rpm").count();
+    let worked = run(&mut s, "cam.op.toolpath", json!({"id": id}));
+    assert_eq!((worked["notes"][0].as_str(), said(&worked["notes"])), (Some(warning.as_str()), 1), "{worked}");
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    assert_eq!(said(&posted["notes"]), 1, "{}", posted["notes"]);
+    assert!(posted["text"].as_str().unwrap().contains("S150000"), "the speed is not lowered: {}", posted["text"]);
+    assert!(run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string().contains("150000 rpm"));
+    // With a feed that is too fast as well, both are said.
+    let both = preview(&s, 150_000.0, 1e6).too_fast.unwrap();
+    assert!(both.contains("150000 rpm") && both.contains("1000000 mm/min (39370 in/min)"), "{both}");
+    // On another machine, that machine's: 11 000 is past the generic mill's 10 000.
+    run(&mut s, "cam.op.edit", json!({"id": id, "face": {"rpm": 11_000, "feed": 600}}));
+    assert!(!run(&mut s, "cam.op.toolpath", json!({"id": id}))["notes"].to_string().contains("rpm"));
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "machine": "generic_mill"}));
+    let notes = run(&mut s, "cam.op.toolpath", json!({"id": id}))["notes"].to_string();
+    assert!(notes.contains("11000 rpm") && notes.contains("most mills"), "{notes}");
+    // A hand-made toolpath goes by no field, and is warned of too.
+    let mut by_hand = bracket();
+    by_hand["moves"][0]["tool"] = json!(4);
+    for m in by_hand["moves"].as_array_mut().unwrap().iter_mut().filter(|m| !m["rpm"].is_null()) {
+        m["rpm"] = json!(150_000.0);
+    }
+    let id = run(&mut s, "cam.op.manual", json!({"setup": "setup-1", "tool": 4, "toolpath": by_hand}))["id"].clone();
+    assert_eq!(said(&run(&mut s, "cam.op.toolpath", json!({"id": id}))["notes"]), 1);
+}
+
+#[test]
 fn an_inch_sheet_and_program_say_their_notes_in_inches_too() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));

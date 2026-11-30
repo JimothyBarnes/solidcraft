@@ -1808,7 +1808,7 @@ fn deep_enough(top: Option<f64>, depth: f64, placement: &Placement, op: &Operati
     Ok(Some((top, top - bottom)))
 }
 
-/// What to check where `toolpath` is faster than the machine `setup` is on can cut (decision 0049).
+/// What to check where `toolpath` turns or cuts faster than the machine `setup` is on can (decision 0049).
 fn too_fast(setup: &Setup, toolpath: &Toolpath) -> Option<String> {
     solidcraft_cam::machine(setup.machine.as_deref()).and_then(|machine| machine.too_fast(toolpath))
 }
@@ -2305,7 +2305,7 @@ pub struct OperationPreview {
     pub numbers: Value,
     /// Things worth showing beside the numbers (a capped spindle speed, a thin chip).
     pub notes: Vec<String>,
-    /// What to check where it is faster than the setup's machine can cut (not in `notes`).
+    /// What to check where it turns or cuts faster than the setup's machine can (not in `notes`).
     pub too_fast: Option<String>,
 }
 

@@ -1,7 +1,7 @@
 //! The machines a setup can be on (decision 0036 of the CAM work), and what the CAM engine knows
 //! of one so far: its name, its top spindle speed, which caps the speed an operation works
-//! out from its tool's cutting data, and its fastest cutting feed, which is warned of when a
-//! toolpath is past it (decision 0049). Built in for now; machine files a shop writes for its own
+//! out from its tool's cutting data, and its fastest cutting feed. A toolpath past either, as
+//! one whose speed was typed can be, is warned of (decision 0049). Built in for now; machine files a shop writes for its own
 //! machines (with their travels, their posts and, for P4, their kinematics) come later.
 
 use crate::feeds::GENERIC_MAX_RPM;
@@ -26,16 +26,19 @@ pub struct Machine {
 const GENERIC_MAX_FEED: f64 = 12_700.0;
 
 impl Machine {
-    /// What to check where `toolpath` cuts, plunges or drills faster than this machine can: a
-    /// warning, and the feed stays as it is.
+    /// What to check where `toolpath` turns its spindle faster than this machine can, or cuts,
+    /// plunges or drills faster: a warning of either or both, and the speed and the feed stay
+    /// as they are.
     pub fn too_fast(&self, toolpath: &Toolpath) -> Option<String> {
-        let fastest = toolpath.fastest_feed()?;
-        if fastest <= self.max_feed * (1.0 + 1e-9) {
-            return None;
-        }
+        let past = |fastest: Option<f64>, most: f64| fastest.filter(|fastest| *fastest > most * (1.0 + 1e-9));
         let both = |feed: f64| format!("{feed:.0} mm/min ({:.0} in/min)", feed / 25.4);
         let of = if self.name.is_empty() { "most mills".to_string() } else { format!("the {}", self.name) };
-        Some(format!("a feed of {} is faster than {of} can cut, {}: check it before the program is run", both(fastest), both(self.max_feed)))
+        let speed = past(toolpath.fastest_spindle(), self.max_rpm)
+            .map(|rpm| format!("a spindle speed of {rpm:.0} rpm is faster than {of} can turn, {:.0} rpm", self.max_rpm));
+        let feed = past(toolpath.fastest_feed(), self.max_feed)
+            .map(|feed| format!("a feed of {} is faster than {of} can cut, {}", both(feed), both(self.max_feed)));
+        let said: Vec<String> = speed.into_iter().chain(feed).collect();
+        (!said.is_empty()).then(|| format!("{}: check it before the program is run", said.join("; ")))
     }
 }
 
@@ -87,6 +90,16 @@ mod tests {
         let at = of(vec![Move::Linear { to: p, feed: 15_000.0 }]);
         assert_eq!(haas.too_fast(&at), None);
         assert!(generic.too_fast(&at).is_some_and(|why| why.contains("most mills can cut, 12700 mm/min (500 in/min)")));
+        // The spindle: at its top speed nothing, past it a warning, whichever change of it is faster,
+        // and with a feed that is too fast as well, both in one.
+        let turn = |rpm| Move::Spindle { rpm, direction: crate::SpindleDirection::Clockwise };
+        assert_eq!(haas.too_fast(&of(vec![turn(12_000.0), line(100.0), turn(500.0)])), None);
+        let why = haas.too_fast(&of(vec![turn(500.0), turn(15_000.0), line(100.0), turn(900.0)])).unwrap();
+        assert_eq!(why, "a spindle speed of 15000 rpm is faster than the Haas VF-4SS can turn, 12000 rpm: check it before the program is run");
+        let why = generic.too_fast(&of(vec![turn(12_000.0), line(15_000.0)])).unwrap();
+        let (speed, feed) = why.split_once("; ").unwrap();
+        assert_eq!(speed, "a spindle speed of 12000 rpm is faster than most mills can turn, 10000 rpm");
+        assert!(feed.starts_with("a feed of 15000 mm/min") && feed.ends_with(": check it before the program is run"), "{why}");
         // Nothing that cuts: nothing to say.
         assert_eq!(haas.too_fast(&of(vec![Move::Rapid { to: p }, Move::Dwell { seconds: 1.0 }])), None);
         assert_eq!(haas.too_fast(&Toolpath::default()), None);

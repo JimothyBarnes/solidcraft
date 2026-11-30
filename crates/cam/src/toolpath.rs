@@ -312,6 +312,15 @@ impl Toolpath {
         feeds.max_by(f64::total_cmp)
     }
 
+    /// The fastest its spindle is told to turn, rev/min: `None` where it is never started.
+    pub fn fastest_spindle(&self) -> Option<f64> {
+        let speeds = self.moves.iter().filter_map(|m| match *m {
+            Move::Spindle { rpm, .. } => Some(rpm),
+            _ => None,
+        });
+        speeds.max_by(f64::total_cmp)
+    }
+
     /// Every move with the point it starts from.
     pub(crate) fn walk(&self) -> impl Iterator<Item = (Vec3, &Move)> {
         self.moves.iter().scan(self.start, |at, m| {
