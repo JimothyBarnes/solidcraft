@@ -5039,7 +5039,16 @@ fn engrave_follows_a_sketch_and_keeps_only_what_is_typed() {
     let n = numbers(&mut h);
     assert!((n["length"].as_f64().unwrap() - 50.0).abs() < 1e-9 && (n["z"].as_f64().unwrap() + 1.2).abs() < 1e-9, "{n}");
     assert!((n["width"].as_f64().unwrap() - 0.4).abs() < 1e-9 && n["runs"].as_u64() == Some(1), "{n}");
-    assert!(h.widget(tr("manufacture.engrave_note")).is_some() && h.widget(tr("manufacture.engrave_sketch")).is_some());
+    let rows =
+        [("tool", tr("manufacture.face_spindle_speed")), ("geometry", tr("manufacture.engrave_note")), ("heights", tr("manufacture.engrave_depth"))];
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.engrave_width")).is_some() && h.widget(tr("manufacture.face_time")).is_some(), "{tab}");
+    }
+    assert!(h.step(&json!({"click": {"handle": "dialog:form_tab:passes"}})).is_err(), "an engraving has nothing in Passes");
     // Nothing typed: the command is given the sketch's name alone.
     assert_eq!(engrave_form(&mut h).params()["engrave"], json!({"sketch": name}));
     // A depth typed is kept; the speed and feed are the tool's own and are not.
@@ -5080,6 +5089,78 @@ fn engrave_follows_a_sketch_and_keeps_only_what_is_typed() {
     let form = engrave_form(&mut h);
     assert!(form.sketch_name != name && form.sketch == 1);
     assert!((numbers(&mut h)["length"].as_f64().unwrap() - 20.0).abs() < 1e-9);
+}
+
+#[test]
+fn engrave_starts_with_a_tool_made_for_it_and_a_click_on_a_warning_opens_its_tab() {
+    let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
+    h.app.home.open = false;
+    block(&mut h);
+    h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[10, 10], [40, 10]]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    // A drill (T1) is offered, and the chamfer mill (T2) is what it starts with. Each has 40 mm of flutes.
+    add_tool(&mut h, "drill", 6.0);
+    add_tool(&mut h, "chamfer_mill", 10.0);
+    panel_menu(&mut h, "MILLING", "cam.op.engrave");
+    let warnings = |h: &mut Harness| -> Vec<String> {
+        let worked = engrave_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        worked.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+    };
+    assert_eq!((engrave_form(&mut h).tool, warnings(&mut h)), (1, vec![]));
+    let form = engrave_form(&mut h);
+    (form.tool, form.depth, form.typed_depth) = (0, 40.5, true);
+    h.frames(3);
+    let said = warnings(&mut h);
+    assert!(said.len() == 2 && said[0].contains("is a drill, not made to engrave") && said[1].contains("past tool 1's 40 mm of flutes"), "{said:?}");
+    for (text, row) in [(&said[1], "manufacture.engrave_depth"), (&said[0], "manufacture.face_spindle_speed")] {
+        form_tab(&mut h, "geometry");
+        assert_eq!(h.widgets(text).len(), 1);
+        press(&mut h, text);
+        assert!(h.widget(tr(row)).is_some(), "{row}");
+    }
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(1)), "{:?}", h.app.status);
+}
+
+#[test]
+fn engrave_follows_the_sketch_chosen_when_its_own_is_no_longer_there() {
+    // Two sketches on the block's top, 50 and 20 mm long, and an engraving of one that is gone.
+    let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
+    h.app.home.open = false;
+    block(&mut h);
+    for points in [json!([[10, 10], [40, 10], [40, 30]]), json!([[5, 35], [25, 35]])] {
+        h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
+        h.app.run("sketch.line", json!({"points": points})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+    }
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_tool(&mut h, "chamfer_mill", 10.0);
+    panel_menu(&mut h, "MILLING", "cam.op.engrave");
+    let names: Vec<String> = engrave_form(&mut h).sketches().iter().map(|sketch| sketch.name.clone()).collect();
+    assert_eq!(names.len(), 2);
+    press(&mut h, "Create");
+    h.app.run("cam.op.edit", json!({"id": "op-1", "engrave": {"sketch": "Gone"}})).unwrap();
+    // Its form has that name first, then the two there are. Each row is the sketch it says.
+    let mut chosen = Vec::new();
+    for row in [1, 2] {
+        row_menu(&mut h, "Engrave 1 (T1)", "manufacture.edit");
+        h.frames(3);
+        let form = engrave_form(&mut h);
+        assert_eq!((form.sketch_name.as_str(), form.sketch), ("Gone", 0));
+        form.sketch = row;
+        h.frames(3);
+        chosen.push(engrave_form(&mut h).sketch_name.clone());
+        press(&mut h, "Cancel");
+    }
+    assert_eq!(chosen, names);
 }
 
 #[test]

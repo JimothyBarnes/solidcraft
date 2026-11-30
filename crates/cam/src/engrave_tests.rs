@@ -4,6 +4,7 @@ use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
+use crate::warning::testing::{KINDS, of_kind};
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -212,23 +213,16 @@ fn curves_that_do_not_meet_are_runs_of_their_own_each_after_the_nearest() {
 #[test]
 fn what_cannot_be_engraved_is_refused_with_the_reason() {
     let l = [line((0.0, 0.0), (10.0, 0.0))];
-    let drill = {
-        let mut t = engraver();
-        t.kind = ToolKind::Drill;
-        t
-    };
     let cases: Vec<(EngraveOp, Tool, &str)> = vec![
         (EngraveOp::default(), engraver(), "follows a sketch"),
         (EngraveOp { sketch: "  ".into(), ..EngraveOp::default() }, engraver(), "follows a sketch"),
         (EngraveOp { depth: Some(0.0), ..mark() }, engraver(), "the depth must be"),
         (EngraveOp { depth: Some(-0.1), ..mark() }, engraver(), "the depth must be"),
         (EngraveOp { depth: Some(f64::NAN), ..mark() }, engraver(), "the depth must be"),
-        (EngraveOp { depth: Some(6.5), ..mark() }, engraver(), "past tool 7's 6 mm of flutes"),
         (EngraveOp { top: Some(f64::INFINITY), ..mark() }, engraver(), "the surface's height"),
         (EngraveOp { top: Some(5.0), ..mark() }, engraver(), "the retract height (5 mm) must be above the engraved surface (5 mm)"),
         (EngraveOp { rpm: Some(0.0), ..mark() }, engraver(), "rpm must be above 0"),
         (EngraveOp { feed: Some(-1.0), ..mark() }, engraver(), "feed must be above 0"),
-        (mark(), drill, "does not engrave"),
     ];
     for (op, tool, why) in cases {
         let e = op.toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l).unwrap_err().to_string();
@@ -248,6 +242,102 @@ fn what_cannot_be_engraved_is_refused_with_the_reason() {
     (ball.kind, ball.geometry.corner_radius) = (ToolKind::BallEndMill, 3.0);
     assert!(close(mark().width(&ball), 2.0 * (0.2_f64 * 5.8).sqrt()), "{}", mark().width(&ball));
     assert!(mark().toolpath(None, &flat, &placed(), Some("aluminium"), -1.0, &l).is_ok());
+}
+
+/// How wide the groove is in the simulation across the middle of an engraving along X from 0 to 10
+/// on a surface at Z -1, to within a cell of 0.02 mm on each side.
+fn simulated_width(tool: &Tool, d: &Engraved) -> f64 {
+    let stock = Bounds { min: p(-5.0, -5.0, -12.0), max: p(15.0, 5.0, -1.0) };
+    let mut sim = crate::sim::Simulation::new(stock, 0.02, 0.01).unwrap();
+    sim.cut(0, &d.toolpath, tool).unwrap();
+    let f = &sim.stock;
+    let i = ((5.0 - f.x) / f.dx) as usize;
+    (0..f.ny).filter(|&j| f.at(i, j).is_some_and(|z| z < -1.0 - 1e-6)).count() as f64 * f.dy
+}
+
+#[test]
+fn the_groove_is_as_wide_as_the_simulation_finds_it() {
+    // 0.2 deep: a flat end mill of 6 as wide as it is, a ball its chord, and a bull nose with a corner of 1
+    // 4 across its flat and 0.6 more on each side: 5.2.
+    let l = [line((0.0, 0.0), (10.0, 0.0))];
+    let mut wrong = Vec::new();
+    for (kind, corner, by_hand) in
+        [(ToolKind::FlatEndMill, 0.0, 6.0), (ToolKind::BallEndMill, 3.0, 2.0 * (0.2_f64 * 5.8).sqrt()), (ToolKind::BullNoseEndMill, 1.0, 5.2)]
+    {
+        let mut tool = engraver();
+        (tool.kind, tool.geometry.tip_angle, tool.geometry.tip_diameter, tool.geometry.corner_radius) = (kind, 0.0, 0.0, corner);
+        tool.validate().unwrap();
+        let d = mark().toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l).unwrap();
+        let found = simulated_width(&tool, &d);
+        assert!((found - by_hand).abs() <= 0.05, "{kind:?}: {found} in the simulation, {by_hand} by hand");
+        if !close(d.width, by_hand) {
+            wrong.push(format!("{kind:?}: {}, not {by_hand}", d.width));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn any_tool_engraves_the_same_curves_and_one_not_made_to_is_warned_of() {
+    let l = [line((0.0, 0.0), (10.0, 0.0)), line((10.0, 0.0), (10.0, 5.0))];
+    let usual = places(&engraved(&mark(), &l).unwrap().toolpath);
+    let flat = {
+        let mut t = engraver();
+        (t.kind, t.geometry.tip_angle, t.geometry.tip_diameter) = (ToolKind::FlatEndMill, 0.0, 0.0);
+        t
+    };
+    let mut seen = 0;
+    for kind in KINDS {
+        let tool = of_kind(&flat, kind);
+        let d = mark().toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l).unwrap();
+        assert_eq!(places(&d.toolpath), usual, "{kind:?}");
+        let texts: Vec<&str> = d.warnings.iter().map(|warning| warning.text.as_str()).collect();
+        assert!(d.warnings.iter().all(|warning| warning.about == About::Tool), "{kind:?}: {:?}", d.warnings);
+        let not_made = texts.iter().filter(|text| text.contains("not made to engrave")).count();
+        assert_eq!(not_made, usize::from(!ENGRAVING_TOOLS.contains(&kind)), "{kind:?}: {texts:?}");
+        // A tap's own feed is for tapping, unless the engraving has one.
+        let tapping = texts.iter().filter(|text| text.contains("give the operation a feed")).count();
+        assert_eq!((tapping, texts.len()), (usize::from(kind == ToolKind::Tap), not_made + tapping), "{kind:?}: {texts:?}");
+        let fed = EngraveOp { feed: Some(300.0), ..mark() };
+        let fed = fed.toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l).unwrap();
+        assert_eq!(fed.warnings.len(), not_made, "{kind:?}: {:?}", fed.warnings);
+        // Where the simulation can show it, the groove is as wide there as is said.
+        if crate::sim::Simulation::cuts_with(&tool).is_ok() {
+            let along = mark().toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l[..1]).unwrap();
+            let found = simulated_width(&tool, &along);
+            assert!((found - along.width).abs() <= 0.05, "{kind:?}: {found} in the simulation, {} said", along.width);
+            seen += 1;
+        } else {
+            assert!(texts.iter().any(|text| text.contains("The simulation can't show what it cuts")), "{kind:?}: {texts:?}");
+        }
+    }
+    assert_eq!(seen, 9, "the five that cut under themselves or a thread are not shown");
+}
+
+#[test]
+fn an_engraving_past_the_flutes_is_cut_as_it_is_and_warned_of() {
+    // 6.5 deep with 6 mm of flutes: the path is a longer tool's. Nothing cuts the top half millimetre
+    // as the tool goes along, and in the simulation what is above the flutes goes into it, however
+    // narrow. A shank of 10 on the 6 mm tool hits the part as it goes up as well.
+    let l = [line((0.0, 0.0), (10.0, 0.0))];
+    let deep = EngraveOp { depth: Some(6.5), ..mark() };
+    let with = |flutes: f64, shank: f64| {
+        let mut t = engraver();
+        (t.geometry.flute_length, t.geometry.shank_diameter) = (flutes, shank);
+        let d = deep.toolpath(None, &t, &placed(), Some("aluminium"), -1.0, &l).unwrap();
+        let stock = Bounds { min: p(-8.0, -8.0, -12.0), max: p(18.0, 8.0, -1.0) };
+        let hits = crate::sim::Simulation::new(stock, 0.1, 0.01).unwrap().cut(0, &d.toolpath, &t).unwrap().body_hits;
+        (d, hits)
+    };
+    let (long, short, wide) = (with(10.0, 6.0), with(6.0, 6.0), with(6.0, 10.0));
+    assert!(long.0.warnings.is_empty() && long.0.toolpath == short.0.toolpath && long.0.toolpath == wide.0.toolpath);
+    for d in [&short.0, &wide.0] {
+        let [past] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+        assert!(past.about == About::Depth && past.text.contains("the engraving is 6.5 mm deep, past tool 7's 6 mm of flutes"), "{past:?}");
+    }
+    assert!(long.1 == 0 && short.1 > 0 && wide.1 > short.1, "{} {} {}", long.1, short.1, wide.1);
+    let just = EngraveOp { depth: Some(6.0), ..mark() };
+    assert!(engraved(&just, &l).unwrap().warnings.is_empty());
 }
 
 #[test]

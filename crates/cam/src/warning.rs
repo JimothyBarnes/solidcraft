@@ -14,7 +14,7 @@ pub enum About {
     Setup,
     /// How deep or how far apart its passes are.
     Passes,
-    /// How deep its holes are.
+    /// How deep it goes: its holes, or an engraving.
     Depth,
     /// That nothing holds the part once it is cut free.
     Holding,

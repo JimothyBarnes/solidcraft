@@ -7,12 +7,15 @@ use solidcraft_engine::cmd::{FoundSketch, OperationPreview, ToolChoice, manufact
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_ui_text::tr;
 
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     Edited, SetupChoice, Worked, kept_operation, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed, window_words,
 };
 use crate::SolveApp;
 use crate::ui_kit;
 
+/// Its name among the forms whose open tab is kept.
+const TAB_OF: &str = "engrave";
 /// How deep an engraving goes when no depth is typed, mm (the engine's own default, shown in
 /// the field).
 const DEPTH: f64 = 0.2;
@@ -25,8 +28,10 @@ pub(crate) struct EngraveForm {
     pub tool: usize,
     /// The sketches the setup can engrave: those that face the tool and have drawn curves.
     sketches: Worked<Vec<FoundSketch>>,
-    /// Which of them, and its name: the name is what the engraving keeps, so a sketch that is
-    /// no longer offered (one being changed that was renamed or turned away) is still said.
+    /// The names the row offers, as it last did: theirs, after one kept that is not among them.
+    offered: Vec<String>,
+    /// Which of those it is, and its name: the name is what the engraving keeps, so a sketch that
+    /// is no longer there (one being changed that was renamed or turned away) is still said.
     pub sketch: usize,
     pub sketch_name: String,
     /// The choice as the name last left it: another one since is the row's own.
@@ -69,12 +74,15 @@ impl EngraveForm {
         let (setups, setup) = setups(app);
         // 0.008 in.
         let (depth, typed_depth) = super::starting(&crate::manufacture_workspace::units(app), DEPTH, 0.2032);
+        let tools = manufacture_tools(&app.session.doc, "engrave");
+        let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
         EngraveForm {
             setups,
-            tools: manufacture_tools(&app.session.doc, "engrave"),
+            tools,
             setup,
-            tool: 0,
+            tool,
             sketches: Worked::new(),
+            offered: Vec::new(),
             sketch: 0,
             sketch_name: String::new(),
             left_at: 0,
@@ -157,20 +165,23 @@ impl EngraveForm {
         self.depth = self.depth.max(0.0);
         let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
         self.sketches.refresh(app, &json!(setup), || manufacture_sketches(&app.session, &setup));
-        // The row's own choice names the sketch; else the name says which row it is, and with
-        // no name yet the first sketch is the one.
-        let found: Vec<String> = self.sketches().iter().map(|sketch| sketch.name.clone()).collect();
+        // The row's own choice names the sketch, by the names it showed; else the name says which
+        // row it is, and with no name yet the first sketch is the one.
+        let mut names: Vec<String> = self.sketches().iter().map(|sketch| sketch.name.clone()).collect();
         if self.sketch != self.left_at {
-            if let Some(name) = found.get(self.sketch) {
+            if let Some(name) = self.offered.get(self.sketch).or(names.get(self.sketch)) {
                 self.sketch_name = name.clone();
             }
         } else if self.sketch_name.is_empty()
-            && let Some(first) = found.first()
+            && let Some(first) = names.first()
         {
             self.sketch_name = first.clone();
         }
-        self.sketch = found.iter().position(|name| *name == self.sketch_name).unwrap_or(0);
-        self.left_at = self.sketch;
+        if !self.sketch_name.is_empty() && !names.contains(&self.sketch_name) {
+            names.insert(0, self.sketch_name.clone());
+        }
+        self.sketch = names.iter().position(|name| *name == self.sketch_name).unwrap_or(0);
+        (self.left_at, self.offered) = (self.sketch, names);
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
@@ -216,18 +227,19 @@ impl EngraveForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<EngraveForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
         self.refresh(app);
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         let tool_labels: Vec<String> = self.tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
-        // The sketches found; and one being changed that is not among them, by its name alone.
-        let mut sketch_labels: Vec<String> = self.sketches().iter().map(|sketch| sketch.name.clone()).collect();
-        if !self.sketch_name.is_empty() && !sketch_labels.contains(&self.sketch_name) {
-            sketch_labels.insert(0, self.sketch_name.clone());
-        }
-        let sketch_labels: Vec<&str> = sketch_labels.iter().map(String::as_str).collect();
+        let offered = self.offered.clone();
+        let sketch_labels: Vec<&str> = offered.iter().map(String::as_str).collect();
         let missing = self.missing();
         let ready = missing.is_none() && self.worked.result.is_ok();
         let number = |key: &str| self.worked.get().and_then(|(_, preview)| preview.numbers.get(key)?.as_f64());
@@ -241,11 +253,16 @@ impl EngraveForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // What to check, said below the rows whichever tab is open, and the tabs it is in. (An
+        // engraving has nothing to choose of its passes.)
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let tabs = [Tab::Tool, Tab::Geometry, Tab::Heights].map(|tab| (tab, form_tabs::warned(&warnings, tab)));
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_engrave");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_engrave"), "cam_engrave", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -257,46 +274,60 @@ impl EngraveForm {
                     }
                     return;
                 }
-                // An operation stays in its setup: the row is a choice only for a new one.
-                match (&self.editing, setup_labels.first()) {
-                    (Some(_), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_engrave_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    _ => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_engrave_setup", &mut self.setup, &setup_labels);
+                    Tab::Geometry => {
+                        // An operation stays in its setup: the row is a choice only for a new one.
+                        helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
+                            (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
+                            _ => ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_engrave_setup", &mut self.setup, &setup_labels),
+                        });
+                        helped(ui, "manufacture.help_engrave_sketch", |ui| {
+                            let label = tr("manufacture.engrave_sketch");
+                            ui_kit::choice_row(ui, label, "manufacture_engrave_sketch", &mut self.sketch, &sketch_labels)
+                        });
+                        said(ui, tr("manufacture.engrave_note"));
                     }
-                }
-                ui_kit::choice_row(ui, tr("manufacture.engrave_sketch"), "manufacture_engrave_sketch", &mut self.sketch, &sketch_labels);
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_engrave_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                if ui_kit::row(ui, tr("manufacture.engrave_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals)).changed() {
-                    self.typed_depth = true;
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::warned(ui, &self.worked);
-                if let Some(length) = &length {
-                    ui_kit::value_row(ui, tr("manufacture.engrave_length"), length);
-                }
-                if let Some(width) = &width {
-                    ui_kit::value_row(ui, tr("manufacture.engrave_width"), width);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_engrave_engine_note"));
-                }
-                ui_kit::text(ui, tr("manufacture.engrave_note"), ui_kit::Text::Note("manufacture_engrave_note"));
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_engrave_preview_note"));
-                }
-                refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                    Tab::Heights => {
+                        self.typed_depth |= helped(ui, "manufacture.help_engrave_depth", |ui| {
+                            ui_kit::row(ui, tr("manufacture.engrave_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
+                        })
+                        .changed();
+                        self.heights.rows(ui, units, decimals);
+                    }
+                    Tab::Passes | Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
+                    }
+                    if let Some(length) = &length {
+                        ui_kit::value_row(ui, tr("manufacture.engrave_length"), length);
+                    }
+                    if let Some(width) = &width {
+                        ui_kit::value_row(ui, tr("manufacture.engrave_width"), width);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_engrave_preview_note"));
+                    }
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "chamfer_mill";
             super::new_tool_for(app, super::Dialog::Engrave(self), kind);
