@@ -357,16 +357,18 @@ impl ChamferForm {
         let asked = self.openings.asked.as_ref();
         let (same, setup) = (before.as_ref() == asked, before.as_ref().map(|a| &a["setup"]) == asked.map(|a| &a["setup"]));
         // The same numbers as before others that nothing can be found for, such as no width.
-        let again = same && self.openings.rims == rims;
+        if same && self.openings.rims == rims {
+            return;
+        }
         let seen = &self.openings.seen;
-        let now = asked.filter(|_| setup && !again).and_then(|asked| manufacture_rims_with(&app.session, asked, seen).ok());
+        let now = asked.filter(|_| setup && !same).and_then(|asked| manufacture_rims_with(&app.session, asked, seen).ok());
         self.openings.rims.clone_from(&rims);
         let kept = now.is_some();
         match now {
             Some(now) => self.openings.follow(&rims, now),
             None => {
                 self.openings.start(&rims);
-                self.found_changed = same;
+                self.found_changed = setup;
             }
         }
         // A chamfer being changed keeps the edges it has.

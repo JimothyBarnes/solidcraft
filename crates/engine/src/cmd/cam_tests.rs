@@ -2097,11 +2097,12 @@ fn a_chamfer_goes_round_the_parts_top_edge_and_the_simulation_takes_it_as_meant(
     assert!(ops.len() == 3 && ops.iter().all(|op| op["skipped"].is_null() && op["gouges"] == 0), "{ops:?}");
     let taken = ops[2]["removed"].as_f64().unwrap();
     assert!((taken - 25.0).abs() < 8.0, "{taken} mm3 by the chamfer");
-    // It posts with its tool, and Chamfer's form is offered that tool and no other.
+    // It posts with its tool. Chamfer's form starts with that tool and is offered the drill, whose
+    // point is a cone too (decision 0052 of the CAM work), and not the end mill.
     let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
     assert!(posted["text"].as_str().unwrap().contains("T6 M6"), "{posted}");
-    let offered: Vec<u32> = crate::cmd::manufacture_tools(&s.doc, "chamfer").iter().map(|t| t.number).collect();
-    assert_eq!(offered, vec![6]);
+    let offered: Vec<(u32, bool)> = crate::cmd::manufacture_tools(&s.doc, "chamfer").iter().map(|t| (t.number, t.starts)).collect();
+    assert_eq!(offered, vec![(3, false), (6, true)]);
     // The same toolpath made by hand has no such meaning: every move along the wall cuts into
     // the part.
     let by_hand = t["toolpath"].clone();
