@@ -28,7 +28,7 @@ use solidcraft_ui_text::{tr, tr_label};
 use crate::SolveApp;
 use crate::ui_kit;
 
-use form_tabs::{helped, helped_row};
+use form_tabs::{FORM_CARDS, helped, helped_row};
 
 pub(crate) use form_tabs::Tab;
 
@@ -440,11 +440,12 @@ fn speed_and_feed(
     (speed, typed)
 }
 
-/// Under an operation's feeds, what to check where it is faster than the setup's machine can cut
-/// (decision 0049 of the CAM work).
-fn too_fast(ui: &mut egui::Ui, worked: &Worked<OperationPreview>) {
-    if let Some(warning) = worked.get().and_then(|(_, preview)| preview.too_fast.as_deref()) {
-        ui_kit::status_line(ui, warning, ui_kit::StatusTone::Warning);
+/// Under the feeds of a form without tabs, what to check before its operation is run (decision
+/// 0052 of the CAM work).
+fn warned(ui: &mut egui::Ui, worked: &Worked<OperationPreview>) {
+    for warning in worked.get().map(|(_, preview)| preview.warnings.as_slice()).unwrap_or_default() {
+        let text = in_units(ui, &warning.text);
+        ui_kit::status_line(ui, &text, ui_kit::StatusTone::Warning);
     }
 }
 
@@ -1554,6 +1555,9 @@ impl SetupForm {
     }
 }
 
+/// Where the tab Face had open last is kept.
+const FACE_TAB: &str = "face";
+
 /// Face: the stock's top down to the part.
 pub(crate) struct FaceForm {
     setups: Vec<SetupChoice>,
@@ -1617,16 +1621,17 @@ impl FaceForm {
         }
     }
 
-    /// For the setup the viewport draws and the first tool that can face.
+    /// For the setup the viewport draws and the first tool made to face, or the first there is.
     pub fn new(app: &SolveApp) -> FaceForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "face");
-        let stepover = tools.first().map_or(0.0, |t| 0.7 * t.diameter);
+        let tool = tools.iter().position(|t| t.starts).unwrap_or(0);
+        let stepover = tools.get(tool).map_or(0.0, |t| 0.7 * t.diameter);
         FaceForm {
             setups,
             tools,
             setup,
-            tool: 0,
+            tool,
             pattern: 0,
             stepover,
             typed_stepover: false,
@@ -1751,6 +1756,11 @@ impl FaceForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<FaceForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(FACE_TAB).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
         self.refresh(app);
@@ -1761,6 +1771,8 @@ impl FaceForm {
         let missing = self.missing();
         let ready = missing.is_none() && self.worked.result.is_ok();
         let time = self.worked.get().map(|(_, preview)| minutes_seconds(preview.cut_minutes));
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let tabs = [Tab::Tool, Tab::Geometry, Tab::Heights, Tab::Passes].map(|tab| (tab, form_tabs::warned(&warnings, tab)));
         // The setup picked is the one the viewport draws, so the facing is seen on its own stock.
         if self.drawn_setup != Some(self.setup)
             && let Some(picked) = self.setups.get(self.setup)
@@ -1773,6 +1785,7 @@ impl FaceForm {
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_face"), "cam_face", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -1784,44 +1797,60 @@ impl FaceForm {
                     }
                     return;
                 }
-                // An operation stays in its setup: the row is a choice only for a new one.
-                match (&self.editing, setup_labels.first()) {
-                    (Some(_), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_face_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        let flutes = Some(flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    _ => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_face_setup", &mut self.setup, &setup_labels);
+                    Tab::Geometry => {
+                        // An operation stays in its setup: the row is a choice only for a new one.
+                        helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
+                            (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
+                            _ => ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_face_setup", &mut self.setup, &setup_labels),
+                        });
+                        form_tabs::said(ui, tr("manufacture.face_note"));
                     }
-                }
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_face_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                ui_kit::choice_row(ui, tr_label("Pattern"), "manufacture_face_pattern", &mut self.pattern, &patterns);
-                if ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals)).changed() {
-                    self.typed_stepover = true;
-                }
-                ui_kit::checkbox(ui, tr("manufacture.face_multiple"), &mut self.multiple_depths);
-                if self.multiple_depths {
-                    ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals));
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                too_fast(ui, &self.worked);
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_face_engine_note"));
-                }
-                ui_kit::text(ui, tr("manufacture.face_note"), ui_kit::Text::Note("manufacture_face_note"));
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_face_preview_note"));
-                }
-                refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_face_pattern", |ui| {
+                            ui_kit::choice_row(ui, tr_label("Pattern"), "manufacture_face_pattern", &mut self.pattern, &patterns)
+                        });
+                        self.typed_stepover |= helped(ui, "manufacture.help_face_stepover", |ui| {
+                            ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
+                        })
+                        .changed();
+                        let multiple = ui_kit::checkbox(ui, tr("manufacture.face_multiple"), &mut self.multiple_depths);
+                        ui_kit::BackingTooltipExt::backing_on_hover_text(multiple, tr("manufacture.help_face_multiple"));
+                        if self.multiple_depths {
+                            helped(ui, "manufacture.help_stepdown", |ui| {
+                                ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
+                            });
+                        }
+                    }
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = in_units(ui, note);
+                        form_tabs::said(ui, &note);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_face_preview_note"));
+                    }
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(FACE_TAB, tab);
         if new_tool {
             let kind = "face_mill";
             new_tool_for(app, Dialog::Face(self), kind);
@@ -2064,8 +2093,8 @@ impl DrillForm {
     /// reamed is not the model's to say.
     fn fitting_tool(&self, diameter: f64) -> usize {
         // Of the tools made for it, when there are any: the others are there to be picked.
-        let made_for_it = self.tools.iter().any(|tool| tool.starts_holes);
-        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams && (tool.starts_holes || !made_for_it));
+        let made_for_it = self.tools.iter().any(|tool| tool.starts);
+        let drills = || self.tools.iter().enumerate().filter(|(_, tool)| tool.pitch.is_none() && !tool.reams && (tool.starts || !made_for_it));
         let fits = drills().filter(|(_, tool)| tool.diameter <= diameter + 1e-6).max_by(wider);
         fits.or(drills().min_by(narrower)).map_or(0, |(at, _)| at)
     }
@@ -2433,13 +2462,13 @@ impl DrillForm {
                     let pitch = format!("{} {unit}/rev", length_number(tap.unwrap_or(0.0), units, decimals));
                     ui_kit::value_row(ui, tr("manufacture.feed_per_rev"), &pitch);
                     ui_kit::text(ui, tr("manufacture.drill_tap_feed"), ui_kit::Text::Note("manufacture_drill_tap_feed"));
-                    too_fast(ui, &self.worked);
+                    warned(ui, &self.worked);
                 } else {
                     self.heights.show(ui, units, decimals);
                     let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), None, units);
                     self.typed_rpm |= rpm;
                     self.typed_feed |= feed;
-                    too_fast(ui, &self.worked);
+                    warned(ui, &self.worked);
                 }
                 if let Some(time) = &time {
                     ui_kit::value_row(ui, tr("manufacture.face_time"), time);

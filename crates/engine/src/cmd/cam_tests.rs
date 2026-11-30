@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::Session;
+use crate::cmd::About;
 
 fn tool(number: u32) -> Value {
     json!({
@@ -388,8 +389,7 @@ fn a_facing_operation_takes_the_stock_top_down_to_the_part() {
     );
     let deeper = run(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
     assert_eq!(deeper["numbers"]["levels"], json!([-1.0, -2.0]));
-    // A tool that can't face is refused when the operation is added; no stock on top when its toolpath is asked for.
-    assert!(refused(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 3})).contains("does not face"));
+    // No stock on top is refused when its toolpath is asked for.
     assert!(refused(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 4, "face": {"angle": 45}})).contains("face"));
     run(
         &mut s,
@@ -473,9 +473,10 @@ fn forms_are_offered_the_posts_and_the_tools_that_can_do_the_work() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
     let numbers = |s: &Session, operation: &str| crate::cmd::manufacture_tools(&s.doc, operation).iter().map(|t| t.number).collect::<Vec<_>>();
-    // Tool 3 is a drill, tool 4 a flat end mill: the mill faces, both drill (a flat end mill plunges).
-    assert_eq!((numbers(&s, "face"), numbers(&s, "drill"), numbers(&s, "any")), (vec![4], vec![3, 4], vec![3, 4]));
-    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "face")[0].diameter, 20.0);
+    // Tool 3 is a drill, tool 4 a flat end mill: both face and both drill. The mill is the one made to face.
+    assert_eq!((numbers(&s, "face"), numbers(&s, "drill"), numbers(&s, "any")), (vec![3, 4], vec![3, 4], vec![3, 4]));
+    let faces = crate::cmd::manufacture_tools(&s.doc, "face");
+    assert_eq!((faces[1].diameter, faces[0].starts, faces[1].starts), (20.0, false, true));
     assert!(crate::cmd::manufacture_tools(&Session::default().doc, "face").is_empty());
 }
 
@@ -513,7 +514,6 @@ fn a_form_previews_an_operation_before_it_is_made() {
     for (command, params, expect) in [
         ("cam.op.face", json!({"setup": "setup-9", "tool": 4}), "the design has no setup 'setup-9'"),
         ("cam.op.face", json!({"setup": "setup-1", "tool": 9}), "the design has no tool 9"),
-        ("cam.op.face", json!({"setup": "setup-1", "tool": 3}), "does not face"),
         ("cam.op.face", json!({"setup": "setup-1", "tool": 4, "face": {"stepover": 0}}), "the stepover must be at least"),
         ("cam.op.face", json!({"setup": "setup-1", "tool": 4, "face": {"rpm": 1e300}}), "rpm must be above 0"),
         ("cam.op.face", json!({"setup": 5}), "parameters:"),
@@ -602,9 +602,9 @@ fn a_feed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere()
     let face = |feed: f64| json!({"setup": "setup-1", "tool": 4, "face": {"rpm": 10000, "feed": feed}});
     let preview = |s: &Session, feed: f64| crate::cmd::manufacture_preview(s, "cam.op.face", &face(feed)).unwrap();
     // 833 in/min, 21 158.2 mm/min, is as fast as it cuts.
-    assert_eq!(preview(&s, 21_158.2).too_fast, None);
+    assert_eq!(preview(&s, 21_158.2).warnings, vec![]);
     let fast = preview(&s, 1e6);
-    let warning = fast.too_fast.unwrap();
+    let warning = fast.warnings[0].text.clone();
     assert!(warning.contains("1000000 mm/min (39370 in/min)") && warning.contains("the Haas VF-4SS can cut"), "{warning}");
     assert!(!fast.notes.contains(&warning), "it is said once: {:?}", fast.notes);
     let id = run(&mut s, "cam.op.face", face(1e6))["id"].clone();
@@ -637,6 +637,44 @@ fn a_feed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere()
 }
 
 #[test]
+fn a_tool_not_made_to_face_and_a_level_past_its_flutes_are_warned_of_everywhere_and_refused_nowhere() {
+    let mut s = drilling();
+    let mut mill = mill20();
+    mill["geometry"]["flute_length"] = json!(5.0);
+    run(&mut s, "cam.tool.create", json!({"tool": mill}));
+    // Every tool is there to pick, and a form starts with one made to face.
+    let tools = crate::cmd::manufacture_tools(&s.doc, "face");
+    assert_eq!(tools.iter().map(|tool| (tool.number, tool.starts)).collect::<Vec<_>>(), [(3, false), (4, true)]);
+    run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 4, "face": {"rpm": 2000, "feed": 500}}));
+    let preview = |s: &Session, tool: u32, bottom: f64| {
+        let params = json!({"setup": "setup-1", "tool": tool, "face": {"rpm": 2000, "feed": 500, "bottom": bottom}});
+        crate::cmd::manufacture_preview(s, "cam.op.face", &params).unwrap()
+    };
+    let about = |preview: &crate::cmd::OperationPreview| preview.warnings.iter().map(|warning| warning.about).collect::<Vec<_>>();
+    // In the form, each once, and what it is about.
+    let drill = preview(&s, 3, -1.0);
+    assert!(about(&drill).first() == Some(&About::Tool) && drill.warnings[0].text.contains("is a drill, not made to face"), "{:?}", drill.warnings);
+    let deep = preview(&s, 4, -8.0);
+    assert!(about(&deep) == [About::Passes] && deep.warnings[0].text.contains("past tool 4's 5 mm of flutes"), "{:?}", deep.warnings);
+    assert!(deep.notes.iter().chain(&drill.notes).all(|note| !note.contains("flutes") && !note.contains("not made")));
+    // In the toolpath, the program and the sheet, which are made as they were asked for.
+    for (change, words) in [
+        (json!({"tool": 3, "face": {"rpm": 2000, "feed": 500}}), "is a drill, not made to face"),
+        (json!({"tool": 4, "face": {"rpm": 2000, "feed": 500, "bottom": -8}}), "past tool 4's 5 mm of flutes"),
+    ] {
+        let mut params = change.clone();
+        params["id"] = json!("op-1");
+        run(&mut s, "cam.op.edit", params);
+        let said = |value: &Value| value["notes"].to_string().matches(words).count();
+        assert_eq!(said(&run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))), 1, "{words}");
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        assert_eq!(said(&posted), 1, "{words}: {}", posted["notes"]);
+        assert!(posted["text"].as_str().unwrap().contains(&format!("T{}", change["tool"])));
+        assert_eq!(said(&run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))), 1, "{words}");
+    }
+}
+
+#[test]
 fn a_spindle_speed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
@@ -644,9 +682,9 @@ fn a_spindle_speed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_
     let face = |rpm: f64, feed: f64| json!({"setup": "setup-1", "tool": 4, "face": {"rpm": rpm, "feed": feed}});
     let preview = |s: &Session, rpm: f64, feed: f64| crate::cmd::manufacture_preview(s, "cam.op.face", &face(rpm, feed)).unwrap();
     // 12 000 rev/min is its top speed. (Past 200 000 there is no operation, on any machine.)
-    assert_eq!(preview(&s, 12_000.0, 600.0).too_fast, None);
+    assert_eq!(preview(&s, 12_000.0, 600.0).warnings, vec![]);
     let fast = preview(&s, 150_000.0, 600.0);
-    let warning = fast.too_fast.unwrap_or_default();
+    let warning = fast.warnings[0].text.clone();
     assert!(warning.contains("150000 rpm") && warning.contains("the Haas VF-4SS") && warning.contains("12000"), "{warning:?}");
     assert!(!fast.notes.contains(&warning), "it is said once: {:?}", fast.notes);
     let id = run(&mut s, "cam.op.face", face(150_000.0, 600.0))["id"].clone();
@@ -658,7 +696,7 @@ fn a_spindle_speed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_
     assert!(posted["text"].as_str().unwrap().contains("S150000"), "the speed is not lowered: {}", posted["text"]);
     assert!(run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string().contains("150000 rpm"));
     // With a feed that is too fast as well, both are said.
-    let both = preview(&s, 150_000.0, 1e6).too_fast.unwrap();
+    let both = preview(&s, 150_000.0, 1e6).warnings[0].text.clone();
     assert!(both.contains("150000 rpm") && both.contains("1000000 mm/min (39370 in/min)"), "{both}");
     // On another machine, that machine's: 11 000 is past the generic mill's 10 000.
     run(&mut s, "cam.op.edit", json!({"id": id, "face": {"rpm": 11_000, "feed": 600}}));
@@ -780,7 +818,9 @@ fn a_setup_that_lists_no_bodies_says_which_it_machines_once_in_each_place() {
             all.push((op.to_string(), count(&run(s, "cam.op.toolpath", json!({"id": op}))["notes"])));
         }
         let face = json!({"setup": "setup-1", "tool": 3, "face": {"rpm": 5000, "feed": 500}});
-        all.push(("preview".into(), count(&json!(crate::cmd::manufacture_preview(s, "cam.op.face", &face).unwrap().notes))));
+        let preview = crate::cmd::manufacture_preview(s, "cam.op.face", &face).unwrap();
+        let warnings = preview.warnings.iter().map(|warning| warning.text.clone()).collect::<Vec<_>>();
+        all.push(("preview".into(), count(&json!([warnings, preview.notes]))));
         all.push(("simulation".into(), count(&run(s, "cam.simulate", json!({"setup": "setup-1"}))["notes"])));
         all.push(("sheet".into(), count(&run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"])));
         all.push(("post".into(), count(&run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["notes"])));
@@ -1012,7 +1052,6 @@ fn an_operation_is_edited_in_place_and_keeps_its_kind() {
         (json!({"id": "op-1", "drill": three_holes()}), "operation op-1 is a facing: it takes `face`, not `drill`"),
         (json!({"id": "op-2", "face": {}}), "operation op-2 is a drill operation: it takes `drill`, not `face`"),
         (json!({"id": "op-2", "toolpath": bracket()}), "it takes `drill`, not `toolpath`"),
-        (json!({"id": "op-1", "tool": 3}), "does not face"),
         (json!({"id": "op-1", "tool": 9}), "tool 9"),
         (json!({"id": "op-1", "face": {"stepover": -1}}), "stepover"),
         (json!({"id": "op-9", "name": "x"}), "no operation 'op-9'"),

@@ -13,6 +13,7 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, Warning};
 use crate::{Error, Result};
 
 /// The most passes one level may take.
@@ -83,12 +84,17 @@ pub struct Faced {
     pub passes: Vec<f64>,
     /// The stepover used, mm.
     pub stepover: f64,
+    /// What to check before it is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed, a thin chip).
     pub notes: Vec<String>,
 }
 
+/// The tools made to face. Any other may, with a warning (decision 0052 of the CAM work).
+pub const FACING_TOOLS: [ToolKind; 3] = [ToolKind::FaceMill, ToolKind::FlatEndMill, ToolKind::BullNoseEndMill];
+
 impl FaceOp {
-    /// Checks the parameters and that `tool` can face.
+    /// Checks the parameters, with `tool` to face with.
     pub fn validate(&self, tool: &Tool) -> Result<()> {
         let bad = |m: String| Err(Error::BadValue(m));
         let finite = |v: f64| v.abs() <= MAX_COORDINATE;
@@ -116,10 +122,7 @@ impl FaceOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        match tool.kind {
-            ToolKind::FaceMill | ToolKind::FlatEndMill | ToolKind::BullNoseEndMill => Ok(()),
-            other => bad(format!("tool {} ({other:?}) does not face: use a face mill, flat end mill or bull-nose end mill", tool.number)),
-        }
+        Ok(())
     }
 
     /// The toolpath from `start` (where the tool is; `None` for beside the stock at the clearance
@@ -148,12 +151,6 @@ impl FaceOp {
         let count = count as usize;
         let per_level = depth / count as f64;
         let g = tool.geometry;
-        if per_level > g.flute_length + 1e-9 {
-            return bad(format!(
-                "each level is {per_level} mm deep, past tool {}'s {} mm of flutes: give the operation a stepdown",
-                tool.number, g.flute_length
-            ));
-        }
         let levels: Vec<f64> = (1..=count).map(|k| if k == count { bottom } else { top - per_level * k as f64 }).collect();
         // Passes: the first and last overlap the stock's edges by the stepover, the rest evenly
         // between; a tool as wide as the stock's width allows cuts one pass down the middle.
@@ -172,6 +169,17 @@ impl FaceOp {
             let gaps = gaps as usize;
             (0..=gaps).map(|k| if k == gaps { last } else { first - (first - last) * k as f64 / gaps as f64 }).collect()
         };
+        // One pass meets no other: the stock's edges are as far out as it has to reach.
+        let apart = match passes.as_slice() {
+            [first, second, ..] => first - second,
+            _ => y_hi - y_lo,
+        };
+        let warnings = [
+            warning::not_made(tool, &FACING_TOOLS, "face"),
+            warning::tapping_feed(tool, self.feed),
+            warning::past_flutes(tool, per_level),
+            warning::ridges(tool, apart, depth),
+        ];
         let clear = self.clear.unwrap_or(DEFAULT_FACE_CLEAR);
         let (x_in, x_out) = (stock.min.x - radius - clear, stock.max.x + radius + clear);
         let first_y = passes.first().copied().unwrap_or(0.5 * (y_lo + y_hi));
@@ -215,7 +223,17 @@ impl FaceOp {
         moves.push(Move::SpindleStop);
         let toolpath = Toolpath { start: start.unwrap_or(at(x_in, first_y, clearance)), moves };
         toolpath.validate()?;
-        Ok(Faced { toolpath, rpm: f.rpm, feed: f.feed, plunge_feed: f.plunge_feed, levels, passes, stepover, notes: f.notes })
+        Ok(Faced {
+            toolpath,
+            rpm: f.rpm,
+            feed: f.feed,
+            plunge_feed: f.plunge_feed,
+            levels,
+            passes,
+            stepover,
+            warnings: warnings.into_iter().flatten().collect(),
+            notes: f.notes,
+        })
     }
 }
 

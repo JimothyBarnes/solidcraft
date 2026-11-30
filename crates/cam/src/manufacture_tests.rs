@@ -131,14 +131,6 @@ fn hostile_data_is_refused_with_a_reason() {
         ("material name", Box::new(|d| d.setups[0].material = Some(String::new()))),
         ("material name", Box::new(|d| d.setups[0].material = Some("a\nb".into()))),
         (
-            "does not face",
-            Box::new(|d| {
-                d.tools[0].kind = crate::tool::ToolKind::BallEndMill;
-                d.tools[0].geometry.corner_radius = 0.5 * d.tools[0].geometry.diameter;
-                d.setups[0].operations[0].operation = OperationKind::Face { face: FaceOp::default() };
-            }),
-        ),
-        (
             "stepover",
             Box::new(|d| d.setups[0].operations[0].operation = OperationKind::Face { face: FaceOp { stepover: Some(7.0), ..FaceOp::default() } }),
         ),
@@ -197,6 +189,15 @@ fn a_drill_operation_and_a_stock_material_save_and_read_back() {
     // Data written before setups had a material still reads, with none.
     let older = json.replace("\"material\": \"aluminium\",", "");
     assert_eq!(ManufactureData::from_json(&older).unwrap().setups[0].material, None);
+}
+
+#[test]
+fn a_design_that_faces_with_a_tool_not_made_to_is_kept() {
+    let mut d = shop();
+    d.tools[0].kind = crate::tool::ToolKind::BallEndMill;
+    d.tools[0].geometry.corner_radius = 0.5 * d.tools[0].geometry.diameter;
+    d.setups[0].operations[0].operation = OperationKind::Face { face: FaceOp::default() };
+    assert_eq!(ManufactureData::from_json(&d.to_json().unwrap()).unwrap(), d);
 }
 
 #[test]

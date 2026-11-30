@@ -16,6 +16,7 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning;
 use crate::{Error, Result};
 
 /// The most holes one drill operation may have.
@@ -132,20 +133,10 @@ fn finite(v: f64) -> bool {
 /// may drill, and Drill, the setup sheet and the post say this with the ones that are no drill, spot
 /// drill, reamer or tap (decision 0047 of the CAM work).
 pub fn drilling_warning(tool: &Tool) -> Option<String> {
-    let (kind, shown) = match tool.kind {
-        ToolKind::Drill | ToolKind::SpotDrill | ToolKind::Reamer | ToolKind::Tap => return None,
-        ToolKind::FlatEndMill => ("a flat end mill", true),
-        ToolKind::BallEndMill => ("a ball end mill", true),
-        ToolKind::BullNoseEndMill => ("a bull nose end mill", true),
-        ToolKind::ChamferMill => ("a chamfer mill", true),
-        ToolKind::Engraving => ("an engraving tool", true),
-        ToolKind::FaceMill => ("a face mill", true),
-        ToolKind::ThreadMill => ("a thread mill", false),
-        ToolKind::SlotCutter => ("a slot cutter", false),
-        ToolKind::Dovetail => ("a dovetail cutter", false),
-        ToolKind::Lollipop => ("a lollipop cutter", false),
-    };
-    let unseen = if shown { "" } else { ". The simulation can't show what it cuts" };
+    if tool.kind.is_axial() {
+        return None;
+    }
+    let (kind, unseen) = (warning::named(tool.kind), warning::unseen(tool));
     Some(format!(
         "tool {} is {kind}, not a drill: to go straight down it must cut at its center. Check that it does, and that its feed down is slow enough{unseen}",
         tool.number

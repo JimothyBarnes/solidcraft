@@ -439,7 +439,7 @@ impl SlotForm {
                     speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
                 self.typed_rpm |= rpm;
                 self.typed_feed |= feed;
-                super::too_fast(ui, &self.worked);
+                super::warned(ui, &self.worked);
                 if let Some(levels) = &levels {
                     ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
                 }

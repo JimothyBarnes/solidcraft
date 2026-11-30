@@ -1,0 +1,42 @@
+{
+  "en": {
+    "manufacture.help_face_multiple": "Cuts down in more than one level. When it is off, the whole depth is cut at once.",
+    "manufacture.help_face_pattern": "Which way the passes go. Zig-zag cuts both ways and takes less time. One way lifts the tool and goes back, so that every pass cuts the same way.",
+    "manufacture.help_face_stepover": "How far apart the passes are. More takes fewer passes, with more load on the tool. A tool with a round or pointed end leaves ridges between them."
+  },
+  "ar": {
+    "manufacture.help_face_multiple": "يقطع إلى الأسفل على أكثر من مستوى. عند إيقافه يُقطع العمق كله مرة واحدة.",
+    "manufacture.help_face_pattern": "اتجاه التمريرات. ذهابًا وإيابًا يقطع في الاتجاهين ويستغرق وقتًا أقل. اتجاه واحد يرفع الأداة ويعيدها، فتقطع كل تمريرة في الاتجاه نفسه.",
+    "manufacture.help_face_stepover": "المسافة بين التمريرات. زيادتها تقلل عدد التمريرات وتزيد الحمل على الأداة. الأداة ذات الطرف المستدير أو المدبب تترك نتوءات بينها."
+  },
+  "he": {
+    "manufacture.help_face_multiple": "חותך כלפי מטה ביותר ממפלס אחד. כשהאפשרות כבויה, כל העומק נחתך בבת אחת.",
+    "manufacture.help_face_pattern": "כיוון המעברים. זיגזג חותך בשני הכיוונים ולוקח פחות זמן. כיוון אחד מרים את הכלי ומחזיר אותו, כך שכל מעבר חותך באותו כיוון.",
+    "manufacture.help_face_stepover": "המרחק בין המעברים. ערך גדול יותר דורש פחות מעברים, אך מגדיל את העומס על הכלי. כלי עם קצה מעוגל או מחודד משאיר רכסים ביניהם."
+  },
+  "ja": {
+    "manufacture.help_face_multiple": "複数の段に分けて切り下げます。オフにすると全体の深さを一度に切削します。",
+    "manufacture.help_face_pattern": "パスの向きです。往復は両方向に切削するため時間が短くなります。一方向は工具を上げて戻すため、すべてのパスが同じ向きに切削します。",
+    "manufacture.help_face_stepover": "パスの間隔です。大きくするとパス数は減りますが、工具の負荷が増えます。先端が丸い工具や尖った工具では、パスの間に削り残しの山ができます。"
+  },
+  "vi": {
+    "manufacture.help_face_multiple": "Cắt xuống thành nhiều lớp. Khi tắt, toàn bộ chiều sâu được cắt một lần.",
+    "manufacture.help_face_pattern": "Hướng của các lượt. Zíc zắc cắt cả hai chiều và tốn ít thời gian hơn. Một chiều nhấc dao lên rồi quay lại, để mọi lượt cắt cùng một chiều.",
+    "manufacture.help_face_stepover": "Khoảng cách giữa các lượt. Lớn hơn thì ít lượt hơn nhưng tăng tải lên dao. Dao có đầu tròn hoặc nhọn để lại các gờ giữa các lượt."
+  },
+  "zh": {
+    "manufacture.help_face_multiple": "分多层向下切削。关闭时一次切完全部深度。",
+    "manufacture.help_face_pattern": "走刀的方向。往复在两个方向上都切削，用时更短。单向会抬刀返回，使每次走刀的切削方向相同。",
+    "manufacture.help_face_stepover": "各次走刀之间的距离。数值越大，走刀次数越少，但刀具负荷越大。端部为圆形或尖形的刀具会在走刀之间留下残脊。"
+  },
+  "de": {
+    "manufacture.help_face_multiple": "Schneidet in mehr als einer Ebene nach unten. Ausgeschaltet wird die ganze Tiefe auf einmal geschnitten.",
+    "manufacture.help_face_pattern": "In welche Richtung die Durchgänge gehen. Zickzack schneidet in beide Richtungen und braucht weniger Zeit. Eine Richtung hebt das Werkzeug an und fährt zurück, sodass jeder Durchgang gleich herum schneidet.",
+    "manufacture.help_face_stepover": "Wie weit die Durchgänge auseinanderliegen. Mehr braucht weniger Durchgänge, belastet das Werkzeug aber stärker. Ein Werkzeug mit runder oder spitzer Stirn lässt dazwischen Grate stehen."
+  },
+  "ko": {
+    "manufacture.help_face_multiple": "여러 단계로 나누어 아래로 절삭합니다. 끄면 전체 깊이를 한 번에 절삭합니다.",
+    "manufacture.help_face_pattern": "패스의 방향입니다. 지그재그는 양쪽 방향으로 절삭하여 시간이 덜 걸립니다. 한 방향은 공구를 들어 되돌아가므로 모든 패스가 같은 방향으로 절삭합니다.",
+    "manufacture.help_face_stepover": "패스 사이의 간격입니다. 크면 패스 수가 줄지만 공구 부하가 커집니다. 끝이 둥글거나 뾰족한 공구는 패스 사이에 절삭되지 않은 융기를 남깁니다."
+  }
+}
