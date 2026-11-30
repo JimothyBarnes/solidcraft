@@ -11,6 +11,7 @@ use solidcraft_engine::doc::display_units::{format_length, length_number};
 use solidcraft_ui_text::tr;
 
 use super::contour::{DIRECTIONS, EDGES_PICKED, GEOMETRIES, chains_said, take_chain};
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     Edited, SetupChoice, Worked, kept_operation, labels, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed, window_words,
     word,
@@ -19,6 +20,8 @@ use crate::SolveApp;
 use crate::manufacture_workspace::picking;
 use crate::ui_kit;
 
+/// Where the tab this form had open last is kept.
+const TAB_OF: &str = "pocket";
 /// What the form's picks on the model are called.
 const PICKED: &str = "Pockets";
 /// The stepover and the stepdown a pocket takes when none is typed, as shares of the tool's
@@ -103,9 +106,11 @@ impl PocketForm {
     /// For the setup the viewport draws, all its pockets and the widest tool that clears them.
     pub fn new(app: &SolveApp) -> PocketForm {
         let (setups, setup) = setups(app);
+        let tools = manufacture_tools(&app.session.doc, "pocket");
+        let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
         PocketForm {
             setups,
-            tools: manufacture_tools(&app.session.doc, "pocket"),
+            tools,
             setup,
             found: Worked::new(),
             geometry: 0,
@@ -115,7 +120,7 @@ impl PocketForm {
             picks: Vec::new(),
             clicked: picking::ListPicks::new(),
             suited_to: None,
-            tool: 0,
+            tool,
             picked_tool: false,
             direction: 0,
             stepover: 0.0,
@@ -217,11 +222,11 @@ impl PocketForm {
     /// (through their necks, round their islands), so each is cleared whole; when none does, the
     /// widest that fits in them all; else the narrowest there is.
     fn fitting_tool(&self, pockets: &[&FoundPocket]) -> usize {
-        let narrower = |than: f64| self.tools.iter().enumerate().filter(move |(_, tool)| tool.diameter < than - 1e-6).max_by(super::wider);
+        let narrower = |than: f64| super::starters(&self.tools).filter(move |(_, tool)| tool.diameter < than - 1e-6).max_by(super::wider);
         let least = |of: fn(&FoundPocket) -> f64| pockets.iter().map(|pocket| of(pocket)).fold(f64::INFINITY, f64::min);
         narrower(least(|pocket| pocket.passes))
             .or(narrower(least(|pocket| pocket.widest)))
-            .or(self.tools.iter().enumerate().min_by(super::narrower))
+            .or(super::starters(&self.tools).min_by(super::narrower))
             .map_or(0, |(at, _)| at)
     }
 
@@ -366,17 +371,27 @@ impl PocketForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<PocketForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is picked on the model is what is cut (decision 0030 of the CAM work): a choice
+        // With Geometry open, what is picked on the model is what is cut (decision 0030 of the CAM work): a choice
         // from the row's list forgets it, and a pocket clicked is taken and worked out. Inside
         // edges picked (decision 0041), each edge clicked names its chain, and a chain picked
         // again is taken out.
         let edges = self.geometry == EDGES_PICKED;
         let picks = self.editing.is_none() && !edges;
         if self.editing.is_none() && edges && !self.heights.picking() {
-            let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            take_chain(app, ctx, &setup, &mut self.chains, &mut self.chain_trouble);
+            if tab == Tab::Geometry {
+                let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
+                take_chain(app, ctx, &setup, &mut self.chains, &mut self.chain_trouble);
+            } else {
+                // The click is taken, and nothing is done with it.
+                picking::clicked_edge(app, ctx);
+            }
         }
         if picks {
             picking::faces_again(app);
@@ -388,8 +403,12 @@ impl PocketForm {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
             let count = self.pockets().len();
             let on_pocket = |app: &SolveApp, point| manufacture_pocket_at(&app.session, &setup, point).ok().flatten();
-            if self.clicked.take(app, ctx, PICKED, found, count, on_pocket, &mut self.pocket, &mut self.picks) {
-                self.refresh(app);
+            if tab == Tab::Geometry {
+                if self.clicked.take(app, ctx, PICKED, found, count, on_pocket, &mut self.pocket, &mut self.picks) {
+                    self.refresh(app);
+                }
+            } else if !self.heights.picking() {
+                self.clicked.hold(app, ctx, PICKED);
             }
         }
         let picking = picks.then(|| self.clicked.says("manufacture.pocket_pick_hint", "manufacture.pocket_pick_missed"));
@@ -441,6 +460,11 @@ impl PocketForm {
             .get()
             .is_some_and(|(_, preview)| preview.numbers.get("open").and_then(|open| open.get(0)).and_then(Value::as_bool) == Some(true));
         let too_wide = self.tool_too_wide();
+        let changed = self.editing.is_none() && !edges && self.found.changed;
+        let to_pick = self.editing.is_none() && edges && self.chains.is_empty();
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let tabs = [(Tab::Tool, too_wide), (Tab::Geometry, changed || to_pick), (Tab::Heights, false), (Tab::Passes, false)]
+            .map(|(tab, look)| (tab, look || form_tabs::warned(&warnings, tab)));
         // The setup picked is the one the viewport draws, so the pocket is seen on its own stock.
         if self.drawn_setup != Some(self.setup)
             && let Some(picked) = self.setups.get(self.setup)
@@ -453,20 +477,21 @@ impl PocketForm {
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_pocket"), "cam_pocket", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
-                // An operation stays in its setup: the row is a choice only for a new one.
-                match (&self.editing, setup_labels.first()) {
-                    (Some(_), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
-                    }
-                    _ if !setup_labels.is_empty() => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_pocket_setup", &mut self.setup, &setup_labels);
-                    }
-                    _ => {}
-                }
                 if let Some(missing) = missing {
+                    // An operation stays in its setup: the row is a choice only for a new one.
+                    match (&self.editing, setup_labels.first()) {
+                        (Some(_), Some(label)) => {
+                            ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
+                        }
+                        _ if !setup_labels.is_empty() => {
+                            ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_pocket_setup", &mut self.setup, &setup_labels);
+                        }
+                        _ => {}
+                    }
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_pocket_missing"));
                     // With no tool to cut with, one can be made here and the form comes back with it.
                     if self.tools.is_empty() {
@@ -474,93 +499,131 @@ impl PocketForm {
                     }
                     return;
                 }
-                // What it cuts: the pockets found on the model, or inside chains of edges picked on it.
-                match &kept {
-                    Some(_) => {
-                        ui_kit::value_row(ui, tr("manufacture.contour_geometry"), geometries.get(geometry).copied().unwrap_or_default());
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        let tool = self.tool;
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_pocket_tool", &mut self.tool, &tool_labels)
+                        });
+                        self.picked_tool |= self.tool != tool;
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    None => {
-                        ui_kit::choice_row(ui, tr("manufacture.contour_geometry"), "manufacture_pocket_geometry", &mut self.geometry, &geometries);
-                    }
-                }
-                match &kept {
-                    Some(kept) => {
-                        ui_kit::value_row(ui, tr(if edges { "manufacture.contour_chains" } else { "manufacture.pocket_choice" }), kept);
-                    }
-                    None if edges => {
-                        ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
-                        ui_kit::text(ui, tr("manufacture.pocket_chains_hint"), ui_kit::Text::Note("manufacture_pocket_chains_hint"));
-                        if self.chains.iter().any(|(_, chain)| !chain.closed) {
-                            ui_kit::text(ui, tr("manufacture.pocket_open_chains_note"), ui_kit::Text::Note("manufacture_pocket_open_chains_note"));
+                    Tab::Geometry => {
+                        // An operation stays in its setup: the row is a choice only for a new one.
+                        helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
+                            (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
+                            _ => ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_pocket_setup", &mut self.setup, &setup_labels),
+                        });
+                        // What it cuts: the pockets found on the model, or inside chains of edges picked on it.
+                        helped(ui, "manufacture.help_pocket_geometry", |ui| {
+                            let label = tr("manufacture.contour_geometry");
+                            match &kept {
+                                Some(_) => ui_kit::value_row(ui, label, geometries.get(geometry).copied().unwrap_or_default()),
+                                None => ui_kit::choice_row(ui, label, "manufacture_pocket_geometry", &mut self.geometry, &geometries),
+                            }
+                        });
+                        match &kept {
+                            Some(kept) => {
+                                ui_kit::value_row(ui, tr(if edges { "manufacture.contour_chains" } else { "manufacture.pocket_choice" }), kept);
+                            }
+                            None if edges => {
+                                helped(ui, "manufacture.help_pocket_chains", |ui| {
+                                    ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said)
+                                });
+                                said(ui, tr("manufacture.pocket_chains_hint"));
+                                if self.chains.iter().any(|(_, chain)| !chain.closed) {
+                                    said(ui, tr("manufacture.pocket_open_chains_note"));
+                                }
+                                if let Some(why) = &self.chain_trouble {
+                                    let why = super::in_units(ui, why);
+                                    ui_kit::status_line(ui, &why, ui_kit::StatusTone::Warning);
+                                }
+                            }
+                            None => {
+                                helped(ui, "manufacture.help_pocket_choice", |ui| {
+                                    let label = tr("manufacture.pocket_choice");
+                                    ui_kit::choice_row(ui, label, "manufacture_pocket_choice", &mut self.pocket, &pocket_labels)
+                                });
+                                if let Some(picking) = picking {
+                                    said(ui, picking);
+                                }
+                            }
                         }
-                        if let Some(why) = &self.chain_trouble {
-                            ui_kit::text(ui, why, ui_kit::Text::Note("manufacture_pocket_chain_trouble"));
+                        // What the pockets picked are: rings for those with a wall all round, passes
+                        // along the walls for those open at a side.
+                        if picked_closed {
+                            said(ui, tr("manufacture.pocket_note"));
+                        }
+                        if picked_open {
+                            said(ui, tr("manufacture.pocket_open_note"));
                         }
                     }
-                    None => {
-                        ui_kit::choice_row(ui, tr("manufacture.pocket_choice"), "manufacture_pocket_choice", &mut self.pocket, &pocket_labels);
-                        if let Some(picking) = picking {
-                            ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_pocket_pick"));
+                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_direction", |ui| {
+                            let label = tr("manufacture.contour_direction");
+                            ui_kit::choice_row(ui, label, "manufacture_pocket_direction", &mut self.direction, &directions)
+                        });
+                        self.typed_stepover |= helped(ui, "manufacture.help_pocket_stepover", |ui| {
+                            ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
+                        })
+                        .changed();
+                        self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
+                            ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
+                        })
+                        .changed();
+                        helped(ui, "manufacture.help_contour_leave", |ui| {
+                            ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals))
+                        });
+                        helped(ui, "manufacture.help_pocket_finish", |ui| {
+                            ui_kit::row(ui, tr("manufacture.pocket_finish"), |ui| ui_kit::length_field(ui, &mut self.finish, units, decimals))
+                        });
+                        helped(ui, "manufacture.help_pocket_rest", |ui| {
+                            ui_kit::row(ui, tr("manufacture.pocket_rest"), |ui| ui_kit::length_field(ui, &mut self.rest, units, decimals))
+                        });
+                        if self.rest > 0.0 {
+                            said(ui, tr("manufacture.pocket_rest_note"));
                         }
                     }
-                }
-                if ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_pocket_tool", &mut self.tool, &tool_labels).changed() {
-                    self.picked_tool = true;
-                }
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                if too_wide {
-                    ui_kit::text(ui, tr("manufacture.pocket_tool_wide"), ui_kit::Text::Note("manufacture_pocket_tool_wide"));
-                }
-                ui_kit::choice_row(ui, tr("manufacture.contour_direction"), "manufacture_pocket_direction", &mut self.direction, &directions);
-                if ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals)).changed() {
-                    self.typed_stepover = true;
-                }
-                if ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals)).changed() {
-                    self.typed_stepdown = true;
-                }
-                ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals));
-                ui_kit::row(ui, tr("manufacture.pocket_finish"), |ui| ui_kit::length_field(ui, &mut self.finish, units, decimals));
-                ui_kit::row(ui, tr("manufacture.pocket_rest"), |ui| ui_kit::length_field(ui, &mut self.rest, units, decimals));
-                if self.rest > 0.0 {
-                    ui_kit::text(ui, tr("manufacture.pocket_rest_note"), ui_kit::Text::Note("manufacture_pocket_rest_note"));
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::warned(ui, &self.worked);
-                if let Some((levels, rings)) = &worked_out {
-                    ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
-                    ui_kit::value_row(ui, tr(if in_passes { "manufacture.pocket_passes" } else { "manufacture.pocket_rings" }), rings);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_pocket_engine_note"));
-                }
-                // What the pockets picked are: rings for those with a wall all round, passes along
-                // the walls for those open at a side.
-                if picked_closed {
-                    ui_kit::text(ui, tr("manufacture.pocket_note"), ui_kit::Text::Note("manufacture_pocket_note"));
-                }
-                if picked_open {
-                    ui_kit::text(ui, tr("manufacture.pocket_open_note"), ui_kit::Text::Note("manufacture_pocket_open_note"));
-                }
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_pocket_preview_note"));
-                }
-                if !edges {
-                    super::found_changed(ui, &self.found);
-                }
-                // Why the pockets could not be looked for matters only for those found.
-                let found_trouble = if edges { None } else { self.found.trouble() };
-                // Nothing picked yet is said above, not refused.
-                let worked_trouble = if edges && self.chains.is_empty() { None } else { self.worked.trouble() };
-                refusal(ui, self.error.as_deref().or(found_trouble).or(worked_trouble));
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    if to_pick {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.contour_chains_missing"));
+                    }
+                    if too_wide {
+                        form_tabs::to_do(ui, &mut tab, Tab::Tool, tr("manufacture.pocket_tool_wide"));
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
+                    }
+                    if let Some((levels, rings)) = &worked_out {
+                        ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
+                        ui_kit::value_row(ui, tr(if in_passes { "manufacture.pocket_passes" } else { "manufacture.pocket_rings" }), rings);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_pocket_preview_note"));
+                    }
+                    // Why the pockets could not be looked for matters only for those found.
+                    let found_trouble = if edges { None } else { self.found.trouble() };
+                    // Nothing picked yet is said above, not refused.
+                    let worked_trouble = if edges && self.chains.is_empty() { None } else { self.worked.trouble() };
+                    refusal(ui, self.error.as_deref().or(found_trouble).or(worked_trouble));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "flat_end_mill";
             super::new_tool_for(app, super::Dialog::Pocket(self), kind);

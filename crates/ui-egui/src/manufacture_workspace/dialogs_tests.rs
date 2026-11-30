@@ -1861,6 +1861,7 @@ fn pocket_offers_the_pockets_found_and_the_widest_tool_that_fits() {
     // each pocket's own, so the form gives none.
     assert_eq!((form.pocket, form.picked().len(), form.tool, form.picked_tool, form.stepover, form.stepdown), (0, 2, 0, false, 4.0, 5.0));
     assert_eq!(form.params()["pocket"]["pockets"].as_array().map(Vec::len), Some(2));
+    form_tab(&mut h, "geometry");
     assert!(h.widget("All 2 pockets").is_some() && h.widget(tr("manufacture.pocket_rings")).is_none());
     assert!(!pocket_form(&mut h).tool_too_wide() && scene::counts(&h.app).2 > 0 && h.widget(tr("manufacture.preview_note")).is_some());
     let both = scene::counts(&h.app).2;
@@ -3409,6 +3410,7 @@ fn pocket_takes_the_pockets_clicked_on_the_model() {
     h.step(&json!({"call": "ui.camera", "params": {"distance": 2.2 * distance}})).unwrap();
     h.frames(3);
     ribbon(&mut h, "cam.op.pocket");
+    form_tab(&mut h, "geometry");
     let form = pocket_form(&mut h);
     let sizes: Vec<[f64; 2]> = form.pockets().iter().map(|pocket| pocket.size).collect();
     assert_eq!(sizes, vec![[60.0, 40.0], [30.0, 10.0], [16.0, 16.0]]);
@@ -3601,6 +3603,7 @@ fn drill_takes_the_holes_clicked_on_the_model() {
     ribbon(&mut h, "cam.op.pocket");
     h.frames(2);
     assert_eq!((open(&h), h.app.dialog.is_none()), ("pocket", true), "the holes' picks went with their form");
+    form_tab(&mut h, "geometry");
     click(&mut h, [30.0, 20.0, 20.0]);
     assert!(crate::manufacture_workspace::picking::active(&h.app) && pocket_form(&mut h).pick_missed());
     ribbon(&mut h, "cam.op.drill");
@@ -3961,6 +3964,97 @@ fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
 }
 
 #[test]
+fn pocket_has_its_rows_in_tabs_takes_any_tool_and_picks_only_with_geometry_open() {
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    // T1 a drill, T2 an end mill and T3 a ball end mill, all as wide. The form starts with the end mill.
+    for kind in ["drill", "flat_end_mill", "ball_end_mill"] {
+        add_tool(&mut h, kind, 8.0);
+    }
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    h.step(&json!({"call": "ui.view", "params": {"view": "top"}})).unwrap();
+    h.frames(3);
+    ribbon(&mut h, "cam.op.pocket");
+    assert_eq!(pocket_form(&mut h).tool, 1);
+    let rows = [
+        ("tool", tr("manufacture.face_spindle_speed")),
+        ("geometry", tr("manufacture.pocket_note")),
+        ("heights", tr("manufacture.height_bottom")),
+        ("passes", tr("manufacture.pocket_finish")),
+    ];
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.face_time")).is_some(), "{tab}");
+    }
+    // The large pocket, clicked with Geometry open. With another tab open a click on the round one is neither the
+    // form's pick nor the app's own.
+    form_tab(&mut h, "geometry");
+    click_model(&mut h, [50.0, 40.0, 14.0]);
+    assert_eq!((pocket_form(&mut h).pocket, pocket_form(&mut h).picked().len()), (1, 1));
+    let wanted = pocket_form(&mut h).params()["pocket"]["pockets"].clone();
+    for tab in ["passes", "tool"] {
+        form_tab(&mut h, tab);
+        click_model(&mut h, [10.0, 70.0, 16.0]);
+        assert_eq!(pocket_form(&mut h).params()["pocket"]["pockets"], wanted, "{tab}");
+        assert!(h.app.session.selection.is_empty(), "{tab}: {:?}", h.app.session.selection);
+    }
+    // With the ball and a finishing pass: what it is, its ridges, and what it goes straight down into. With rest machining after
+    // a tool there is none of, that too. A click opens the tab each is about, and it is made.
+    let form = pocket_form(&mut h);
+    (form.tool, form.picked_tool, form.finish) = (2, true, 0.5);
+    h.frames(3);
+    let said = |h: &mut Harness| -> Vec<String> {
+        let warnings = pocket_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+    };
+    let about = |said: &[String], words: &str| said.iter().find(|text| text.contains(words)).cloned().unwrap_or_else(|| panic!("{words}: {said:?}"));
+    let warnings = said(&mut h);
+    assert!(warnings.iter().all(|text| h.widgets(text).len() == 1), "{warnings:?}");
+    about(&warnings, "is a ball end mill, not made to cut a pocket");
+    press(&mut h, &about(&warnings, "leaves ridges up to"));
+    assert!(h.widget(tr("manufacture.face_stepover")).is_some() && h.widget(tr("manufacture.face_spindle_speed")).is_none());
+    press(&mut h, &about(&warnings, "to its finishing pass tool 3 goes straight down"));
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
+    pocket_form(&mut h).rest = 20.0;
+    h.frames(3);
+    press(&mut h, &about(&said(&mut h), "takes the 20 mm tool before it to have a flat end"));
+    assert!(h.widget(tr("manufacture.pocket_rest")).is_some());
+    pocket_form(&mut h).rest = 0.0;
+    h.frames(3);
+    press(&mut h, "Create");
+    let made = data(&mut h)["setups"][0]["operations"][0].clone();
+    assert_eq!((open(&h), made["tool"].as_u64(), made["operation"]["pocket"]["pockets"].clone()), ("none", Some(3), wanted), "{:?}", h.app.status);
+
+    // Edges picked: a click on the chain picked, with another tab open, does not take it out, and selects nothing.
+    let mut h = harness();
+    h.app.run("solid.box", json!({"length": 100, "width": 80, "height": 20, "corner": [0, 0, 0], "body_name": "Plate"})).unwrap();
+    h.app
+        .run("solid.box", json!({"length": 60, "width": 40, "height": 6, "corner": [20, 20, 14], "operation": "cut", "targets": ["Plate"]}))
+        .unwrap();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.pocket");
+    pocket_form(&mut h).geometry = 1;
+    h.frames(3);
+    // That there is something to pick opens Geometry.
+    press(&mut h, tr("manufacture.contour_chains_missing"));
+    assert!(h.widget(tr("manufacture.pocket_chains_hint")).is_some());
+    click_model(&mut h, [50.0, 60.0, 14.0]);
+    assert_eq!(pocket_form(&mut h).chains.len(), 1, "{:?}", h.app.status);
+    for tab in ["passes", "heights"] {
+        form_tab(&mut h, tab);
+        click_model(&mut h, [50.0, 60.0, 14.0]);
+        assert_eq!(pocket_form(&mut h).chains.len(), 1, "{tab}");
+        assert!(h.app.session.selection.is_empty(), "{tab}: {:?}", h.app.session.selection);
+    }
+}
+
+#[test]
 fn slot_has_its_rows_in_tabs_and_takes_any_tool_with_warnings() {
     let mut h = slotted_plate();
     // T1 a drill and T2 an end mill, both as wide as the narrower slot. The form starts with the end mill.
@@ -4282,6 +4376,7 @@ fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_
     h.step(&json!({"call": "ui.view", "params": {"view": "top"}})).unwrap();
     h.frames(3);
     ribbon(&mut h, "cam.op.pocket");
+    form_tab(&mut h, "geometry");
     check(&mut h, [50.0, 40.0, 14.0]);
 
     // One of the plate's two slots.
@@ -4397,6 +4492,7 @@ fn pocket_takes_a_finishing_pass_when_one_is_asked_for() {
     assert_eq!((form.finish, form.params()["pocket"].get("finish")), (0.0, None));
     let (plain, offset) = form.worked.get().map(|(_, preview)| (preview.cut_minutes, preview.numbers["offset"].as_f64())).unwrap();
     assert_eq!(offset, Some(5.0));
+    form_tab(&mut h, "passes");
     assert!(h.widget(tr("manufacture.pocket_finish")).is_some());
     // 0.3 mm for a finishing pass: the rings keep it from the walls, the pass goes once round
     // at the floor, and the cut takes a little longer.
@@ -4627,6 +4723,7 @@ fn pocket_cuts_only_what_a_wider_tool_left_when_told_of_one() {
     let form = pocket_form(&mut h);
     assert_eq!((form.rest, form.params()["pocket"].get("rest")), (0.0, None));
     let whole = form.worked.get().map(|(_, preview)| preview.cut_minutes).unwrap();
+    form_tab(&mut h, "passes");
     assert!(h.widget(tr("manufacture.pocket_rest")).is_some() && h.widget(tr("manufacture.pocket_rest_note")).is_none());
     // After a 20 mm tool: four cuts at a level, one in each corner, in a small part of the time.
     pocket_form(&mut h).rest = 20.0;
@@ -4839,6 +4936,7 @@ fn pocket_offers_a_pocket_open_at_a_side_and_cuts_it_in_passes() {
     assert_eq!(found, vec![(-7.0, [100.0, 10.0], true)]);
     // It is offered by its size and said to be open; nothing stands across from its wall, so
     // no tool is too wide for it.
+    form_tab(&mut h, "geometry");
     assert!(h.widget("100.00 × 10.00 × 6.00 mm, open").is_some());
     assert!(!pocket_form(&mut h).tool_too_wide() && scene::counts(&h.app).2 > 0);
     // Two levels of 3.5 mm, and three passes at each where a closed pocket's rings are counted.
@@ -5080,6 +5178,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     press(&mut h, "Cancel");
     // Pocket: the same click picks the ledge beside the wall, cut as a pocket open at a side.
     ribbon(&mut h, "cam.op.pocket");
+    form_tab(&mut h, "geometry");
     pocket_form(&mut h).geometry = 1;
     h.frames(3);
     click_model(&mut h, [50.0, 30.0, 10.0]);
@@ -5106,6 +5205,7 @@ fn pocket_cuts_inside_chains_of_edges_clicked_on_the_model() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.op.pocket");
+    form_tab(&mut h, "geometry");
     let found = pocket_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
     // Edges picked on the model: none yet, and the form says how to pick them.
     pocket_form(&mut h).geometry = 1;
