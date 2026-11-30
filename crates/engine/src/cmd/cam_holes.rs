@@ -15,7 +15,7 @@ pub(super) struct Hole {
     pub radius: f64,
     /// The wall's length down from its upper end.
     pub depth: f64,
-    /// How far below the wall's lower end the nearest material is, looked for on the axis and
+    /// How far below the wall's lower end the nearest material is, looked for beside the axis and
     /// near the wall: `None` where there is none (a through hole), 0 at a floor at the end of the
     /// wall (flat, or the step down to a smaller hole), more at a drill point.
     pub floor: Option<f64>,
@@ -27,6 +27,10 @@ const PARALLEL: f64 = 1e-9;
 pub(super) const MAX_WALL_FACES: usize = 20_000;
 /// Where the rays near a hole's wall run, as a share of its radius.
 const NEAR_WALL: f64 = 0.9;
+/// How far from a hole's axis the ray down its middle runs, each of two ways, as a share of its
+/// radius: not on it, where the tip of a drill's point is, which has no outward normal. A ray that
+/// meets it is refused, and with it all the body's holes.
+const NEAR_AXIS: f64 = 0.01;
 
 /// A cylinder wall along the direction, while its faces are gathered.
 struct Wall {
@@ -80,13 +84,13 @@ pub(super) fn holes_along(b: &Body, up: Vec3) -> Result<Vec<Hole>, String> {
         if w.turn < std::f64::consts::TAU - 1e-6 || w.high - w.low <= tol {
             continue;
         }
-        // From the middle of the wall, on its axis and at four places near the wall: nothing
+        // From the middle of the wall, beside its axis and at four places near the wall: nothing
         // above (the hole is open at its full width, and nothing overhangs it), and the nearest
         // thing below says how it ends.
         let half = 0.5 * (w.high - w.low);
         let middle = w.at + up * (w.low + half);
-        let near = NEAR_WALL * w.radius;
-        let from = [middle, middle + u * near, middle - u * near, middle + v * near, middle - v * near];
+        let (near, beside) = (NEAR_WALL * w.radius, NEAR_AXIS * w.radius);
+        let from = [middle + u * beside + v * beside, middle + u * near, middle - u * near, middle + v * near, middle - v * near];
         let mut open = true;
         let mut floor: Option<f64> = None;
         for origin in from {

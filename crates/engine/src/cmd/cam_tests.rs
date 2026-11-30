@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use crate::cmd::About;
+use crate::schema::cam::HoleBottom;
 
 fn tool(number: u32) -> Value {
     json!({
@@ -2132,6 +2133,219 @@ fn a_tap_in_another_cycle_and_a_drill_in_the_taps_are_warned_of_everywhere_and_r
         assert!(posted["text"].as_str().unwrap().contains(line), "{line}: {}", posted["text"]);
         for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
             assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{words}: {}", value["notes"]);
+        }
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+    }
+}
+
+#[test]
+fn a_hole_with_a_drills_point_is_found_and_keeps_no_other_from_being_found() {
+    // The tip of the point is on the hole's axis, where the model's surface has no direction. In the block: a hole
+    // of 6, 8 deep with a flat floor, and one with a point of 118 degrees: the Hole tool's (5 wide, 12 deep), or
+    // one cut with a cylinder and a cone, the point 1.5 long.
+    for own in [true, false] {
+        let mut s = drilling();
+        run(&mut s, "solid.cylinder", json!({"diameter": 6, "height": 30, "base": [10, 20, 12], "operation": "cut", "targets": ["Block"]}));
+        if own {
+            run(&mut s, "solid.hole", json!({"position": [50, 20, 20], "diameter": 5, "depth": 12, "type": "drilled", "tip_angle": 118}));
+        } else {
+            run(&mut s, "solid.cylinder", json!({"diameter": 5, "height": 30, "base": [50, 20, 8], "operation": "cut", "targets": ["Block"]}));
+            run(&mut s, "solid.cone", json!({"diameter": 5, "height": -1.5, "base": [50, 20, 8], "operation": "cut", "targets": ["Block"]}));
+        }
+        let found = crate::cmd::manufacture_holes(&s, "setup-1").map(|groups| {
+            let mut all: Vec<_> = groups.iter().map(|g| (g.diameter, g.top, g.depth, g.bottom, g.holes.clone())).collect();
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            all
+        });
+        let expected = vec![(5.0, -1.0, 12.0, HoleBottom::Point, vec![[20.0, 0.0]]), (6.0, -1.0, 8.0, HoleBottom::Flat, vec![[-20.0, 0.0]])];
+        assert_eq!(found, Ok(expected), "the Hole tool's: {own}");
+    }
+}
+
+/// The notes of the operation `id`'s toolpath, of its setup's program and of its sheet.
+fn notes_everywhere(s: &mut Session, id: &Value) -> [String; 3] {
+    [
+        ("cam.op.toolpath", json!({"id": id})),
+        ("cam.post", json!({"setup": "setup-1", "post": "haas_mill"})),
+        ("cam.setup.sheet", json!({"setup": "setup-1"})),
+    ]
+    .map(|(command, params)| run(s, command, params)["notes"].to_string())
+}
+
+/// The block of `drilling()` with holes for M6 x 1, the last three at Y 10 of the model, and one that is not. In
+/// the WCS: at (-20, 0) 5 wide and blind, to Z -13; at (0, 0) the same under a counterbore of 12 that is 4 deep;
+/// at (20, 0) 5 wide to Z -13 and 3 wide on through the block; at (-20, -10) 5 wide through it; at (0, -10) 8 wide
+/// and blind, to Z -13; and at (20, -10) 5 wide and blind, to Z -13, with a drill's point under that.
+fn holes_to_thread() -> Session {
+    let mut s = drilling();
+    let mut cut = |diameter: f64, x: f64, y: f64, from: f64| {
+        run(&mut s, "solid.cylinder", json!({"diameter": diameter, "height": 30, "base": [x, y, from], "operation": "cut", "targets": ["Block"]}));
+    };
+    for (diameter, x, y, from) in [
+        (5.0, 10.0, 20.0, 8.0),
+        (5.0, 30.0, 20.0, 8.0),
+        (12.0, 30.0, 20.0, 16.0),
+        (5.0, 50.0, 20.0, 8.0),
+        (3.0, 50.0, 20.0, -5.0),
+        (5.0, 10.0, 10.0, -5.0),
+        (8.0, 30.0, 10.0, 8.0),
+        (5.0, 50.0, 10.0, 8.0),
+    ] {
+        cut(diameter, x, y, from);
+    }
+    run(&mut s, "solid.cone", json!({"diameter": 5, "height": -1.5, "base": [50, 10, 8], "operation": "cut", "targets": ["Block"]}));
+    run(&mut s, "cam.tool.create", json!({"tool": tap6()}));
+    s
+}
+
+#[test]
+fn a_tap_at_the_bottom_of_its_hole_is_warned_of_everywhere_and_refused_nowhere() {
+    let mut s = holes_to_thread();
+    let groups = crate::cmd::manufacture_holes(&s, "setup-1").unwrap();
+    let mut at: Vec<(i64, i64, f64, f64, HoleBottom)> = groups
+        .iter()
+        .flat_map(|g| g.holes.iter().map(|h| (h[0].round() as i64, h[1].round() as i64, g.diameter, g.top - g.depth, g.bottom)))
+        .collect();
+    at.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(b.3.total_cmp(&a.3)));
+    assert_eq!(
+        at,
+        [
+            (-20, -10, 5.0, -21.0, HoleBottom::Through),
+            (-20, 0, 5.0, -13.0, HoleBottom::Flat),
+            (0, -10, 8.0, -13.0, HoleBottom::Flat),
+            (0, 0, 12.0, -5.0, HoleBottom::Flat),
+            (0, 0, 5.0, -13.0, HoleBottom::Flat),
+            (20, -10, 5.0, -13.0, HoleBottom::Point),
+            (20, 0, 5.0, -13.0, HoleBottom::Flat),
+            (20, 0, 3.0, -21.0, HoleBottom::Through),
+        ]
+    );
+    let words = "can hit the bottom and break";
+    // Where the hole is, the top the operation has (none: the model's), how deep it goes, and whether that is
+    // to the bottom of the hole or past it.
+    let cases = [
+        ([-20.0, 0.0], json!(null), 11.9, false),
+        ([-20.0, 0.0], json!(null), 12.0, true),
+        ([-20.0, 0.0], json!(null), 15.0, true),
+        // Under a counterbore, from its own top, the counterbore's or the model's: the counterbore's floor is no bottom.
+        ([0.0, 0.0], json!(-5.0), 7.9, false),
+        ([0.0, 0.0], json!(-5.0), 8.0, true),
+        ([0.0, 0.0], json!(-1.0), 11.9, false),
+        ([0.0, 0.0], json!(null), 12.0, true),
+        // Where it gets narrower than the tap; and a hole through the part has no bottom.
+        ([20.0, 0.0], json!(null), 11.9, false),
+        ([20.0, 0.0], json!(null), 12.5, true),
+        ([-20.0, -10.0], json!(null), 25.0, false),
+        // One too wide for the tap has a bottom too, and one with a drill's point ends where its width does.
+        ([0.0, -10.0], json!(null), 11.9, false),
+        ([0.0, -10.0], json!(null), 12.5, true),
+        ([20.0, -10.0], json!(null), 11.9, false),
+        ([20.0, -10.0], json!(null), 12.5, true),
+        // No hole of the model is there.
+        ([10.0, 0.0], json!(null), 19.0, false),
+    ];
+    for (hole, top, depth, said) in cases {
+        for cycle in [json!({"type": "tap", "pitch": 1.0}), json!({"type": "ream", "dwell": 0})] {
+            let drill = json!({"holes": [hole], "top": top, "depth": depth, "depth_to": "tip", "cycle": cycle});
+            let params = json!({"setup": "setup-1", "tool": 5, "drill": drill});
+            let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &params).unwrap().warnings;
+            let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
+            assert_eq!(found.len(), usize::from(said), "{params}: {warnings:?}");
+            assert!(found.iter().all(|w| w.about == About::Depth && w.text.contains("whose full width ends at Z -13.000 mm")), "{found:?}");
+        }
+        let drill = json!({"holes": [hole], "top": top, "depth": depth, "depth_to": "tip", "cycle": {"type": "tap", "pitch": 1.0}});
+        let id = run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 5, "drill": drill}))["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert_eq!(notes.matches(words).count(), usize::from(said), "{hole:?} {depth}: {notes}");
+        }
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+    }
+    // An operation saved with its bottom at the model's, as Drill's form did with no sign of it, its holes given or
+    // picked: to Z -21, 8 past the bottom. Of several the furthest past is named, and how many there are.
+    let given = json!({"holes": [[-20, -10], [-20, 0], [0, 0]], "depth": 11, "depth_to": "tip", "cycle": {"type": "tap", "pitch": 1.0}});
+    let picked = json!({"picked": [[7.5, 20, 12], [27.5, 20, 12], [7.5, 10, 12]], "depth": 0, "cycle": {"type": "tap", "pitch": 1.0}});
+    for drill in [given, picked] {
+        let mut params = json!({"setup": "setup-1", "tool": 5, "drill": drill});
+        let id = run(&mut s, "cam.op.drill", params.clone())["id"].clone();
+        assert!(notes_everywhere(&mut s, &id).iter().all(|notes| !notes.contains(words)), "{params}");
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+        params["heights"] = json!({"bottom": {"from": "model_bottom"}});
+        let id = run(&mut s, "cam.op.drill", params)["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert!(notes.matches(words).count() == 1 && notes.contains("goes down to Z -21.000 mm") && notes.contains("2 holes"), "{notes}");
+        }
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+    }
+    // A drill is not looked at: the simulation shows what it cuts.
+    let drill = json!({"holes": [[-20, 0]], "depth": 15, "depth_to": "tip"});
+    let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 3, "drill": drill})).unwrap().warnings;
+    assert!(warnings.iter().all(|w| !w.text.contains(words)), "{warnings:?}");
+}
+
+#[test]
+fn a_hole_that_is_not_its_taps_size_is_warned_of_everywhere_and_refused_nowhere() {
+    let mut s = holes_to_thread();
+    let words = "not the size for a 6 mm thread at a pitch of 1 mm";
+    // The first hole going down that is narrower than the tap; with none, the last one it goes into.
+    for (hole, top, depth, wide) in [
+        ([-20.0, 0.0], json!(null), 11.0, None),
+        ([0.0, 0.0], json!(-5.0), 7.0, None),
+        ([0.0, 0.0], json!(null), 11.0, None),
+        ([0.0, 0.0], json!(-1.0), 3.0, Some("is 12 mm wide")),
+        ([20.0, 0.0], json!(null), 11.0, None),
+        ([0.0, -10.0], json!(null), 11.0, Some("is 8 mm wide")),
+        ([10.0, 0.0], json!(null), 11.0, None),
+    ] {
+        let drill = json!({"holes": [hole], "top": top, "depth": depth, "depth_to": "tip", "cycle": {"type": "tap", "pitch": 1.0}});
+        let params = json!({"setup": "setup-1", "tool": 5, "drill": drill});
+        let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &params).unwrap().warnings;
+        let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
+        assert_eq!(found.len(), usize::from(wide.is_some()), "{params}: {warnings:?}");
+        assert!(found.iter().all(|w| w.about == About::Tool && w.text.contains(wide.unwrap())), "{found:?}");
+        let id = run(&mut s, "cam.op.drill", params)["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert_eq!(notes.matches(words).count(), usize::from(wide.is_some()), "{hole:?}: {notes}");
+        }
+        run(&mut s, "cam.op.delete", json!({"id": id}));
+    }
+    // From 1.25 to 0.4 pitches narrower than the tap is its size: for 6 x 1, 4.75 to 5.6. A hole of 5 is right for
+    // a pitch of 0.8 to 2.5 alone.
+    for (pitch, said) in [(0.79, true), (0.81, false), (2.49, false), (2.51, true)] {
+        let drill = json!({"holes": [[-20, 0]], "depth": 11, "depth_to": "tip", "cycle": {"type": "tap", "pitch": pitch}});
+        let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 5, "drill": drill})).unwrap().warnings;
+        assert_eq!(warnings.iter().any(|w| w.text.contains("not the size for")), said, "{pitch}: {warnings:?}");
+    }
+}
+
+#[test]
+fn a_thread_mill_at_the_bottom_of_its_hole_is_warned_of_everywhere_and_refused_nowhere() {
+    // M6 x 1 in the same holes with a 4 mm thread mill, one row of teeth: its tip goes a quarter of a pitch lower
+    // than the thread. Its hole is narrower than the thread, not than the tool.
+    let mut s = holes_to_thread();
+    let mut tool = thread_mill();
+    for (key, value) in [("diameter", 4.0), ("thread_pitch", 1.0), ("shank_diameter", 4.0), ("flute_length", 1.0)] {
+        tool["geometry"][key] = json!(value);
+    }
+    run(&mut s, "cam.tool.create", json!({"tool": tool}));
+    let words = "can hit the bottom and break";
+    for (hole, depth, said) in [
+        ([-20.0, 0.0], 11.7, false),
+        ([-20.0, 0.0], 11.8, true),
+        ([0.0, 0.0], 11.7, false),
+        ([0.0, 0.0], 11.8, true),
+        ([20.0, 0.0], 11.7, false),
+        ([20.0, 0.0], 11.8, true),
+        ([-20.0, -10.0], 21.0, false),
+        ([10.0, 0.0], 19.0, false),
+    ] {
+        let thread = json!({"holes": [hole], "diameter": 6, "pitch": 1, "depth": depth});
+        let params = json!({"setup": "setup-1", "tool": 8, "thread": thread});
+        let warnings = crate::cmd::manufacture_preview(&s, "cam.op.thread", &params).unwrap().warnings;
+        let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
+        assert!(found.len() == usize::from(said) && found.iter().all(|w| w.about == About::Depth), "{params}: {warnings:?}");
+        let id = run(&mut s, "cam.op.thread", params)["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert_eq!(notes.matches(words).count(), usize::from(said), "{hole:?} {depth}: {notes}");
         }
         run(&mut s, "cam.op.delete", json!({"id": id}));
     }
