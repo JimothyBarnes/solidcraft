@@ -4021,7 +4021,8 @@ fn pocket_has_its_rows_in_tabs_takes_any_tool_and_picks_only_with_geometry_open(
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
     pocket_form(&mut h).rest = 20.0;
     h.frames(3);
-    press(&mut h, &about(&said(&mut h), "takes the 20 mm tool before it to have a flat end"));
+    let warnings = said(&mut h);
+    press(&mut h, &about(&warnings, "takes the 20 mm tool before it to have a flat end"));
     assert!(h.widget(tr("manufacture.pocket_rest")).is_some());
     pocket_form(&mut h).rest = 0.0;
     h.frames(3);
