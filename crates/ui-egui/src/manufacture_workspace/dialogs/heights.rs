@@ -185,6 +185,8 @@ impl HeightsForm {
 
     /// The section's rows alone, for a form with a tab of its own for them.
     pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
+        // Set in, as the kit's nested rows are: which height each is of is seen at a glance.
+        let offset = format!("  {}", tr("manufacture.height_offset"));
         for (k, ((key, label), help)) in HEIGHTS.iter().zip(HEIGHTS_HELP).enumerate() {
             if !self.shown.get(k).copied().unwrap_or(false) {
                 continue;
@@ -193,7 +195,7 @@ impl HeightsForm {
             let Some(row) = self.rows.get_mut(k) else { continue };
             helped(ui, help, |ui| ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names));
             helped(ui, "manufacture.help_height_offset", |ui| {
-                ui_kit::row(ui, tr("manufacture.height_offset"), |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
+                ui_kit::row(ui, &offset, |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
             });
             if word(froms(k), row.from) != "point" {
                 continue;
