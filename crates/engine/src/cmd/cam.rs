@@ -2231,6 +2231,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             drills: t.kind == solidcraft_cam::ToolKind::Drill,
             starts: match operation {
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
+                "contour" | "bore" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }

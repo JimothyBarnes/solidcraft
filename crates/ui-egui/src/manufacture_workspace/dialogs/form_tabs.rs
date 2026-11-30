@@ -203,7 +203,7 @@ pub(super) fn to_do(ui: &mut egui::Ui, open: &mut Tab, tab: Tab, what: &str) {
 fn tab_of(warning: &Warning) -> Tab {
     match warning.about {
         About::Tool => Tab::Tool,
-        About::Setup => Tab::Geometry,
+        About::Setup | About::Holding => Tab::Geometry,
         About::Passes => Tab::Passes,
     }
 }
@@ -216,8 +216,7 @@ pub(super) fn warned(warnings: &[Warning], tab: Tab) -> bool {
 /// What the engine warns of, below the rows: a click on a warning opens its tab.
 pub(super) fn to_check(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning]) {
     for warning in warnings {
-        let text = super::in_units(ui, &warning.text);
-        to_do(ui, open, tab_of(warning), &text);
+        to_do(ui, open, tab_of(warning), &super::worded(ui, warning));
     }
 }
 

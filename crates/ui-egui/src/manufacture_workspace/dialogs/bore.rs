@@ -70,15 +70,17 @@ impl BoreForm {
     /// For the setup the viewport draws, its largest group of holes and the tool that suits them.
     pub fn new(app: &SolveApp) -> BoreForm {
         let (setups, setup) = setups(app);
+        let tools = manufacture_tools(&app.session.doc, "bore");
+        let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
         BoreForm {
             setups,
-            tools: manufacture_tools(&app.session.doc, "bore"),
+            tools,
             setup,
             found: Worked::new(),
             group: 0,
             holes: picking::HolePicks::new(),
             suited_to: None,
-            tool: 0,
+            tool,
             picked_tool: false,
             direction: 0,
             bottom: 0.0,
@@ -119,8 +121,8 @@ impl BoreForm {
     /// tenths of the hole at most), else the narrowest there is, which then says why it does
     /// not fit.
     fn fitting_tool(&self, diameter: f64) -> usize {
-        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * diameter + 1e-6).max_by(super::wider);
-        fits.or(self.tools.iter().enumerate().min_by(super::narrower)).map_or(0, |(at, _)| at)
+        let fits = super::starters(&self.tools).filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * diameter + 1e-6).max_by(super::wider);
+        fits.or(super::starters(&self.tools).min_by(super::narrower)).map_or(0, |(at, _)| at)
     }
 
     /// The `cam.op.bore` parameters: a point in each hole of the group (its centre), and where

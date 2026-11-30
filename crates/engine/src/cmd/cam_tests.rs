@@ -675,6 +675,37 @@ fn a_tool_not_made_to_face_and_a_level_past_its_flutes_are_warned_of_everywhere_
 }
 
 #[test]
+fn a_contour_with_any_tool_and_one_that_cuts_the_part_free_are_warned_of_everywhere_and_refused_nowhere() {
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
+    for form in ["contour", "bore"] {
+        let tools = crate::cmd::manufacture_tools(&s.doc, form);
+        assert_eq!(tools.iter().map(|tool| (tool.number, tool.starts)).collect::<Vec<_>>(), [(3, false), (4, true)], "{form}");
+    }
+    // Tool 3 is a drill 10 mm across with 40 mm of flutes. The block is 20 high with 1 over it: 21 deep.
+    let contour = |bottom: Value| json!({"setup": "setup-1", "tool": 3, "contour": {"rpm": 2000, "feed": 500, "bottom": bottom}});
+    let words = [
+        "is a drill, not made to cut a contour",
+        "above its tip: below that it leaves stock on the wall",
+        "nothing holds a part that is cut all the way down",
+    ];
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.contour", &contour(json!(null))).unwrap();
+    let about: Vec<About> = preview.warnings.iter().map(|warning| warning.about).collect();
+    assert_eq!(about, [About::Tool, About::Tool, About::Holding], "{:?}", preview.warnings);
+    assert!(preview.warnings.iter().zip(words).all(|(warning, words)| warning.text.contains(words)), "{:?}", preview.warnings);
+    run(&mut s, "cam.op.contour", contour(json!(null)));
+    let places = |s: &mut Session| {
+        let posted = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        [run(s, "cam.op.toolpath", json!({"id": "op-1"})), posted, run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))]
+            .map(|value| words.map(|words| value["notes"].to_string().matches(words).count()))
+    };
+    assert_eq!(places(&mut s), [[1, 1, 1]; 3]);
+    // Stopped above its bottom, the part is held by what is left under it.
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"rpm": 2000, "feed": 500, "bottom": -15}}));
+    assert_eq!(places(&mut s), [[1, 1, 0]; 3]);
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
@@ -1277,7 +1308,6 @@ fn a_contour_goes_round_the_outline_read_from_the_model() {
     assert!(refused(&mut s, "cam.setup.outline", json!({"id": "setup-9"})).contains("no setup 'setup-9'"));
     // Another kind's parameters are refused, and so is a tool that can't cut a wall.
     assert!(refused(&mut s, "cam.op.edit", json!({"id": "op-1", "face": {}})).contains("is a contour: it takes `contour`, not `face`"));
-    assert!(refused(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 3})).contains("does not cut a contour"));
     assert!(refused(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 4, "contour": {"tabs": 4}})).contains("contour"));
 }
 

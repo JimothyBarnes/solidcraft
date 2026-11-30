@@ -187,13 +187,12 @@ impl ContourForm {
         }
     }
 
-    /// For the setup the viewport draws and the first tool that can cut a wall.
+    /// For the setup the viewport draws and the first tool made to cut a wall, or the first there is.
     pub fn new(app: &SolveApp) -> ContourForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "contour");
-        let stepdown = tools.first().map_or(0.0, |t| STEPDOWN_SHARE * t.diameter);
-        let lead = tools.first().map_or(0.0, |t| LEAD_SHARE * t.diameter);
-        let stepover = tools.first().map_or(0.0, |t| STEPOVER_SHARE * t.diameter);
+        let (tool, diameter) = super::starters(&tools).next().map_or((0, 0.0), |(at, t)| (at, t.diameter));
+        let (stepdown, lead, stepover) = (STEPDOWN_SHARE * diameter, LEAD_SHARE * diameter, STEPOVER_SHARE * diameter);
         // Tabs 0.250 in wide and 0.080 in high.
         let units = crate::manufacture_workspace::units(app);
         let (tab_width, typed_tab_width) = super::starting(&units, TAB_WIDTH, 6.35);
@@ -209,7 +208,7 @@ impl ContourForm {
             clicked: picking::Picks::new(),
             left_at: 0,
             suited_to: None,
-            tool: 0,
+            tool,
             picked_tool: false,
             direction: 0,
             bottom: 0.0,
@@ -427,8 +426,8 @@ impl ContourForm {
     /// widest tool that is no more than nine tenths of that, else the narrowest there is, which
     /// then says why it does not fit.
     fn fitting_tool(&self, widest: f64) -> usize {
-        let fits = self.tools.iter().enumerate().filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * widest + 1e-6).max_by(super::wider);
-        fits.or(self.tools.iter().enumerate().min_by(super::narrower)).map_or(0, |(at, _)| at)
+        let fits = super::starters(&self.tools).filter(|(_, tool)| tool.diameter <= WIDEST_TOOL * widest + 1e-6).max_by(super::wider);
+        fits.or(super::starters(&self.tools).min_by(super::narrower)).map_or(0, |(at, _)| at)
     }
 
     /// The `cam.op.contour` parameters. What was not typed is left to the command, so it keeps
@@ -674,16 +673,11 @@ impl ContourForm {
             None => None,
         };
         let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        // Nothing holds a part that is cut round all the way down without tabs. Down to a
-        // shoulder's floor the part stands where it was.
+        // Tabs hold a part that is cut round all the way down, in one pass sideways.
         let tabbed = !inside && !along && self.passes <= 1;
-        // By the lowest level worked out: a bottom height is cut to in place of `bottom`.
-        let lowest = self.lowest().unwrap_or(self.bottom);
-        let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| lowest <= placement.model.min.z + 1e-6);
-        let loose = !inside && !along && all_the_way && !(tabbed && self.tabs > 0);
         // Round the outside, or round edges picked, nothing found is cut.
         let changed = inside && !edges && self.found.changed;
-        let mut tabs = vec![(Tab::Tool, false), (Tab::Geometry, to_pick.is_some() || loose || changed), (Tab::Heights, false), (Tab::Passes, false)];
+        let mut tabs = vec![(Tab::Tool, false), (Tab::Geometry, to_pick.is_some() || changed), (Tab::Heights, false), (Tab::Passes, false)];
         // Along an open chain there are no arcs in and out, and nothing else in Linking.
         if !along {
             tabs.push((Tab::Linking, false));
@@ -859,9 +853,6 @@ impl ContourForm {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
                     }
                     form_tabs::to_check(ui, &mut tab, &warnings);
-                    if loose {
-                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.contour_loose"));
-                    }
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }

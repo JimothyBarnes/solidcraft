@@ -16,8 +16,8 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
-    CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
-    OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, SetupBody, Simulated, ToolAt, ToolChoice, manufacture_bodies,
+    About, CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
+    OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, SetupBody, Simulated, ToolAt, ToolChoice, Warning, manufacture_bodies,
     manufacture_click_origin, manufacture_data, manufacture_hole_at, manufacture_hole_depth, manufacture_holes, manufacture_library,
     manufacture_measure, manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview, manufacture_program,
     manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
@@ -444,9 +444,22 @@ fn speed_and_feed(
 /// 0052 of the CAM work).
 fn warned(ui: &mut egui::Ui, worked: &Worked<OperationPreview>) {
     for warning in worked.get().map(|(_, preview)| preview.warnings.as_slice()).unwrap_or_default() {
-        let text = in_units(ui, &warning.text);
-        ui_kit::status_line(ui, &text, ui_kit::StatusTone::Warning);
+        ui_kit::status_line(ui, &worded(ui, warning), ui_kit::StatusTone::Warning);
     }
+}
+
+/// `warning` as a form says it: in the app's own words where there are some for it.
+fn worded(ui: &egui::Ui, warning: &Warning) -> String {
+    match warning.about {
+        About::Holding => tr("manufacture.contour_loose").to_string(),
+        _ => in_units(ui, &warning.text),
+    }
+}
+
+/// The tools a form may start with by itself: those made for its work, or all where none is.
+fn starters(tools: &[ToolChoice]) -> impl Iterator<Item = (usize, &ToolChoice)> {
+    let made = tools.iter().any(|tool| tool.starts);
+    tools.iter().enumerate().filter(move |(_, tool)| tool.starts || !made)
 }
 
 /// Sets a number an operation keeps, or takes it out so the command's own default applies.
@@ -1625,7 +1638,7 @@ impl FaceForm {
     pub fn new(app: &SolveApp) -> FaceForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "face");
-        let tool = tools.iter().position(|t| t.starts).unwrap_or(0);
+        let tool = starters(&tools).next().map_or(0, |(at, _)| at);
         let stepover = tools.get(tool).map_or(0.0, |t| 0.7 * t.diameter);
         FaceForm {
             setups,
