@@ -1,34 +1,50 @@
 {
   "en": {
     "manufacture.cycle_tap": "Tap",
-    "manufacture.drill_tap_hole": "These holes are not the size for this tap: it can break, or leave a poor thread. Check the tap, its pitch and the holes."
+    "manufacture.depth_replaced": "The bottom height below says how deep this goes, in place of the depth.",
+    "manufacture.drill_tap_hole": "These holes are not the size for this tap: it can break, or leave a poor thread. Check the tap, its pitch and the holes.",
+    "manufacture.tool_past_bottom": "The tool goes to the bottom of the holes, or past it, and can break. Check the depth and the heights."
   },
   "ar": {
     "manufacture.cycle_tap": "لولبة",
-    "manufacture.drill_tap_hole": "مقاس هذه الثقوب لا يناسب ذكر اللولبة هذا: قد ينكسر أو يترك لولبًا رديئًا. تحقق من ذكر اللولبة وخطوته ومن الثقوب."
+    "manufacture.depth_replaced": "الارتفاع السفلي أدناه هو الذي يحدد العمق هنا بدلًا من قيمة العمق.",
+    "manufacture.drill_tap_hole": "مقاس هذه الثقوب لا يناسب ذكر اللولبة هذا: قد ينكسر أو يترك لولبًا رديئًا. تحقق من ذكر اللولبة وخطوته ومن الثقوب.",
+    "manufacture.tool_past_bottom": "تصل الأداة إلى قاع الثقوب أو تتجاوزه، وقد تنكسر. تحقق من العمق والارتفاعات."
   },
   "he": {
     "manufacture.cycle_tap": "הברזה",
-    "manufacture.drill_tap_hole": "גודל הקדחים האלה לא מתאים למברז הזה: הוא עלול להישבר או להשאיר הברגה גרועה. בדקו את המברז, את הפסיעה שלו ואת הקדחים."
+    "manufacture.depth_replaced": "הגובה התחתון שלמטה קובע כאן את העומק, במקום ערך העומק.",
+    "manufacture.drill_tap_hole": "גודל הקדחים האלה לא מתאים למברז הזה: הוא עלול להישבר או להשאיר הברגה גרועה. בדקו את המברז, את הפסיעה שלו ואת הקדחים.",
+    "manufacture.tool_past_bottom": "הכלי מגיע לתחתית הקדחים או מעבר לה, ועלול להישבר. בדקו את העומק ואת הגבהים."
   },
   "ja": {
     "manufacture.cycle_tap": "タップ加工",
-    "manufacture.drill_tap_hole": "この穴の大きさはこのタップに合っていません。タップが折れたり、ねじが正しく切れなかったりすることがあります。タップ、ピッチ、穴を確認してください。"
+    "manufacture.depth_replaced": "深さの値の代わりに、下にある下端の高さで加工の深さが決まります。",
+    "manufacture.drill_tap_hole": "この穴の大きさはこのタップに合っていません。タップが折れたり、ねじが正しく切れなかったりすることがあります。タップ、ピッチ、穴を確認してください。",
+    "manufacture.tool_past_bottom": "工具が穴の底に達するか、底を越えるため、折れることがあります。深さと高さを確認してください。"
   },
   "vi": {
     "manufacture.cycle_tap": "Taro",
-    "manufacture.drill_tap_hole": "Cỡ của các lỗ này không hợp với mũi taro này: nó có thể gãy hoặc để lại ren xấu. Hãy kiểm tra mũi taro, bước ren của nó và các lỗ."
+    "manufacture.depth_replaced": "Chiều cao dưới ở bên dưới quyết định độ sâu, thay cho giá trị chiều sâu.",
+    "manufacture.drill_tap_hole": "Cỡ của các lỗ này không hợp với mũi taro này: nó có thể gãy hoặc để lại ren xấu. Hãy kiểm tra mũi taro, bước ren của nó và các lỗ.",
+    "manufacture.tool_past_bottom": "Dao đi tới đáy lỗ hoặc vượt quá đáy và có thể gãy. Hãy kiểm tra chiều sâu và các độ cao."
   },
   "zh": {
     "manufacture.cycle_tap": "攻丝",
-    "manufacture.drill_tap_hole": "这些孔的尺寸不适合此丝锥：丝锥可能折断，或螺纹不合格。请检查丝锥、其螺距和孔。"
+    "manufacture.depth_replaced": "此处的深度由下方的底部高度决定，而不是深度值。",
+    "manufacture.drill_tap_hole": "这些孔的尺寸不适合此丝锥：丝锥可能折断，或螺纹不合格。请检查丝锥、其螺距和孔。",
+    "manufacture.tool_past_bottom": "刀具到达或超过孔底，可能折断。请检查深度和各高度。"
   },
   "de": {
     "manufacture.cycle_tap": "Gewindebohren",
-    "manufacture.drill_tap_hole": "Diese Bohrungen haben nicht die Größe für diesen Gewindebohrer: Er kann brechen oder ein schlechtes Gewinde hinterlassen. Gewindebohrer, Steigung und Bohrungen prüfen."
+    "manufacture.depth_replaced": "Die untere Höhe darunter bestimmt, wie tief es geht, anstelle der Tiefe.",
+    "manufacture.drill_tap_hole": "Diese Bohrungen haben nicht die Größe für diesen Gewindebohrer: Er kann brechen oder ein schlechtes Gewinde hinterlassen. Gewindebohrer, Steigung und Bohrungen prüfen.",
+    "manufacture.tool_past_bottom": "Das Werkzeug erreicht den Grund der Bohrungen oder geht darüber hinaus und kann brechen. Tiefe und Höhen prüfen."
   },
   "ko": {
     "manufacture.cycle_tap": "탭핑",
-    "manufacture.drill_tap_hole": "이 구멍들의 크기는 이 탭에 맞지 않습니다. 탭이 부러지거나 나사가 제대로 나지 않을 수 있습니다. 탭, 피치, 구멍을 확인하세요."
+    "manufacture.depth_replaced": "깊이 값 대신 아래에 있는 아래쪽 높이가 깊이를 정합니다.",
+    "manufacture.drill_tap_hole": "이 구멍들의 크기는 이 탭에 맞지 않습니다. 탭이 부러지거나 나사가 제대로 나지 않을 수 있습니다. 탭, 피치, 구멍을 확인하세요.",
+    "manufacture.tool_past_bottom": "공구가 구멍 바닥에 닿거나 바닥을 지나가 부러질 수 있습니다. 깊이와 높이를 확인하세요."
   }
 }

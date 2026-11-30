@@ -2084,6 +2084,28 @@ fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_
         (-21.0, true),
         "Z of the tap's tip, and whether the form shows why"
     );
+    // That height is how deep it goes, in place of the depth. The tap goes past the end of its hole, which the
+    // simulation can't show: it is said with any tab, and a click on it opens Heights.
+    let past = tr("manufacture.tool_past_bottom");
+    assert!(h.widget(tr("manufacture.depth_replaced")).is_some() && h.widget(tr("manufacture.drill_depth")).is_none());
+    form_tab(&mut h, "geometry");
+    press(&mut h, past);
+    assert!(h.widget(tr("manufacture.height_bottom")).is_some());
+    // A drill may go past the end of a hole the model has: the simulation shows what it cuts.
+    pick(&mut h, 0);
+    assert!(h.widget(past).is_none());
+    pick(&mut h, 1);
+    drill_form(&mut h).heights.set("bottom", "feature", 0.0);
+    h.frames(3);
+    assert!(h.widget(past).is_none() && h.widget(tr("manufacture.depth_replaced")).is_none() && h.widget(tr("manufacture.drill_depth")).is_some());
+    // A depth typed is looked at as well: to the bottom, 12 down, and just short of it.
+    for (depth, said) in [(12.0, true), (11.9, false), (12.5, true)] {
+        (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (depth, true);
+        h.frames(3);
+        assert_eq!(h.widget(past).is_some(), said, "{depth}");
+    }
+    drill_form(&mut h).typed_depth = false;
+    h.frames(3);
     // The M6 tap is for that hole, and the M10 tap is not: that is said with any tab, and a click on it opens Tool.
     let said = "manufacture.drill_tap_hole";
     form_tab(&mut h, "geometry");
@@ -4056,6 +4078,14 @@ fn bore_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list
     let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
     let wall = |x: f64, y: f64| [x - across, y + across, 18.0];
     let holes = |h: &mut Harness| bore_form(h).params()["contour"]["openings"].clone();
+    // A bottom height that is not the bore's own says how deep it goes, in place of its own bottom.
+    form_tab(&mut h, "heights");
+    for (from, replaced) in [("model_bottom", true), ("feature", false)] {
+        bore_form(&mut h).heights.set("bottom", from, 0.0);
+        h.frames(3);
+        let shown = (h.widget(tr("manufacture.contour_bottom_replaced")).is_some(), h.widget(tr("manufacture.contour_bottom")).is_some());
+        assert_eq!(shown, (replaced, !replaced), "{from}");
+    }
     // One of them is clicked. With another tab open a click on the next is neither the form's pick nor the app's own.
     form_tab(&mut h, "geometry");
     click_model(&mut h, wall(50.0, 30.0));
@@ -5598,6 +5628,39 @@ fn thread_mill_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_anoth
     form_tab(&mut h, "passes");
     press(&mut h, tr("manufacture.drill_no_holes"));
     assert!(h.widget(tr("manufacture.field_setup")).is_some() && h.widget(tr("manufacture.drill_holes")).is_none());
+}
+
+#[test]
+fn thread_mill_says_what_goes_to_the_bottom_of_a_hole_and_where_its_depth_is_from() {
+    // A hole of 8.5 drilled for M10, 12 deep in the block (its top at Z -1), and a 7 mm thread mill with one row
+    // of teeth of 1.5: its tip starts 0.375 under the thread.
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.cylinder", json!({"diameter": 8.5, "height": 12, "base": [30, 20, 8], "operation": "cut"})).unwrap();
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (7.0, 1.5, 1.5, 80.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    let past = tr("manufacture.tool_past_bottom");
+    assert_eq!((thread_form(&mut h).depth, h.widget(past).is_some()), (10.5, false), "a pitch short of the bottom");
+    for (depth, said) in [(11.6, false), (11.7, true), (12.5, true)] {
+        (thread_form(&mut h).depth, thread_form(&mut h).typed_depth) = (depth, true);
+        h.frames(3);
+        assert_eq!(h.widget(past).is_some(), said, "{depth}");
+    }
+    form_tab(&mut h, "tool");
+    press(&mut h, past);
+    assert!(h.widget(tr("manufacture.thread_depth")).is_some());
+    thread_form(&mut h).typed_depth = false;
+    for (from, replaced) in [("model_bottom", true), ("feature", false)] {
+        thread_form(&mut h).heights.set("bottom", from, 0.0);
+        h.frames(3);
+        let shown = (h.widget(tr("manufacture.depth_replaced")).is_some(), h.widget(tr("manufacture.thread_depth")).is_some());
+        assert_eq!((shown, h.widget(past).is_some()), ((replaced, !replaced), replaced), "{from}");
+    }
 }
 
 #[test]
