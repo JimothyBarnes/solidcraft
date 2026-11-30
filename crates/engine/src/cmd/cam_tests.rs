@@ -703,6 +703,13 @@ fn a_contour_with_any_tool_and_one_that_cuts_the_part_free_are_warned_of_everywh
     // Stopped above its bottom, the part is held by what is left under it.
     run(&mut s, "cam.op.edit", json!({"id": "op-1", "contour": {"rpm": 2000, "feed": 500, "bottom": -15}}));
     assert_eq!(places(&mut s), [[1, 1, 0]; 3]);
+    // A depth that comes out as 0.30000000000000004 is said as 0.3, in the toolpath's notes too.
+    let mut stub = mill20();
+    (stub["number"], stub["geometry"]["flute_length"]) = (json!(7), json!(0.2));
+    run(&mut s, "cam.tool.create", json!({"tool": stub}));
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "tool": 7, "contour": {"rpm": 2000, "feed": 500, "bottom": -(0.1 + 0.2)}}));
+    let notes = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["notes"].to_string();
+    assert!(notes.contains("the cut is 0.3 mm deep, more than the 0.2 mm tool 7 reaches down a wall"), "{notes}");
 }
 
 #[test]

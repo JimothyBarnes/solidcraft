@@ -49,6 +49,8 @@ pub(crate) const MAX_LEAVE: f64 = 1_000.0;
 pub(crate) const MIN_STEP: f64 = 1e-3;
 /// Heights closer than this are the same height, mm.
 pub(crate) const SAME_HEIGHT: f64 = 1e-6;
+/// How nearly the distance from a path to the middle of what it goes round is found, mm.
+const MIDDLE_TOLERANCE: f64 = 1e-4;
 /// The most places tried for the way in to one loop.
 const MAX_WAYS_IN: usize = 64;
 /// An arc whose middle is nearer its chord than this is cut as a line, mm.
@@ -644,10 +646,11 @@ impl ContourOp {
                 }
                 // What the tool does not pass over in the middle stays: loose, once the cut is
                 // through.
-                let out = path.inradius(1e-4);
+                let out = path.inradius(MIDDLE_TOLERANCE);
                 let core = 2.0 * (out - radius);
                 if core <= 10.0 * JOINT_TOLERANCE {
-                    middle = middle.max(out);
+                    // As far as it may be: near its side a round end rises steeply.
+                    middle = middle.max(out + MIDDLE_TOLERANCE);
                 } else {
                     notes.push(format!(
                         "{what}: a core about {core:.1} mm across is left in its middle, loose once the cut is through; where it must be cut away, use Pocket"

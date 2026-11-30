@@ -971,6 +971,10 @@ fn what_a_tool_leaves_on_a_wall_and_in_the_middle_of_an_opening_is_warned_of_as_
     let peak = left_at(stock, &d, &ball, &[(0.05, 0.05)]).1[0] + 21.0;
     assert!(peak <= high + 1e-6 && peak > high - 0.02, "{peak} {high}");
     assert!(!said(&hole(&mill20())).iter().any(|text| text.contains("peak")));
+    // In a hole 40 across the axis goes round just its radius from the middle, where a ball is upright: the peak is as high as its
+    // radius, and never said to be lower, though how far out the middle is is known to a ten-thousandth alone.
+    let d = inside.toolpath(None, &ball, &placement, Some("aluminium"), &[circle(20.0)]).unwrap();
+    assert!(said(&d).iter().any(|text| text.contains("it leaves a peak up to 10.000 mm high there")), "{:?}", d.warnings);
     // Passes sideways leave ridges between them, as Face's do: 8 apart, 4 out from each.
     let passes = ContourOp { passes: Some(2), ..ContourOp::default() };
     let d = passes.toolpath(None, &ball, &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();

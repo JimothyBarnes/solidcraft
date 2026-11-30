@@ -2646,7 +2646,7 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
         .find_map(|x| x.operations.iter().find(|o| o.id == p.id).map(|o| (x, o)))
         .ok_or_else(|| bad(CMD, format!("the design has no operation '{}'", p.id)))?;
     let worked = work(s, CMD, &d, setup, op, None, &mut None)?;
-    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).collect();
+    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).map(|note| solidcraft_cam::tidied(&note)).collect();
     let stats = worked.toolpath.stats().map_err(|e| bad(CMD, e.to_string()))?;
     reply(
         CMD,
