@@ -316,8 +316,9 @@ fn any_tool_engraves_the_same_curves_and_one_not_made_to_is_warned_of() {
 
 #[test]
 fn an_engraving_past_the_flutes_is_cut_as_it_is_and_warned_of() {
-    // 6.5 deep with 6 mm of flutes: the path is a longer tool's. A shank of 10 on the 6 mm tool hits
-    // the part in the simulation, and one as wide as the tool does not.
+    // 6.5 deep with 6 mm of flutes: the path is a longer tool's. Nothing cuts the top half millimetre
+    // as the tool goes along, and in the simulation what is above the flutes goes into it, however
+    // narrow. A shank of 10 on the 6 mm tool hits the part as it goes up as well.
     let l = [line((0.0, 0.0), (10.0, 0.0))];
     let deep = EngraveOp { depth: Some(6.5), ..mark() };
     let with = |flutes: f64, shank: f64| {
@@ -334,7 +335,7 @@ fn an_engraving_past_the_flutes_is_cut_as_it_is_and_warned_of() {
         let [past] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
         assert!(past.about == About::Depth && past.text.contains("the engraving is 6.5 mm deep, past tool 7's 6 mm of flutes"), "{past:?}");
     }
-    assert_eq!((long.1, short.1, wide.1 > 0), (0, 0, true));
+    assert!(long.1 == 0 && short.1 > 0 && wide.1 > short.1, "{} {} {}", long.1, short.1, wide.1);
     let just = EngraveOp { depth: Some(6.0), ..mark() };
     assert!(engraved(&just, &l).unwrap().warnings.is_empty());
 }
