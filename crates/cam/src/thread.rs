@@ -339,7 +339,7 @@ impl ThreadOp {
         toolpath.validate()?;
         let mut notes = f.notes;
         notes.push(format!(
-            "the program's feed is the tool's centre's, {centre_feed:.1} mm/min: its circle is {:.3} mm across where the cutting edge's is {} mm, and the edge is fed {:.1}",
+            "the program's feed is the tool's centre's, {centre_feed:.1} mm/min: its circle is {:.3} mm across where the cutting edge's is {} mm, and the edge is fed {:.1} mm/min",
             self.diameter - g.diameter,
             self.diameter,
             f.feed

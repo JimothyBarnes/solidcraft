@@ -230,6 +230,10 @@ impl ThreadForm {
         }
         if self.editing.is_none() {
             let pitch = self.pitch;
+            // With no pitch there is no size to suggest: not the one of other holes or another tool.
+            if !self.typed_diameter {
+                self.diameter = 0.0;
+            }
             if let Some(group) = self.picked().cloned().filter(|_| pitch > 0.0) {
                 if !self.typed_diameter {
                     self.diameter = manufacture_thread_size(group.diameter, pitch);
