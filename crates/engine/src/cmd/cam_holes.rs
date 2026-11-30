@@ -21,6 +21,32 @@ pub(super) struct Hole {
     pub floor: Option<f64>,
 }
 
+/// The holes read lately ([`holes_read`]), each list under its body's geometry and the direction.
+/// Only holes that were read are kept, never a refusal.
+static HOLES: std::sync::Mutex<Vec<([u64; 4], Vec<Hole>)>> = std::sync::Mutex::new(Vec::new());
+/// How many lists are kept: the bodies of a few setups.
+const HOLES_KEPT: usize = 64;
+
+/// The holes of `body` that open along `up` ([`holes_along`]), read once for the same geometry.
+/// Reading them looks at every face, and an operation that cuts threads asks for them at every
+/// change of a number in its form, for its program and for its sheet.
+pub(super) fn holes_read(body: &solidcraft_doc::ModelBody, up: Vec3) -> Result<Vec<Hole>, String> {
+    let key = body.geometry_key().map(|geometry| [geometry, up.x.to_bits(), up.y.to_bits(), up.z.to_bits()]);
+    let known = key.and_then(|k| HOLES.lock().ok().and_then(|kept| kept.iter().find(|(at, _)| *at == k).map(|(_, holes)| holes.clone())));
+    if let Some(holes) = known {
+        return Ok(holes);
+    }
+    let holes = holes_along(&body.body, up)?;
+    if let Some(key) = key
+        && let Ok(mut kept) = HOLES.lock()
+    {
+        kept.retain(|(at, _)| *at != key);
+        kept.insert(0, (key, holes.clone()));
+        kept.truncate(HOLES_KEPT);
+    }
+    Ok(holes)
+}
+
 /// Two directions this near parallel are parallel (the kernel's own measure for a wall's rims).
 const PARALLEL: f64 = 1e-9;
 /// The most cylinder faces read in one body; a body with more is refused rather than half read.
@@ -48,7 +74,7 @@ struct Wall {
 /// it, whose axis runs along `up`, that goes all the way round at its upper end (a pocket's
 /// corner fillet does not) and has nothing above it across its width (a counterbore cut from
 /// the other side does). A mesh body has none: its triangles are not cylinders.
-pub(super) fn holes_along(b: &Body, up: Vec3) -> Result<Vec<Hole>, String> {
+fn holes_along(b: &Body, up: Vec3) -> Result<Vec<Hole>, String> {
     let Some(up) = up.unit() else { return Err("the direction to look for holes along has no length".into()) };
     if b.is_mesh() {
         return Ok(Vec::new());

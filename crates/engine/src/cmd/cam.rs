@@ -450,8 +450,8 @@ fn holes(s: &Session, cmd: &str, setup: &Setup) -> Result<Vec<HoleGroup>> {
     let found = with_bodies(s, cmd, setup, |bodies| {
         let mut all = Vec::new();
         for body in bodies {
-            let of_body = super::cam_holes::holes_along(&body.body, p.z_axis)
-                .map_err(|e| bad(cmd, format!("finding the holes of body '{}': {e}", body.name)))?;
+            let of_body =
+                super::cam_holes::holes_read(body, p.z_axis).map_err(|e| bad(cmd, format!("finding the holes of body '{}': {e}", body.name)))?;
             all.extend(of_body);
         }
         Ok(all)
@@ -1888,7 +1888,14 @@ fn worked_out(
             let done = drill.toolpath_of(&each, start, tool, &placement, material).map_err(failed)?;
             let numbers = serde_json::json!({"rpm": done.rpm, "feed": done.feed, "bottom": done.bottom, "r": done.r, "clearance": done.clearance});
             let into_part = super::cam_drill::into_part(drill, &each, tool);
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part })
+            let mut warnings = done.warnings;
+            if let Some(pitch) = super::cam_drill::tapped(drill, tool) {
+                // What can't be looked for is not said: the holes are no part of the toolpath.
+                let found = holes(s, cmd, setup).unwrap_or_default();
+                let threaded = super::cam_drill::threaded(&each, tool);
+                warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, tool.geometry.diameter, Some(pitch)));
+            }
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
         }
         OperationKind::Face { face } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2057,7 +2064,13 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "centre_feed": done.centre_feed, "plunge_feed": done.plunge_feed, "top": done.top,
                 "bottom": done.bottom, "pitch": done.pitch, "minor": done.minor, "passes": done.passes, "turns": done.turns
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
+            // Its tip goes lower than the thread.
+            let lowest = done.toolpath.stats().map_or(done.bottom, |stats| stats.min.z.min(done.bottom));
+            let threaded: Vec<_> = thread.holes.iter().map(|&at| super::cam_drill::ThreadedHole { at, lowest }).collect();
+            let found = holes(s, cmd, setup).unwrap_or_default();
+            let mut warnings = done.warnings;
+            warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, thread.diameter, None));
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;

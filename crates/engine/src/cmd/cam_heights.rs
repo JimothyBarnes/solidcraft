@@ -21,6 +21,10 @@ use super::cam_outline::face_rings;
 const UPRIGHT: f64 = 1e-9;
 /// The most cells asked with a ray.
 const MAX_RAYS: usize = 2_000_000;
+/// Where a cell's ray is refused, how far beside its centre, each of two ways, it is fired again, mm:
+/// the tip of a drill's point has no outward normal. So near, the side of the point is far less
+/// above its tip than the cut into the part that a simulation calls a gouge.
+const BESIDE: f64 = 1e-3;
 /// How near a flat face's curved edges are followed when its cells are filled, mm.
 const EDGE_TOLERANCE: f64 = 1e-3;
 
@@ -99,8 +103,11 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
                     if rays > MAX_RAYS {
                         return Err(format!("the part's curved faces cover more than {MAX_RAYS} cells: simulate with a larger cell"));
                     }
-                    let from = plane.to_world(field.centre(i, j)) + up * (top + 1.0);
-                    if let Some(hit) = body.fire_ray(from, -up).map_err(said)?
+                    let down = |by: f64| {
+                        let centre = field.centre(i, j);
+                        body.fire_ray(plane.to_world(Vec2 { x: centre.x + by, y: centre.y + by }) + up * (top + 1.0), -up)
+                    };
+                    if let Some(hit) = down(0.0).or_else(|_| down(BESIDE)).map_err(said)?
                         && let Some(height) = heights.get_mut(j * field.nx + i)
                     {
                         // Without the last bits of the ray's arithmetic.

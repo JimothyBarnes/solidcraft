@@ -2162,6 +2162,55 @@ fn a_hole_with_a_drills_point_is_found_and_keeps_no_other_from_being_found() {
     }
 }
 
+#[test]
+fn a_drills_point_under_the_middle_of_a_cell_does_not_stop_the_simulation() {
+    // The stock is 62 x 42 about the hole in the middle of the block: an odd number of cells each way has one
+    // whose middle is right over the tip of the hole's point. The drill fits the point, so that nothing of the part
+    // is cut: a height read beside the tip must not be so far above it that it is called a gouge.
+    for angle in [118.0, 60.0] {
+        let mut s = drilling();
+        run(&mut s, "solid.hole", json!({"position": [30, 20, 20], "diameter": 10, "depth": 8, "type": "drilled", "tip_angle": angle}));
+        let mut tool = drill10();
+        (tool["number"], tool["geometry"]["tip_angle"]) = (json!(9), json!(f64::to_radians(angle)));
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        let drill = json!({"holes": [[0, 0]], "depth": 8, "depth_to": "full_diameter", "cycle": {"type": "drill", "dwell": 0}});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 9, "drill": drill}));
+        for cell in [2.0, 0.4, 2.0 / 7.0] {
+            let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": cell}));
+            assert_eq!(sim["cells"].as_array().unwrap().iter().filter(|n| n.as_u64().unwrap() % 2 == 1).count(), 2, "{sim:#}");
+            assert_eq!((sim["gouge_count"].as_u64(), sim["rapid_hit_count"].as_u64()), (Some(0), Some(0)), "{angle}, cells of {cell}: {sim:#}");
+            assert!(sim["operations"][0]["skipped"].is_null() && sim["operations"][0]["removed"].as_f64() > Some(400.0), "{sim:#}");
+        }
+    }
+}
+
+#[test]
+fn holes_read_lately_are_read_again_when_the_model_changes() {
+    // What was read is kept by the body's geometry: another hole, the same one moved or made wider, and one taken
+    // back are each read again.
+    let mut s = drilling();
+    let found = |s: &Session| -> Vec<(f64, f64, f64, Vec<[f64; 2]>)> {
+        let groups = crate::cmd::manufacture_holes(s, "setup-1").unwrap();
+        groups.into_iter().map(|g| (g.diameter, g.top, g.depth, g.holes)).collect()
+    };
+    let cut = |s: &mut Session, diameter: f64, at: [f64; 3]| {
+        run(s, "solid.cylinder", json!({"diameter": diameter, "height": 30, "base": at, "operation": "cut", "targets": ["Block"]}));
+    };
+    assert_eq!(found(&s), vec![]);
+    for _ in 0..2 {
+        cut(&mut s, 5.0, [10.0, 20.0, 8.0]);
+        assert_eq!((found(&s), found(&s)), (vec![(5.0, -1.0, 12.0, vec![[-20.0, 0.0]])], vec![(5.0, -1.0, 12.0, vec![[-20.0, 0.0]])]));
+        s.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(found(&s), vec![]);
+        cut(&mut s, 5.0, [10.0, 20.0, 10.0]);
+        assert_eq!(found(&s), vec![(5.0, -1.0, 10.0, vec![[-20.0, 0.0]])]);
+        s.execute("edit.undo", &json!({})).unwrap();
+        cut(&mut s, 5.5, [12.0, 20.0, 8.0]);
+        assert_eq!(found(&s), vec![(5.5, -1.0, 12.0, vec![[-18.0, 0.0]])]);
+        s.execute("edit.undo", &json!({})).unwrap();
+    }
+}
+
 /// The notes of the operation `id`'s toolpath, of its setup's program and of its sheet.
 fn notes_everywhere(s: &mut Session, id: &Value) -> [String; 3] {
     [
@@ -2277,7 +2326,7 @@ fn a_tap_at_the_bottom_of_its_hole_is_warned_of_everywhere_and_refused_nowhere()
         run(&mut s, "cam.op.delete", json!({"id": id}));
     }
     // A drill is not looked at: the simulation shows what it cuts.
-    let drill = json!({"holes": [[-20, 0]], "depth": 15, "depth_to": "tip"});
+    let drill = json!({"holes": [[-20, 0]], "depth": 15, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
     let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 3, "drill": drill})).unwrap().warnings;
     assert!(warnings.iter().all(|w| !w.text.contains(words)), "{warnings:?}");
 }
