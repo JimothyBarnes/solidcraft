@@ -441,7 +441,8 @@ fn what_the_haas_post_writes_for_a_tap_in_each_cycle() {
         let d = drilled(&DrillOp { cycle, rpm: Some(500.0), ..op(vec![[0.0, 0.0]], 12.0) }, &tool).unwrap();
         let text = crate::Post::builtin("haas_mill").unwrap().write(&d.toolpath, &ctx(units)).unwrap().text;
         assert!(text.contains(&format!("\n{line}\n")), "{line}:\n{text}");
-        assert_eq!((text.matches("M3").count(), text.matches("M4").count()), (1, 0), "{text}");
+        // (M30 ends the program.)
+        assert_eq!((text.matches("M3\n").count(), text.matches("M4\n").count()), (1, 0), "{text}");
     }
 }
 

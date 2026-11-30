@@ -2146,7 +2146,15 @@ impl DrillForm {
     fn suit_cycle(&mut self) {
         let Some((number, reams)) = self.tools.get(self.tool).map(|tool| (tool.number, tool.reams)) else { return };
         let own = self.tap();
-        self.for_tap = own.is_some();
+        // What was picked and typed for a drill is not for a tap, nor the other way round.
+        if self.for_tap != own.is_some() {
+            let now =
+                Aside { cycle: self.cycle, picked_cycle: self.picked_cycle, feed: self.feed, typed_feed: self.typed_feed, feed_held: self.feed_held };
+            let before = std::mem::replace(&mut self.aside, now);
+            (self.cycle, self.picked_cycle) = (before.cycle, before.picked_cycle);
+            (self.feed, self.typed_feed, self.feed_held) = (before.feed, before.typed_feed, before.feed_held);
+            self.for_tap = own.is_some();
+        }
         if self.pitch_of != Some(number) {
             (self.pitch_of, self.typed_pitch) = (Some(number), false);
         }

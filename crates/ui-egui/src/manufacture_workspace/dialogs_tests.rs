@@ -2250,7 +2250,10 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
     // A pitch is for the tool it was typed for: another one is asked for its own.
     drill_form(&mut h).tool = 1;
     h.frames(3);
-    assert_eq!((drill_form(&mut h).pitch, h.widgets(tr("manufacture.thread_pitch_missing")).len()), (0.0, 1));
+    // (Text on one line is a node of its own in the button that it is in, at the same place.)
+    let mut places = h.widgets(tr("manufacture.thread_pitch_missing"));
+    places.dedup();
+    assert_eq!((drill_form(&mut h).pitch, places.len()), (0.0, 1), "{places:?}");
     (drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch) = (1.0, true);
     h.frames(3);
     press(&mut h, "Create");
