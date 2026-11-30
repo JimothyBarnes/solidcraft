@@ -24,7 +24,7 @@ pub struct CamData {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolCreateParams {
-    /// A tool as in a tool library file; its number must be free in the design.
+    /// A tool as in a tool library file. Another tool may have its number: that is noted.
     pub tool: Value,
 }
 
@@ -32,9 +32,9 @@ pub struct CamToolCreateParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolEditParams {
-    /// The number of the tool to replace.
+    /// The number of the tool to replace, or its id where its number is shared.
     pub number: u32,
-    /// The new tool; operations using `number` must still find a tool by that number.
+    /// The new tool, which keeps the old one's id and operations, also with another number.
     pub tool: Value,
 }
 
@@ -42,6 +42,7 @@ pub struct CamToolEditParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolDeleteParams {
+    /// Its number, or its id where its number is shared.
     pub number: u32,
 }
 
@@ -49,8 +50,13 @@ pub struct CamToolDeleteParams {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CamToolWritten {
     pub number: u32,
+    /// What commands call the tool by from now on: its number, or its id where its number is or
+    /// has been shared. None for a tool that was deleted.
+    pub reference: Option<u32>,
     /// How many tools the design has now.
     pub tools: usize,
+    /// What to check, where other tools have its number.
+    pub notes: Vec<String>,
 }
 
 /// List the design's tools.
@@ -66,6 +72,8 @@ pub struct CamToolListParams {
 /// One of the design's tools, as a list shows it; lengths in mm.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ToolRow {
+    /// What commands call it by: its number, or its id where its number is or has been shared.
+    pub reference: u32,
     pub number: u32,
     pub name: String,
     /// Its kind as a tool file names it (`flat_end_mill`).
