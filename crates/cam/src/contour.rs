@@ -22,13 +22,15 @@ use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
 use crate::feeds::op_feeds;
 use crate::offset::{JOINT_TOLERANCE, offset_regions};
 use crate::placement::Placement;
-use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES, ramp};
+use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES, ramp, sharpest_turn};
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{ArcDirection, Coolant, MAX_FEED, MAX_SPINDLE_RPM, MIN_ARC_RADIUS, Move, Plane, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
 use crate::warning::{self, Warning};
 use crate::{Error, Result};
 
+/// The tools made to cut down a wall. Any other may, with a warning (decision 0052 of the CAM work).
+pub const WALL_TOOLS: [ToolKind; 2] = [ToolKind::FlatEndMill, ToolKind::BullNoseEndMill];
 /// The most levels a contour may take.
 pub const MAX_CONTOUR_LEVELS: usize = 1_000;
 /// How far past the stock the tool's edge is where it goes down, when the operation gives none, mm.
@@ -47,6 +49,8 @@ pub(crate) const MAX_LEAVE: f64 = 1_000.0;
 pub(crate) const MIN_STEP: f64 = 1e-3;
 /// Heights closer than this are the same height, mm.
 pub(crate) const SAME_HEIGHT: f64 = 1e-6;
+/// How nearly the distance from a path to the middle of what it goes round is found, mm.
+const MIDDLE_TOLERANCE: f64 = 1e-4;
 /// The most places tried for the way in to one loop.
 const MAX_WAYS_IN: usize = 64;
 /// An arc whose middle is nearer its chord than this is cut as a line, mm.
@@ -331,10 +335,19 @@ impl ContourOp {
                 }
             }
         }
-        match tool.kind {
-            ToolKind::FlatEndMill | ToolKind::BullNoseEndMill => Ok(()),
-            other => bad(format!("tool {} ({other:?}) does not cut a contour: use a flat or bull-nose end mill", tool.number)),
-        }
+        Ok(())
+    }
+
+    /// What to check of `tool` in a contour `depth` deep in levels of `per_level`, wherever it goes.
+    pub(crate) fn warnings(&self, tool: &Tool, depth: f64, per_level: f64) -> Vec<Warning> {
+        let all = [
+            warning::not_made(tool, &WALL_TOOLS, "cut a contour"),
+            warning::tapping_feed(tool, self.feed),
+            warning::wall(tool, &WALL_TOOLS),
+            warning::past_flutes(tool, per_level),
+            warning::past_reach(tool, depth),
+        ];
+        all.into_iter().flatten().collect()
     }
 
     /// The toolpath from `start` (where the tool is; `None` for above where it first goes down, at
@@ -496,6 +509,13 @@ impl ContourOp {
             let above = std::iter::once(top).chain(levels.iter().copied());
             above.zip(&levels).map(|(above, &z)| above.min(tabs_top) - z).fold(0.0, f64::max)
         });
+        let mut warnings = self.warnings(tool, depth, per_level);
+        warnings.extend(warning::plunges_after_tabs(tool, plunge));
+        if passes > 1 {
+            let turn = rounds.iter().map(|r| sharpest_turn(&r.segs, true)).fold(0.0, f64::max);
+            warnings.extend(warning::ridges(tool, warning::apart_at_corners(stepover, turn), depth));
+        }
+        warnings.extend((self.tabs.is_none() && bottom <= placement.model.min.z + SAME_HEIGHT).then(warning::loose));
         Ok(Contoured {
             toolpath,
             rpm: f.rpm,
@@ -507,7 +527,7 @@ impl ContourOp {
             offset,
             passes,
             stepover,
-            warnings: warning::plunges_after_tabs(tool, plunge).into_iter().collect(),
+            warnings,
             round: rounds.iter().map(|r| r.segs.iter().map(Seg2Geom::length).sum::<f64>()).sum(),
             entries: rounds.iter().map(|r| [r.entry.x, r.entry.y]).collect(),
             leads: rounds.iter().map(Round::lead).collect(),
@@ -544,18 +564,9 @@ impl ContourOp {
         if !(retract - top > SAME_HEIGHT) {
             return bad(format!("the retract height ({retract} mm) must be above the contour's top ({top} mm)"));
         }
-        // The tool runs down the finished wall: the whole of it must be within the tool's reach
-        // below anything wider than its cutting diameter.
         let g = tool.geometry;
         if !(g.diameter > 0.0 && g.diameter <= MAX_COORDINATE) {
             return bad(format!("tool {}'s diameter must be above 0", tool.number));
-        }
-        let reach = if g.shoulder_length > 0.0 { g.shoulder_length } else { g.flute_length };
-        if !(depth <= reach + 1e-9) {
-            return bad(format!(
-                "the cut is {depth} mm deep, more than the {reach} mm tool {} reaches down a wall: raise the bottom or use a longer tool",
-                tool.number
-            ));
         }
         // Levels of equal depth, none deeper than the stepdown.
         let stepdown = self.stepdown.unwrap_or(DEFAULT_CONTOUR_STEPDOWN * g.diameter);
@@ -565,12 +576,6 @@ impl ContourOp {
         }
         let count = count as usize;
         let per_level = depth / count as f64;
-        if !(per_level <= g.flute_length + 1e-9) {
-            return bad(format!(
-                "each level is {per_level} mm deep, past tool {}'s {} mm of flutes: give the operation a smaller stepdown",
-                tool.number, g.flute_length
-            ));
-        }
         let levels: Vec<f64> = (1..=count).map(|k| if k == count { bottom } else { top - per_level * k as f64 }).collect();
         Ok(Depths { top, bottom, levels, per_level, stepdown })
     }
@@ -619,6 +624,8 @@ impl ContourOp {
         let lead = self.lead.unwrap_or(DEFAULT_LEAD_RADIUS * g.diameter);
         let mut rounds = Vec::new();
         let mut notes = Vec::new();
+        // How far from a path the middle of what it goes round is, where the tool clears it.
+        let mut middle = 0.0_f64;
         for (k, opening) in openings.iter().enumerate() {
             let what = format!("opening {}", k + 1);
             let region = Region2 { outer: opening.outer.ccw(), holes: opening.holes.iter().map(|island| island.ccw().reversed()).collect() };
@@ -642,8 +649,12 @@ impl ContourOp {
                 }
                 // What the tool does not pass over in the middle stays: loose, once the cut is
                 // through.
-                let core = 2.0 * (path.inradius(1e-4) - radius);
-                if core > 10.0 * JOINT_TOLERANCE {
+                let out = path.inradius(MIDDLE_TOLERANCE);
+                let core = 2.0 * (out - radius);
+                if core <= 10.0 * JOINT_TOLERANCE {
+                    // As far as it may be: near its side a round end rises steeply.
+                    middle = middle.max(out + MIDDLE_TOLERANCE);
+                } else {
                     notes.push(format!(
                         "{what}: a core about {core:.1} mm across is left in its middle, loose once the cut is through; where it must be cut away, use Pocket"
                     ));
@@ -688,6 +699,8 @@ impl ContourOp {
         let toolpath = Toolpath { start: start.unwrap_or(at(first, clearance)), moves };
         toolpath.validate()?;
 
+        let mut warnings = self.warnings(tool, d.top - d.bottom, d.per_level);
+        warnings.extend(warning::peak(tool, middle, d.top - d.bottom));
         notes.extend(f.notes);
         if lead > 0.0 && rounds.iter().any(|r| r.leads.is_none()) {
             notes.push("there is no room for the arc off the wall in an opening: the tool goes straight up from the wall".into());
@@ -708,7 +721,7 @@ impl ContourOp {
             leads: rounds.iter().map(Round::lead).collect(),
             tabs: Vec::new(),
             tab_top: None,
-            warnings: Vec::new(),
+            warnings,
             notes,
         })
     }

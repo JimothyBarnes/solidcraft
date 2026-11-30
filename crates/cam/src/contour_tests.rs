@@ -1,10 +1,11 @@
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_4, PI};
 
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
 use crate::toolpath::Drawn;
+use crate::warning::testing;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -456,22 +457,7 @@ fn a_slot_as_wide_as_the_tool_is_cut_or_passed_by_and_never_cut_into() {
 
 #[test]
 fn what_cannot_be_contoured_is_refused_with_the_reason() {
-    let drill = {
-        let mut t = mill20();
-        t.kind = ToolKind::Drill;
-        t.geometry.tip_angle = 2.0;
-        t
-    };
-    let short = {
-        let mut t = mill20();
-        t.geometry.flute_length = 5.0;
-        t.geometry.shoulder_length = 30.0;
-        t
-    };
     let cases: Vec<(ContourOp, Tool, &str)> = vec![
-        (ContourOp::default(), drill, "does not cut a contour"),
-        (ContourOp { bottom: Some(-31.0), ..ContourOp::default() }, mill20(), "more than the 30 mm tool 4 reaches down a wall"),
-        (ContourOp { stepdown: Some(8.0), ..ContourOp::default() }, short.clone(), "past tool 4's 5 mm of flutes"),
         (ContourOp { stepdown: Some(0.001), ..ContourOp::default() }, mill20(), "more than 1000 levels"),
         (ContourOp { stepdown: Some(0.0), ..ContourOp::default() }, mill20(), "stepdown"),
         (ContourOp { leave: Some(-0.1), ..ContourOp::default() }, mill20(), "stock to leave"),
@@ -493,15 +479,6 @@ fn what_cannot_be_contoured_is_refused_with_the_reason() {
         let e = op.toolpath(None, &tool, &block(), Some("aluminium"), &[polygon(&BLOCK)]).unwrap_err().to_string();
         assert!(e.contains(expect), "{op:?}: {e:?} does not mention {expect:?}");
     }
-    // The same tool with its 30 mm reach is fine in steps its 5 mm of flutes can take.
-    assert_eq!(
-        ContourOp { stepdown: Some(5.0), ..ContourOp::default() }
-            .toolpath(None, &short, &block(), Some("aluminium"), &[polygon(&BLOCK)])
-            .unwrap()
-            .levels
-            .len(),
-        5
-    );
     // No outline, an open one, one with a curve that is not a line or an arc.
     let with = |outline: &[Loop2]| ContourOp::default().toolpath(None, &mill20(), &block(), Some("aluminium"), outline).unwrap_err().to_string();
     assert!(with(&[]).contains("no outline"));
@@ -907,8 +884,169 @@ fn how_far_the_tool_goes_straight_down_into_stock_after_a_tab_is_warned_of() {
         assert!(d.warnings[0].about == warning::About::Tool && text.contains(&format!("straight down into stock, up to {deepest:.3} mm")), "{text}");
         assert!(text.starts_with("after each tab tool 6 ") && text.contains("it must cut at its center"), "{text}");
     }
-    // With no tabs there is nothing to say.
-    assert_eq!(in_wide(&ContourOp::default()).warnings, vec![]);
+    // With no tabs there is nothing to say of them.
+    assert!(!in_wide(&ContourOp::default()).warnings.iter().any(|warning| warning.text.contains("tab tool")));
+}
+
+/// A circle about the origin, counter-clockwise.
+fn circle(radius: f64) -> Loop2 {
+    Loop2 { segs: [0.0, PI].map(|start| Seg2::Arc { center: q(0.0, 0.0), radius, start, sweep: PI }).to_vec() }
+}
+
+/// The stock 10 mm round the block and 1 over it, and a placement with it.
+fn wide() -> (Placement, Bounds) {
+    let placement = placed_on(Bounds { min: p(0.0, 0.0, 0.0), max: p(60.0, 40.0, 20.0) }, 10.0);
+    let stock = placement.stock;
+    (placement, stock)
+}
+
+/// What `d` warns of, in words.
+fn said(d: &Contoured) -> Vec<&str> {
+    d.warnings.iter().map(|warning| warning.text.as_str()).collect()
+}
+
+/// `d` cut from `stock` by `tool`, and how high what is left stands at each of `places`.
+fn left_at(stock: Bounds, d: &Contoured, tool: &Tool, places: &[(f64, f64)]) -> (crate::sim::Simulation, Vec<f64>) {
+    let sim = cut_from(stock, d, tool);
+    let f = &sim.stock;
+    let at = |v: f64, from: f64, cell: f64| ((v - from) / cell - 0.5).round() as usize;
+    let left = places.iter().map(|&(x, y)| f.at(at(x, f.x, f.dx), at(y, f.y, f.dy)).unwrap()).collect();
+    (sim, left)
+}
+
+#[test]
+fn any_tool_contours_as_a_flat_one_of_its_size_does_and_goes_straight_down_into_nothing() {
+    let typed = ContourOp { rpm: Some(2000.0), feed: Some(500.0), ..ContourOp::default() };
+    let (placement, stock) = wide();
+    let cut = |op: &ContourOp, tool: &Tool, line: Loop2| op.toolpath(None, tool, &placement, Some("aluminium"), &[line]).unwrap();
+    // Round the block in two passes sideways, and round the inside of a hole 24 across.
+    let outside = ContourOp { passes: Some(2), ..typed.clone() };
+    let inside = ContourOp { side: ContourSide::Inside, openings: vec![[0.0, 0.0]], ..typed };
+    // Where there is something under it that is seen: after each of two tabs 2 high, most of a 20 mm disc.
+    let tabs = ContourOp { tabs: Some(Tabs { count: 2, width: None, height: None }), ..outside.clone() };
+    let tabbed = cut(&ContourOp { passes: None, ..tabs }, &mill20(), polygon(&BLOCK));
+    let met = testing::straight_down(stock, &tabbed.toolpath, &mill20()).iter().filter(|(_, removed)| *removed > 100.0).count();
+    assert_eq!(met, 2);
+    for kind in testing::KINDS {
+        let tool = testing::of_kind(&mill20(), kind);
+        for (op, line) in [(&outside, polygon(&BLOCK)), (&inside, circle(12.0))] {
+            let (d, flat) = (cut(op, &tool, line.clone()), cut(op, &mill20(), line));
+            assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+            let not_made = said(&d).iter().filter(|text| text.contains("not made to cut a contour")).count();
+            assert_eq!(not_made, usize::from(!WALL_TOOLS.contains(&kind)), "{kind:?}: {:?}", d.warnings);
+            if crate::sim::Simulation::cuts_with(&tool).is_ok() {
+                let downs = testing::straight_down(stock, &d.toolpath, &tool);
+                assert!(!downs.is_empty() && downs.iter().all(|(_, removed)| *removed < 1e-6), "{kind:?}: {downs:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_a_tool_leaves_on_a_wall_and_in_the_middle_of_an_opening_is_warned_of_as_high_as_it_is() {
+    let (placement, stock) = wide();
+    let kind = |kind: ToolKind| testing::of_kind(&mill20(), kind);
+    let outside = |tool: &Tool| ContourOp::default().toolpath(None, tool, &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
+    // Round the block the tool's axis is 10 from its wall at X 30, so 9.95 from the cell beside it: there a 90 degree
+    // point has risen 9.95 and a ball 10 - sqrt(10² - 9.95²). Both are as wide as their diameter 10 up.
+    for (tool, beside) in [(kind(ToolKind::ChamferMill), 9.95), (kind(ToolKind::BallEndMill), 10.0 - (100.0_f64 - 9.95 * 9.95).sqrt())] {
+        let d = outside(&tool);
+        assert!(said(&d).iter().any(|text| text.contains("only from 10.000 mm above its tip: below that it leaves stock on the wall")), "{d:?}");
+        let (_, left) = left_at(stock, &d, &tool, &[(30.05, 0.05)]);
+        assert!((left[0] + 21.0 - beside).abs() < 1e-6, "{left:?} {beside}");
+    }
+    assert!(said(&outside(&kind(ToolKind::Dovetail))).iter().any(|text| text.contains("widest at its tip: above that it leaves stock on the wall")));
+    // A flat end leaves none, and a bull nose's corner is what it is made to leave.
+    for tool in [mill20(), kind(ToolKind::BullNoseEndMill), kind(ToolKind::Reamer)] {
+        assert!(!said(&outside(&tool)).iter().any(|text| text.contains("on the wall")), "{:?}", tool.kind);
+    }
+    assert_eq!(left_at(stock, &outside(&mill20()), &mill20(), &[(30.05, 0.05)]).1, vec![-21.0]);
+    // In a hole 24 across the axis goes round 2 from the middle, where a ball leaves 10 - sqrt(10² - 2²). (No arc off the wall,
+    // which would take some of it. The cell beside the middle is up to 0.08 nearer the path.)
+    let inside = ContourOp { side: ContourSide::Inside, openings: vec![[0.0, 0.0]], lead: Some(0.0), ..ContourOp::default() };
+    let hole = |tool: &Tool| inside.toolpath(None, tool, &placement, Some("aluminium"), &[circle(12.0)]).unwrap();
+    let (ball, high) = (kind(ToolKind::BallEndMill), 10.0 - 96.0_f64.sqrt());
+    let d = hole(&ball);
+    assert!(said(&d).iter().any(|text| text.contains(&format!("it leaves a peak up to {high:.3} mm high there"))), "{:?}", d.warnings);
+    let peak = left_at(stock, &d, &ball, &[(0.05, 0.05)]).1[0] + 21.0;
+    assert!(peak <= high + 1e-6 && peak > high - 0.02, "{peak} {high}");
+    assert!(!said(&hole(&mill20())).iter().any(|text| text.contains("peak")));
+    // In a hole 40 across the axis goes round just its radius from the middle, where a ball is upright: the peak is as high as its
+    // radius, and never said to be lower, though how far out the middle is is known to a ten-thousandth alone.
+    let d = inside.toolpath(None, &ball, &placement, Some("aluminium"), &[circle(20.0)]).unwrap();
+    assert!(said(&d).iter().any(|text| text.contains("it leaves a peak up to 10.000 mm high there")), "{:?}", d.warnings);
+    // Passes sideways leave ridges between them, as Face's do: 8 apart, 4 out from each.
+    let passes = ContourOp { passes: Some(2), ..ContourOp::default() };
+    let d = passes.toolpath(None, &ball, &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
+    assert!(said(&d).iter().any(|text| text.contains(&format!("ridges up to {:.3} mm high", 10.0 - 84.0_f64.sqrt()))), "{:?}", d.warnings);
+}
+
+#[test]
+fn ridges_between_passes_are_warned_of_as_high_as_they_are_at_an_inside_corner() {
+    // An L with its inside corner at (0, 0). A 20 mm ball goes round it in two passes 8 apart, whose corners are at
+    // (10, 10) and (18, 18). Between them a place (10 + a, 10 + a) is a from the first pass and (8 - a) sqrt(2) from the
+    // second one's corner: the most it can be from both is 8 / (1 + cos 45 degrees), 4.686, and not the 4 it is between
+    // straight passes. There the ball has risen 10 - sqrt(10² - 4.686²).
+    let (placement, stock) = wide();
+    let ball = testing::of_kind(&mill20(), ToolKind::BallEndMill);
+    let part = polygon(&[(-30.0, -20.0), (30.0, -20.0), (30.0, 0.0), (0.0, 0.0), (0.0, 20.0), (-30.0, 20.0)]);
+    let op = ContourOp { passes: Some(2), stepover: Some(8.0), ..ContourOp::default() };
+    let d = op.toolpath(None, &ball, &placement, Some("aluminium"), &[part]).unwrap();
+    let out = 8.0 / (1.0 + FRAC_PI_4.cos());
+    let high = 10.0 - (100.0 - out * out).sqrt();
+    let sim = cut_from(stock, &d, &ball);
+    let mut measured = f64::NEG_INFINITY;
+    for k in 0..=70 {
+        let at = 10.5 + 0.1 * f64::from(k);
+        let f = &sim.stock;
+        let cell = |from: f64, size: f64| ((at - from) / size - 0.5).round() as usize;
+        measured = measured.max(f.at(cell(f.x, f.dx), cell(f.y, f.dy)).unwrap() + 21.0);
+    }
+    assert!((measured - high).abs() < 0.05, "measured {measured}, by hand {high}");
+    assert!(said(&d).iter().any(|text| text.contains(&format!("ridges up to {high:.3} mm high"))), "measured {measured}: {:?}", said(&d));
+}
+
+#[test]
+fn a_contour_past_the_flutes_or_the_reach_is_warned_of_and_the_simulation_shows_what_hits() {
+    let (placement, stock) = wide();
+    let cut = |op: &ContourOp, tool: &Tool| op.toolpath(None, tool, &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
+    let hits = |d: &Contoured, tool: &Tool| cut_from(stock, d, tool).body_hit_count;
+    let of = |d: &Contoured, words: &str| said(d).iter().filter(|text| text.contains(words)).count();
+    // 5 mm of flutes on a neck that reaches 30: 21 mm in levels of at most 8 is three of 7.
+    let mut short = mill20();
+    (short.geometry.flute_length, short.geometry.shoulder_length) = (5.0, 30.0);
+    let d = cut(&ContourOp { stepdown: Some(8.0), ..ContourOp::default() }, &short);
+    assert_eq!((of(&d, "each level is 7 mm deep, past tool 4's 5 mm of flutes"), of(&d, "reaches down a wall")), (1, 0), "{:?}", d.warnings);
+    assert!(hits(&d, &short) > 0);
+    // In levels its flutes can take there is nothing to say, and nothing hits.
+    let d = cut(&ContourOp { stepdown: Some(5.0), ..ContourOp::default() }, &short);
+    assert_eq!((d.levels.len(), of(&d, "flutes"), of(&d, "reaches"), hits(&d, &short)), (5, 0, 0, 0));
+    // A 6 mm cutter 8 long on a 12 mm shank: 21 deep beside the wall, the shank is in the part.
+    let mut necked = mill6();
+    (necked.geometry.flute_length, necked.geometry.shoulder_length, necked.geometry.shank_diameter) = (8.0, 8.0, 12.0);
+    let d = cut(&ContourOp::default(), &necked);
+    assert_eq!((of(&d, "the cut is 21 mm deep, more than the 8 mm tool 6 reaches down a wall"), of(&d, "flutes")), (1, 0), "{:?}", d.warnings);
+    assert!(hits(&d, &necked) > 0);
+    let d = cut(&ContourOp::default(), &mill6());
+    assert_eq!((of(&d, "reaches"), hits(&d, &mill6())), (0, 0));
+}
+
+#[test]
+fn a_part_cut_free_with_nothing_to_hold_it_is_warned_of() {
+    let (placement, _) = wide();
+    let loose = |op: ContourOp| {
+        let d = op.toolpath(None, &mill6(), &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
+        d.warnings.iter().filter(|warning| warning.about == warning::About::Holding).count()
+    };
+    // The model's bottom is at -21: to it and below it the part is free, unless tabs are left.
+    let to = |bottom: Option<f64>| ContourOp { bottom, ..ContourOp::default() };
+    assert_eq!([None, Some(-21.0), Some(-22.0), Some(-20.5)].map(|bottom| loose(to(bottom))), [1, 1, 1, 0]);
+    assert_eq!(loose(ContourOp { tabs: Some(Tabs { count: 2, width: None, height: None }), ..ContourOp::default() }), 0);
+    // Passes sideways take no tabs. Inside, the part stays where it was.
+    assert_eq!(loose(ContourOp { passes: Some(2), ..ContourOp::default() }), 1);
+    let inside = ContourOp { side: ContourSide::Inside, openings: vec![[0.0, 0.0]], ..ContourOp::default() };
+    let d = inside.toolpath(None, &mill6(), &placement, Some("aluminium"), &[circle(12.0)]).unwrap();
+    assert_eq!(d.warnings, vec![]);
 }
 
 #[test]

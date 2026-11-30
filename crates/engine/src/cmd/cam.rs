@@ -2231,6 +2231,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             drills: t.kind == solidcraft_cam::ToolKind::Drill,
             starts: match operation {
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
+                "contour" | "bore" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }
@@ -2645,7 +2646,7 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
         .find_map(|x| x.operations.iter().find(|o| o.id == p.id).map(|o| (x, o)))
         .ok_or_else(|| bad(CMD, format!("the design has no operation '{}'", p.id)))?;
     let worked = work(s, CMD, &d, setup, op, None, &mut None)?;
-    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).collect();
+    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).map(|note| solidcraft_cam::tidied(&note)).collect();
     let stats = worked.toolpath.stats().map_err(|e| bad(CMD, e.to_string()))?;
     reply(
         CMD,

@@ -1677,7 +1677,10 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     press(&mut h, "Cancel");
     add_tool(&mut h, "drill", 6.0);
     ribbon(&mut h, "cam.op.contour");
-    assert!(h.widget(tr("manufacture.no_tool_for_contour")).is_some(), "a drill cuts no wall");
+    // A drill is not made for walls. With nothing else the form has it, and says so.
+    assert!(h.widget(tr("manufacture.no_tool_for_contour")).is_none());
+    let warnings = contour_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+    assert!(warnings.iter().any(|warning| warning.text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
     press(&mut h, "Cancel");
 
     // With the 20 mm end mill (T2) the form shows what the engine works out, nothing typed: down
@@ -2659,6 +2662,56 @@ fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
     assert!(bodies.contains("machines every body that is shown") && h.widgets(&bodies).len() == 1, "{bodies}");
     press(&mut h, &bodies);
     assert!(h.widget(tr("manufacture.face_note")).is_some() && h.widget(&look("geometry")).is_some());
+}
+
+#[test]
+fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.cylinder", json!({"diameter": 24, "height": 30, "base": [30, 20, -5], "operation": "cut"})).unwrap();
+    // T1 a drill, wider than T2, an end mill. Both fit in the hole.
+    add_tool(&mut h, "drill", 12.0);
+    add_tool(&mut h, "flat_end_mill", 8.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let said = |preview: Option<&OperationPreview>| -> Vec<String> {
+        let warnings = preview.map(|preview| preview.warnings.as_slice()).unwrap_or_default();
+        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+    };
+    // Round the outside, and then round the inside, where the form picks the widest that fits of those made for it.
+    ribbon(&mut h, "cam.op.contour");
+    for side in [0, 1] {
+        contour_form(&mut h).side = side;
+        h.frames(3);
+        let form = contour_form(&mut h);
+        assert_eq!((form.tool, form.stepdown), (1, 4.0), "side {side}");
+        assert!(form.worked.get().is_some(), "{:?}", form.worked.trouble());
+    }
+    // Nothing holds the part round the outside: in the app's own words, and not the engine's as well.
+    contour_form(&mut h).side = 0;
+    h.frames(3);
+    let engine = said(contour_form(&mut h).worked.get().map(|(_, preview)| preview)).pop().unwrap();
+    assert!(engine.starts_with("nothing holds a part") && h.widget(&engine).is_none());
+    assert_eq!(h.widgets(tr("manufacture.contour_loose")).len(), 1);
+    // The drill, picked: its warnings are in view, a click on one opens Tool, and it is made.
+    contour_form(&mut h).tool = 0;
+    h.frames(3);
+    form_tab(&mut h, "geometry");
+    let warnings = said(contour_form(&mut h).worked.get().map(|(_, preview)| preview));
+    assert!(warnings[0].contains("is a drill, not made to cut a contour") && h.widgets(&warnings[0]).len() == 1, "{warnings:?}");
+    press(&mut h, &warnings[0]);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
+    // Bore, the same.
+    ribbon(&mut h, "cam.op.bore");
+    assert_eq!(bore_form(&mut h).tool, 1);
+    (bore_form(&mut h).tool, bore_form(&mut h).picked_tool) = (0, true);
+    h.frames(3);
+    let warnings = said(bore_form(&mut h).worked.get().map(|(_, preview)| preview));
+    assert!(warnings.iter().any(|text| text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
+    assert!(warnings.iter().all(|text| h.widgets(text).len() == 1), "{warnings:?}");
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][1]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
 }
 
 #[test]

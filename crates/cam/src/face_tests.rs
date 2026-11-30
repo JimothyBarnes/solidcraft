@@ -221,18 +221,7 @@ fn what_cannot_be_faced_is_refused_with_the_reason() {
 
 /// Tool 4 as a tool of `kind`, with what its kind needs.
 fn of_kind(kind: ToolKind) -> Tool {
-    let mut t = mill20();
-    t.kind = kind;
-    let g = &mut t.geometry;
-    match kind {
-        ToolKind::BallEndMill | ToolKind::Lollipop => g.corner_radius = 10.0,
-        ToolKind::BullNoseEndMill => g.corner_radius = 2.0,
-        ToolKind::ChamferMill | ToolKind::Engraving | ToolKind::SpotDrill | ToolKind::Drill | ToolKind::Dovetail => g.tip_angle = 0.5 * PI,
-        ToolKind::Tap | ToolKind::ThreadMill => g.thread_pitch = 1.5,
-        ToolKind::FlatEndMill | ToolKind::FaceMill | ToolKind::Reamer | ToolKind::SlotCutter => {}
-    }
-    t.validate().unwrap();
-    t
+    crate::warning::testing::of_kind(&mill20(), kind)
 }
 
 /// What `d` warns of about `about`.

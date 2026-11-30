@@ -3,10 +3,11 @@ use std::f64::consts::PI;
 use solidcore_record::Loop2;
 
 use super::*;
-use crate::contour::{ContourSide, CutDirection, Tabs};
+use crate::contour::{ContourSide, CutDirection, Tabs, WALL_TOOLS};
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry, ToolKind};
+use crate::warning::testing;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -212,6 +213,53 @@ fn passes_sideways_are_cut_the_furthest_first_each_along_the_chain() {
     let first_on_wall = ys.iter().position(|&y| near(y, -10.0)).unwrap();
     assert!(ys[..first_on_wall].iter().all(|&y| near(y, -18.0)) && first_on_wall > 0, "{ys:?}");
     assert_eq!(done.entries.len(), 2);
+}
+
+#[test]
+fn along_a_chain_any_tool_goes_where_a_flat_one_does_and_straight_down_into_nothing() {
+    // The front of a boss 20 x 10 in the middle of the block, with a 6 mm tool. The stock's edge is too far from
+    // both ends of the chain for a pass to come in from the air beside it. So the first of two passes, at Y -10.4,
+    // goes down a ramp along itself, and the second, at Y -8, starts 2.4 from it, where the tool goes
+    // straight down to its level. (The first goes straight down to the level above only.)
+    let mut mill6 = mill20();
+    (mill6.geometry.diameter, mill6.geometry.shank_diameter) = (6.0, 6.0);
+    let boss = (mill6, vec![rect(-10.0, -5.0, 10.0, 5.0)], vec![line((-10.0, -5.0), (10.0, -5.0))]);
+    // And the L, whose passes start in the air beside the stock.
+    let l = (mill20(), l_walls(), vec![line((-30.0, 0.0), (20.0, 0.0))]);
+    let op = ContourOp { passes: Some(2), rpm: Some(2000.0), feed: Some(500.0), ..to_ledge() };
+    let stock = block().stock;
+    for (from_the_pass_before, (mill, walls, chain)) in [(true, boss), (false, l)] {
+        let along = |tool: &Tool| op.toolpath_along(None, tool, &block(), Some("aluminium"), &walls, std::slice::from_ref(&chain)).unwrap();
+        let flat = along(&mill);
+        for kind in testing::KINDS {
+            let tool = testing::of_kind(&mill, kind);
+            let d = along(&tool);
+            assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+            let made = WALL_TOOLS.contains(&kind);
+            assert_eq!(d.warnings.iter().any(|warning| warning.text.contains("not made to cut a contour")), !made, "{:?}", d.warnings);
+            if crate::sim::Simulation::cuts_with(&tool).is_ok() {
+                let downs = testing::straight_down(stock, &d.toolpath, &tool);
+                let there = downs.iter().any(|(at, _)| near(at.z, -11.0) && at.x.abs() < 31.0 && at.y.abs() < 21.0);
+                assert_eq!(there, from_the_pass_before, "{kind:?}: {downs:?}");
+                assert!(downs.iter().all(|(_, removed)| *removed < 1e-6), "{kind:?}: {downs:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ridges_along_a_chain_are_warned_of_by_its_sharpest_corner() {
+    // Round the inside corner of the L, a right angle, and along a straight wall, with a ball end mill: 8 apart, the
+    // ridges are as between straight passes 8 / (1 + cos 45 degrees) out, and 4.
+    let ball = testing::of_kind(&mill20(), ToolKind::BallEndMill);
+    let op = ContourOp { passes: Some(2), stepover: Some(8.0), ..to_ledge() };
+    let round = vec![line((-30.0, 0.0), (20.0, 0.0)), line((20.0, 0.0), (20.0, -20.0))];
+    let straight = vec![line((-30.0, 0.0), (30.0, 0.0))];
+    for (walls, chain, out) in [(l_walls(), round, 8.0 / (1.0 + 0.5_f64.sqrt())), (step_walls(), straight, 4.0)] {
+        let d = op.toolpath_along(None, &ball, &block(), Some("aluminium"), &walls, &[chain]).unwrap();
+        let said = format!("ridges up to {:.3} mm high", 10.0 - (100.0 - out * out).sqrt());
+        assert!(d.warnings.iter().any(|warning| warning.text.contains(&said)), "{said}: {:?}", d.warnings);
+    }
 }
 
 #[test]

@@ -1039,6 +1039,13 @@ fn turn_between(seg: &Seg2, next: &Seg2) -> f64 {
     (a.x * b.y - a.y * b.x).abs().atan2(a.x * b.x + a.y * b.y)
 }
 
+/// The most a path along `segs` turns from one to the next, radians, and from the last to the
+/// first where it goes round (`closed`).
+pub(crate) fn sharpest_turn(segs: &[Seg2], closed: bool) -> f64 {
+    let round = segs.last().zip(segs.first()).filter(|_| closed);
+    segs.iter().zip(segs.iter().skip(1)).chain(round).map(|(seg, next)| turn_between(seg, next)).fold(0.0, f64::max)
+}
+
 /// How long the stretch of a finishing pass of `finish` mm is, either side of a corner it turns
 /// by `turn` at, that the corner accounts for, mm: four times the stock at most. Up to a right
 /// angle it is where the tool is in the stock of the wall ahead as well, `finish / sin(turn)`:
