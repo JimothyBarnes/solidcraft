@@ -1,4 +1,4 @@
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_4, PI};
 
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
@@ -979,6 +979,31 @@ fn what_a_tool_leaves_on_a_wall_and_in_the_middle_of_an_opening_is_warned_of_as_
     let passes = ContourOp { passes: Some(2), ..ContourOp::default() };
     let d = passes.toolpath(None, &ball, &placement, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
     assert!(said(&d).iter().any(|text| text.contains(&format!("ridges up to {:.3} mm high", 10.0 - 84.0_f64.sqrt()))), "{:?}", d.warnings);
+}
+
+#[test]
+fn ridges_between_passes_are_warned_of_as_high_as_they_are_at_an_inside_corner() {
+    // An L with its inside corner at (0, 0). A 20 mm ball goes round it in two passes 8 apart, whose corners are at
+    // (10, 10) and (18, 18). Between them a place (10 + a, 10 + a) is a from the first pass and (8 - a) sqrt(2) from the
+    // second one's corner: the most it can be from both is 8 / (1 + cos 45 degrees), 4.686, and not the 4 it is between
+    // straight passes. There the ball has risen 10 - sqrt(10² - 4.686²).
+    let (placement, stock) = wide();
+    let ball = testing::of_kind(&mill20(), ToolKind::BallEndMill);
+    let part = polygon(&[(-30.0, -20.0), (30.0, -20.0), (30.0, 0.0), (0.0, 0.0), (0.0, 20.0), (-30.0, 20.0)]);
+    let op = ContourOp { passes: Some(2), stepover: Some(8.0), ..ContourOp::default() };
+    let d = op.toolpath(None, &ball, &placement, Some("aluminium"), &[part]).unwrap();
+    let out = 8.0 / (1.0 + FRAC_PI_4.cos());
+    let high = 10.0 - (100.0 - out * out).sqrt();
+    let sim = cut_from(stock, &d, &ball);
+    let mut measured = f64::NEG_INFINITY;
+    for k in 0..=70 {
+        let at = 10.5 + 0.1 * f64::from(k);
+        let f = &sim.stock;
+        let cell = |from: f64, size: f64| ((at - from) / size - 0.5).round() as usize;
+        measured = measured.max(f.at(cell(f.x, f.dx), cell(f.y, f.dy)).unwrap() + 21.0);
+    }
+    assert!((measured - high).abs() < 0.05, "measured {measured}, by hand {high}");
+    assert!(said(&d).iter().any(|text| text.contains(&format!("ridges up to {high:.3} mm high"))), "measured {measured}: {:?}", said(&d));
 }
 
 #[test]

@@ -146,6 +146,14 @@ pub(crate) fn plunges_after_tabs(tool: &Tool, depth: f64) -> Option<Warning> {
 /// The lowest ridge that is warned of, and the least that is of going down into stock, mm.
 const RIDGE: f64 = 1e-3;
 
+/// How far apart straight passes are that leave ridges as high as those between passes `stepover`
+/// from each other that turn by `turn` radians at most. At a corner a place between two passes is
+/// at its furthest `out` from the sides of the one, and `(stepover - out) / cos(turn / 2)` from the
+/// corner of the other: more than half the stepover.
+pub(crate) fn apart_at_corners(stepover: f64, turn: f64) -> f64 {
+    2.0 * stepover / (1.0 + (0.5 * turn).cos())
+}
+
 /// Where `tool` leaves ridges between straight passes `apart` from each other, in a cut `depth` deep.
 pub(crate) fn ridges(tool: &Tool, apart: f64, depth: f64) -> Option<Warning> {
     let high = tool.rise(0.5 * apart).min(depth);

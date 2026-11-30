@@ -22,7 +22,7 @@ use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
 use crate::feeds::op_feeds;
 use crate::offset::{JOINT_TOLERANCE, offset_regions};
 use crate::placement::Placement;
-use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES, ramp};
+use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES, ramp, sharpest_turn};
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{ArcDirection, Coolant, MAX_FEED, MAX_SPINDLE_RPM, MIN_ARC_RADIUS, Move, Plane, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
@@ -511,7 +511,10 @@ impl ContourOp {
         });
         let mut warnings = self.warnings(tool, depth, per_level);
         warnings.extend(warning::plunges_after_tabs(tool, plunge));
-        warnings.extend((passes > 1).then(|| warning::ridges(tool, stepover, depth)).flatten());
+        if passes > 1 {
+            let turn = rounds.iter().map(|r| sharpest_turn(&r.segs, true)).fold(0.0, f64::max);
+            warnings.extend(warning::ridges(tool, warning::apart_at_corners(stepover, turn), depth));
+        }
         warnings.extend((self.tabs.is_none() && bottom <= placement.model.min.z + SAME_HEIGHT).then(warning::loose));
         Ok(Contoured {
             toolpath,
