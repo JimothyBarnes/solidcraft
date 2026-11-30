@@ -64,7 +64,7 @@ pub(crate) fn furthest(around: Aabb2, far: impl Fn(Vec2) -> f64, holds: impl Fn(
             return None;
         }
         let from = far(middle);
-        from.is_finite().then(|| (Square { middle, half, most: from + reach }, if inside { from } else { 0.0 }))
+        from.is_finite().then_some((Square { middle, half, most: from + reach }, if inside { from } else { 0.0 }))
     };
     let half = 0.5 * width.min(height).max(width.max(height) / MOST_ALONG);
     let along = |length: f64| (0.5 * length / half - 1e-9).ceil().clamp(1.0, MOST_ALONG) as usize;

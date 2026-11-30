@@ -1503,6 +1503,13 @@ fn rest_machining_after_a_tool_that_is_not_flat_goes_straight_down_into_what_it_
         let text = warned.unwrap().text;
         assert!(text.contains("takes tool 5 to have cleared") && text.contains(&format!("leave up to {high:.3} mm, which tool 2 goes")), "{text}");
     }
+    // Typed in inches to three places, 0.787 is 19.9898 mm and 0.788 is 20.0152: still the 20 mm ball, and not the 19.5 mm one.
+    let ball = Tool { number: 5, ..testing::of_kind(&mill(20.0), ToolKind::BallEndMill) };
+    let other = Tool { number: 6, ..testing::of_kind(&mill(19.5), ToolKind::BallEndMill) };
+    for typed in [0.787 * 25.4, 0.788 * 25.4, 20.0] {
+        let text = crate::warning::rest_warning(&mill10(), typed, &[&ball, &other]).unwrap().text;
+        assert!(text.contains("takes tool 5 to have cleared"), "{typed}: {text}");
+    }
     // With no tool that wide before it, that it is taken to be flat is said.
     for before in [vec![], vec![&mill(8.0)]] {
         let text = crate::warning::rest_warning(&mill10(), 20.0, &before).unwrap().text;

@@ -1949,6 +1949,7 @@ fn pocket_offers_the_pockets_found_and_the_widest_tool_that_fits() {
     ribbon(&mut h, "cam.op.pocket");
     let form = pocket_form(&mut h);
     assert_eq!((form.pocket, form.picked().len(), form.pockets().len()), (0, 1, 1));
+    form_tab(&mut h, "geometry");
     assert!(h.widget("60.00 × 40.00 × 6.00 mm").is_some() && h.widget("2 × 3.50 mm").is_some());
 }
 
@@ -4980,8 +4981,9 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     press(&mut h, "Create");
     assert_eq!(data(&mut h)["setups"][0]["operations"][0]["tool"], json!(1));
 
-    // Pocket, with an end mill there already: the button is by the Tool row too. Add Tool is set
-    // to a flat end mill; cancelled, Pocket comes back as it was.
+    // Pocket, with a pocket to cut and a tool there already, the face mill: the button is by the Tool row too. Add Tool
+    // is set to a flat end mill; cancelled, Pocket comes back as it was.
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 5, "corner": [20, 10, 15], "operation": "cut"})).unwrap();
     ribbon(&mut h, "cam.op.pocket");
     let before = pocket_form(&mut h).params();
     press(&mut h, tr("manufacture.new_tool"));
@@ -5063,6 +5065,7 @@ fn an_operations_heights_are_set_in_its_form_kept_and_picked_on_the_model() {
     // Its bottom from a point picked on the model: the button waits for a click, which is the
     // height's and not a pocket picked; the click on the plate's top (Z 20, so Z -1 in the
     // WCS), less 3, is one Z for the pocket: Z -4.
+    form_tab(&mut h, "heights");
     pocket_form(&mut h).heights.pick("bottom");
     h.frames(2);
     pocket_form(&mut h).heights.set("bottom", "point", -3.0);

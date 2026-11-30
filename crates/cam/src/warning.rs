@@ -155,11 +155,15 @@ pub(crate) fn plunges_to_finish(tool: &Tool, high: f64) -> Option<Warning> {
     })
 }
 
+/// How much the width of a tool as typed may be off and still be that tool's, mm: more than three
+/// places in inches are.
+const AS_WIDE: f64 = 0.02;
+
 /// What to check where rest machining with `tool` takes a tool `width` across to have cleared its
 /// whole width, and goes straight down there. `before` are the tools of the setup's operations
 /// before it. `None` when those as wide are all flat at their ends.
 pub fn rest_warning(tool: &Tool, width: f64, before: &[&Tool]) -> Option<Warning> {
-    let as_wide = before.iter().filter(|t| (t.geometry.diameter - width).abs() <= 1e-6);
+    let as_wide = before.iter().filter(|t| (t.geometry.diameter - width).abs() <= AS_WIDE);
     let text = match as_wide.map(|t| (t.point_length(), t.number)).max_by(|a, b| a.0.total_cmp(&b.0)) {
         Some((high, _)) if high <= RIDGE => return None,
         Some((high, number)) => format!(
