@@ -1,0 +1,34 @@
+{
+  "en": {
+    "manufacture.help_engrave_depth": "How deep the tool's tip goes below the surface.",
+    "manufacture.help_engrave_sketch": "The sketch to follow: its lines, its curves and its text."
+  },
+  "ar": {
+    "manufacture.help_engrave_depth": "مقدار نزول رأس الأداة تحت السطح.",
+    "manufacture.help_engrave_sketch": "الرسم التخطيطي الذي تتبعه الأداة: خطوطه ومنحنياته ونصه."
+  },
+  "he": {
+    "manufacture.help_engrave_depth": "כמה חוד הכלי יורד מתחת למשטח.",
+    "manufacture.help_engrave_sketch": "הסקיצה שהכלי עוקב אחריה: הקווים, העקומות והטקסט שלה."
+  },
+  "ja": {
+    "manufacture.help_engrave_depth": "工具の先端が表面より下に入る深さです。",
+    "manufacture.help_engrave_sketch": "工具がたどるスケッチです。線、曲線、文字をたどります。"
+  },
+  "vi": {
+    "manufacture.help_engrave_depth": "Mũi dao đi xuống dưới bề mặt bao nhiêu.",
+    "manufacture.help_engrave_sketch": "Bản phác thảo mà dao đi theo: các đường thẳng, đường cong và chữ của nó."
+  },
+  "zh": {
+    "manufacture.help_engrave_depth": "刀尖低于表面的深度。",
+    "manufacture.help_engrave_sketch": "刀具所沿的草图：包括其中的直线、曲线和文字。"
+  },
+  "de": {
+    "manufacture.help_engrave_depth": "Wie tief die Werkzeugspitze unter die Oberfläche geht.",
+    "manufacture.help_engrave_sketch": "Die Skizze, der das Werkzeug folgt: ihre Linien, Kurven und ihr Text."
+  },
+  "ko": {
+    "manufacture.help_engrave_depth": "공구 끝이 표면 아래로 내려가는 깊이입니다.",
+    "manufacture.help_engrave_sketch": "공구가 따라갈 스케치입니다. 선, 곡선, 문자를 따라갑니다."
+  }
+}

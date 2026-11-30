@@ -809,6 +809,32 @@ fn a_chamfer_with_a_drill_is_warned_of_everywhere_and_refused_nowhere() {
 }
 
 #[test]
+fn an_engraving_with_a_drill_past_its_flutes_is_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 3 is a drill with 40 mm of flutes; tool 7 an engraving tool, which a form starts with.
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": engraver()}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 20}));
+    run(&mut s, "sketch.line", json!({"points": [[10, 10], [40, 10]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let found = crate::cmd::manufacture_sketches(&s, "setup-1").unwrap();
+    assert_eq!(found.len(), 1, "{sketch}");
+    let offered = crate::cmd::manufacture_tools(&s.doc, "engrave");
+    assert_eq!(offered.iter().map(|tool| (tool.number, tool.starts)).collect::<Vec<_>>(), [(3, false), (7, true)]);
+    let engrave = json!({"setup": "setup-1", "tool": 3, "engrave": {"sketch": found[0].name, "depth": 40.5}});
+    let words = ["tool 3 is a drill, not made to engrave", "the engraving is 40.5 mm deep, past tool 3's 40 mm of flutes"];
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.engrave", &engrave).unwrap();
+    let about: Vec<About> = preview.warnings.iter().map(|warning| warning.about).collect();
+    assert_eq!(about, [About::Tool, About::Depth], "{:?}", preview.warnings);
+    let id = run(&mut s, "cam.op.engrave", engrave)["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        for words in words {
+            assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{words}: {}", value["notes"]);
+        }
+    }
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));

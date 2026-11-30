@@ -311,6 +311,21 @@ impl Tool {
         }
     }
 
+    /// How far from its axis the tool's end is `up` above its tip, mm: [`Tool::rise`] the other way
+    /// round, and its radius above its end. Twice that is how wide a groove it leaves `up` deep. (One
+    /// that is widest lower down, as a dovetail cutter, is taken to be as wide as it is there.)
+    pub fn out(&self, up: f64) -> f64 {
+        let (g, radius) = (self.geometry, 0.5 * self.geometry.diameter);
+        let (up, radius) = (up.max(0.0), radius.max(0.0));
+        if g.tip_angle > 0.0 && self.kind != ToolKind::Dovetail {
+            (0.5 * g.tip_diameter + up * (0.5 * g.tip_angle).tan()).min(radius)
+        } else {
+            let corner = g.corner_radius.clamp(0.0, radius);
+            let up = up.min(corner);
+            radius - corner + (up * (2.0 * corner - up)).max(0.0).sqrt()
+        }
+    }
+
     /// The numbers the tool cuts `material` with: its data for it, else its first. A tool with one
     /// set of settings has them for everything (decision 0046 of the CAM work).
     pub fn data_for(&self, material: &str) -> Option<&CuttingData> {

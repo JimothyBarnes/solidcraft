@@ -22,7 +22,11 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, About, Warning};
 
+/// The kinds of tool made to engrave. Any other can, with a warning (decision 0052 of the CAM work).
+pub const ENGRAVING_TOOLS: [ToolKind; 6] =
+    [ToolKind::Engraving, ToolKind::ChamferMill, ToolKind::SpotDrill, ToolKind::FlatEndMill, ToolKind::BallEndMill, ToolKind::BullNoseEndMill];
 /// How deep an engraving goes when the operation gives no depth, mm.
 pub const DEFAULT_ENGRAVE_DEPTH: f64 = 0.2;
 /// The shallowest engraving, mm.
@@ -71,13 +75,15 @@ pub struct Engraved {
     pub width: f64,
     /// The runs the curves were joined into: the length of each, in the order cut.
     pub runs: Vec<f64>,
+    /// What to check before the program is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed).
     pub notes: Vec<String>,
 }
 
 impl EngraveOp {
-    /// Checks the parameters and that `tool` can engrave.
-    pub fn validate(&self, tool: &Tool) -> Result<()> {
+    /// Checks the parameters. Any tool can engrave: what to check of it is in [`Engraved::warnings`].
+    pub fn validate(&self) -> Result<()> {
         if self.sketch.trim().is_empty() || self.sketch.len() > MAX_NAME {
             return bad(format!("an engraving follows a sketch: its name, at most {MAX_NAME} bytes long"));
         }
@@ -93,32 +99,26 @@ impl EngraveOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        let pointed = matches!(tool.kind, ToolKind::Engraving | ToolKind::ChamferMill | ToolKind::SpotDrill);
-        if !pointed && !matches!(tool.kind, ToolKind::FlatEndMill | ToolKind::BallEndMill | ToolKind::BullNoseEndMill) {
-            return bad(format!(
-                "tool {} ({:?}) does not engrave: use an engraving tool, a chamfer mill, a spot drill or an end mill",
-                tool.number, tool.kind
-            ));
-        }
-        let depth = self.depth.unwrap_or(DEFAULT_ENGRAVE_DEPTH);
-        if !(depth <= tool.geometry.flute_length + 1e-9) {
-            return bad(format!("the engraving is {depth} mm deep, past tool {}'s {} mm of flutes", tool.number, tool.geometry.flute_length));
-        }
         Ok(())
     }
 
-    /// How wide the groove `tool` leaves at the surface is, mm, at the operation's depth: a
-    /// pointed tool's cone at that height (no wider than the tool), a ball's chord, an end
-    /// mill's own width.
+    /// How wide the groove `tool` leaves at the surface is, mm, at the operation's depth.
     pub fn width(&self, tool: &Tool) -> f64 {
-        let (g, depth) = (tool.geometry, self.depth.unwrap_or(DEFAULT_ENGRAVE_DEPTH));
-        match tool.kind {
-            ToolKind::Engraving | ToolKind::ChamferMill | ToolKind::SpotDrill => {
-                (g.tip_diameter + 2.0 * depth * (0.5 * g.tip_angle).tan()).min(g.diameter)
-            }
-            ToolKind::BallEndMill if depth < 0.5 * g.diameter => 2.0 * (depth * (g.diameter - depth)).max(0.0).sqrt(),
-            _ => g.diameter,
-        }
+        2.0 * tool.out(self.depth.unwrap_or(DEFAULT_ENGRAVE_DEPTH))
+    }
+
+    /// What to check of an engraving `depth` deep with `tool`.
+    fn warnings(&self, tool: &Tool, depth: f64) -> Vec<Warning> {
+        let flutes = tool.geometry.flute_length;
+        let past = (depth > flutes + 1e-9).then(|| Warning {
+            about: About::Depth,
+            text: format!(
+                "the engraving is {depth} mm deep, past tool {}'s {flutes} mm of flutes: above them it does not cut, and can rub on the part, hit it or break. Use a longer tool, or check it in the simulation{}",
+                tool.number,
+                warning::unseen(tool)
+            ),
+        });
+        [warning::not_made(tool, &ENGRAVING_TOOLS, "engrave"), warning::tapping_feed(tool, self.feed), past].into_iter().flatten().collect()
     }
 
     /// The toolpath from `start` (where the tool is; `None` for above where it first goes down,
@@ -134,7 +134,7 @@ impl EngraveOp {
         surface: f64,
         pieces: &[Seg2],
     ) -> Result<Engraved> {
-        self.validate(tool)?;
+        self.validate()?;
         if pieces.is_empty() {
             return bad(format!("sketch '{}' has no curves to follow", self.sketch));
         }
@@ -206,6 +206,7 @@ impl EngraveOp {
             depth,
             width: self.width(tool),
             runs: runs.iter().map(|run| run.iter().map(Seg2Geom::length).sum()).collect(),
+            warnings: self.warnings(tool, depth),
             notes: f.notes,
         })
     }

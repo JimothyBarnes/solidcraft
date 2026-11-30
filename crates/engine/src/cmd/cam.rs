@@ -93,7 +93,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("setup: id, name?, tool: a flat or bull-nose end mill no wider than the slots, slot: {slots: [[x, y]] a point in each slot, top?, bottom?: Z (default each slot's floor, or the part's bottom where it goes through), stepdown?, ramp_angle?, rpm?, feed?} → id of the new operation: each slot (read from the model at its point when the toolpath is worked out) milled along its middle line, the tool going down along the line to and fro no steeper than the ramp angle and once along it at each level; a tool narrower than a slot leaves the same on each wall, which the toolpath's notes say"),
     CommandSpec::new("cam.op.engrave", "Engrave", crate::checked!("cam.op.engrave", op_engrave)).icon("cam_engrave").doc_only()
         .contract(&TypedContract::<crate::schema::cam::CamOpEngraveParams>::new()).output(output_schema_for::<CamOpWritten>)
-        .params("setup: id, name?, tool: an engraving tool, a chamfer mill, a spot drill or an end mill, engrave: {sketch: the sketch's name, depth?: mm below the surface (default 0.2), top?: Z of the surface (default the sketch's own plane), rpm?, feed?} → id of the new operation: the tool's centre along every drawn curve of the sketch, its text too (read from the sketch when the toolpath is worked out), curves that meet cut in one go; the sketch's plane has to face the tool"),
+        .params("setup: id, name?, tool: any (one that is no engraving tool, chamfer mill, spot drill or end mill is warned of), engrave: {sketch: the sketch's name, depth?: mm below the surface (default 0.2), top?: Z of the surface (default the sketch's own plane), rpm?, feed?} → id of the new operation: the tool's centre along every drawn curve of the sketch, its text too (read from the sketch when the toolpath is worked out), curves that meet cut in one go; the sketch's plane has to face the tool"),
     CommandSpec::new("cam.op.thread", "Thread Mill", crate::checked!("cam.op.thread", op_thread)).icon("cam_thread").doc_only()
         .contract(&TypedContract::<crate::schema::cam::CamOpThreadParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a thread mill narrower than the drilled holes, thread: {holes: [[x, y]] the middle of each hole, diameter: the thread's major diameter, depth: mm of thread from the top, pitch?: mm (default the tool's), top?: Z, hand?: right | left, passes?: (default 2), rpm?, feed?: at the cutting edge} → id of the new operation: in each hole the tool goes down its middle, on to a circle round it by a half turn, round counter-clockwise rising a pitch a turn (a right-hand thread from the bottom up, a left-hand one from the top down), and off by a half turn; the holes have to be drilled to the thread's minor diameter first, a quarter of a pitch deeper than the thread"),
@@ -2030,8 +2030,8 @@ fn worked_out(
         }
         OperationKind::Engrave { engrave } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
-            // Its numbers and tool first: what is wrong with them is said before the sketch is read.
-            engrave.validate(tool).map_err(failed)?;
+            // Its numbers first: what is wrong with them is said before the sketch is read.
+            engrave.validate().map_err(failed)?;
             let (surface, pieces) = sketch_curves(s, &placement, &engrave.sketch).map_err(|e| bad(cmd, of(op, e)))?;
             let levels = Levels::of(op, &placement);
             levels.no_bottom("an engraving goes its depth below its surface").map_err(|e| bad(cmd, of(op, e)))?;
@@ -2045,7 +2045,7 @@ fn worked_out(
                 "width": done.width, "runs": done.runs.len(), "length": done.runs.iter().sum::<f64>()
             });
             // The model has no groove: a cut this deep along the curves is the engraving.
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: done.depth })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.depth })
         }
         OperationKind::Thread { thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2228,7 +2228,6 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
-        "engrave" => solidcraft_cam::EngraveOp { sketch: "any".into(), ..Default::default() }.validate(tool).is_ok(),
         "thread" => tool.kind == solidcraft_cam::ToolKind::ThreadMill,
         _ => true,
     };
@@ -2250,6 +2249,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
                 "contour" | "bore" | "pocket" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "chamfer" => solidcraft_cam::CHAMFER_TOOLS.contains(&t.kind),
+                "engrave" => solidcraft_cam::ENGRAVING_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }
