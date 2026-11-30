@@ -237,7 +237,6 @@ fn what_a_tool_or_the_heights_cannot_do_is_refused() {
             },
             "a tap with no thread pitch",
         ),
-        (with(&|o| o.depth = 41.0), drill10(), "past tool 3's 40 mm of flutes"),
         (with(&|o| o.holes.clear()), drill10(), "1 to 10000 holes"),
         (with(&|o| o.holes = vec![[f64::NAN, 0.0]]), drill10(), "finite"),
         (with(&|o| o.top = Some(f64::INFINITY)), drill10(), "top"),
@@ -388,13 +387,35 @@ fn holes_of_their_own_heights_go_each_to_its_own_bottom_and_cross_at_the_highest
 }
 
 #[test]
-fn holes_of_their_own_heights_are_refused_by_the_deepest_or_the_highest() {
+fn holes_past_the_flutes_are_warned_of_and_the_simulation_shows_a_shank_that_is_too_wide() {
+    // 15 deep to the tip, with 10 mm of flutes.
+    let cut = |flutes: f64, shank: f64| {
+        let mut tool = drill10();
+        (tool.geometry.flute_length, tool.geometry.shank_diameter) = (flutes, shank);
+        let d = DrillOp { depth_to: DepthTo::Tip, ..op(vec![[0.0, 0.0]], 15.0) };
+        let d = drilled(&d, &tool).unwrap();
+        let mut sim = crate::sim::Simulation::new(placed().stock, 0.25, 0.01).unwrap();
+        sim.cut(1, &d.toolpath, &tool).unwrap();
+        let said = d.warnings.iter().filter(|w| w.about == About::Depth && w.text.contains("past tool 3's 10 mm of flutes: chips can pack")).count();
+        (d.toolpath, said, d.warnings.len(), sim.body_hit_count > 0)
+    };
+    let (path, said, all, hit) = cut(10.0, 14.0);
+    assert_eq!((said, all, hit), (1, 1, true));
+    // A shank as wide as the drill follows it down. Chips can pack all the same, and the path is the one a long drill takes.
+    assert_eq!(cut(10.0, 10.0), (path.clone(), 1, 1, false));
+    assert_eq!(cut(40.0, 10.0), (path, 0, 0, false));
+}
+
+#[test]
+fn holes_of_their_own_heights_are_warned_of_by_the_deepest_and_refused_by_the_highest() {
     let o = op(vec![], 0.0);
     let mut holes = stepped();
-    // 41 deep to the tip is past 40 mm of flutes: that hole is named.
+    // 41 deep to the tip is past 40 mm of flutes: that hole is named, in a warning.
     holes[2].depth = 41.0;
-    let e = o.toolpath_of(&holes, None, &drill10(), &placed(), Some("aluminium")).unwrap_err().to_string();
-    assert!(e.contains("the deepest hole (X 20.000 mm Y 0.000 mm) goes 41 mm deep") && e.contains("40 mm of flutes"), "{e}");
+    let d = o.toolpath_of(&holes, None, &drill10(), &placed(), Some("aluminium")).unwrap();
+    assert!(d.warnings.len() == 1 && d.warnings[0].about == About::Depth, "{:?}", d.warnings);
+    let text = &d.warnings[0].text;
+    assert!(text.starts_with("the deepest hole (X 20.000 mm Y 0.000 mm) goes 41 mm deep, past tool 3's 40 mm of flutes"), "{text}");
     // R 2 above a hole on a boss 24 up is above the clearance height (25).
     let mut o = op(vec![], 0.0);
     o.r_above = Some(2.0);
@@ -444,9 +465,13 @@ fn any_tool_drills_to_its_full_diameter_and_one_not_made_to_is_warned_of() {
         assert!(close(tool.point_length(), point) && (tip.bottom - full.bottom - point).abs() < 1e-9, "{:?}: {}", tool.kind, tool.point_length());
         match warned {
             Some(kind) => {
-                assert!(full.notes.iter().filter(|n| n.contains(&format!("tool 3 is {kind}, not a drill"))).count() == 1, "{:?}", full.notes)
+                assert!(
+                    full.warnings.iter().filter(|w| w.text.contains(&format!("tool 3 is {kind}, not a drill"))).count() == 1,
+                    "{:?}",
+                    full.warnings
+                )
             }
-            None => assert!(!full.notes.iter().any(|n| n.contains("not a drill")), "{:?}", full.notes),
+            None => assert!(!full.warnings.iter().any(|w| w.text.contains("not a drill")), "{:?}", full.warnings),
         }
     }
     // A dovetail is widest at its tip: its angle is no point.

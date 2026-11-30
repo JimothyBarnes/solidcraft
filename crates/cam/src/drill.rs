@@ -16,7 +16,7 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
-use crate::warning;
+use crate::warning::{self, About, Warning};
 use crate::{Error, Result};
 
 /// The most holes one drill operation may have.
@@ -121,6 +121,8 @@ pub struct Drilled {
     pub bottom: f64,
     pub r: f64,
     pub clearance: f64,
+    /// What to check before it is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed, a thin chip).
     pub notes: Vec<String>,
 }
@@ -283,13 +285,21 @@ impl DrillOp {
         let Some(deepest) = holes.iter().max_by(|a, b| deep(a).total_cmp(&deep(b))).copied() else {
             return bad("a drill operation has holes to drill".into());
         };
+        let mut warnings: Vec<Warning> = drilling_warning(tool).map(|text| Warning { about: About::Tool, text }).into_iter().collect();
         if deep(&deepest) > g.flute_length + 1e-9 {
             let which = if holes.iter().all(|h| deep(h) == deep(&deepest)) {
                 "the holes go".to_string()
             } else {
                 format!("the deepest hole (X {:.3} mm Y {:.3} mm) goes", deepest.at[0], deepest.at[1])
             };
-            return bad(format!("{which} {} mm deep, past tool {}'s {} mm of flutes: chips would pack", deep(&deepest), tool.number, g.flute_length));
+            let text = format!(
+                "{which} {} mm deep, past tool {}'s {} mm of flutes: chips can pack, and a shank wider than the hole hits the part. Use a longer tool, or check it in the simulation{}",
+                deep(&deepest),
+                tool.number,
+                g.flute_length,
+                warning::unseen(tool)
+            );
+            warnings.push(Warning { about: About::Depth, text });
         }
         let clearance = placement.clearance_z;
         let highest = holes.iter().map(r_of).fold(f64::NEG_INFINITY, f64::max);
@@ -301,7 +311,7 @@ impl DrillOp {
         // radial engagement does not apply. A feed the operation gives is the feed down the hole.
         let radial = if tool.kind.is_axial() { 0.0 } else { g.diameter };
         let f = op_feeds(tool, Engagement { axial: deep(&deepest).max(1e-3), radial }, material, placement.max_rpm, self.rpm, self.feed)?;
-        let (rpm, notes) = (f.rpm, drilling_warning(tool).into_iter().chain(f.notes).collect());
+        let (rpm, notes) = (f.rpm, f.notes);
         let feed = if self.feed.is_some() || tool.kind.is_axial() { f.feed } else { f.plunge_feed };
         // A tap turns a whole number of times a minute, so that the speed and the feed a program
         // gives say its pitch exactly, and feeds one pitch a turn.
@@ -338,7 +348,7 @@ impl DrillOp {
         moves.push(Move::SpindleStop);
         let toolpath = Toolpath { start: start.unwrap_or(above(first.at, clearance)), moves };
         toolpath.validate()?;
-        Ok(Drilled { toolpath, rpm, feed, bottom, r: highest, clearance, notes })
+        Ok(Drilled { toolpath, rpm, feed, bottom, r: highest, clearance, warnings, notes })
     }
 }
 
