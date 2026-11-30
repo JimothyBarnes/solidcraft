@@ -135,11 +135,10 @@ fn hostile_data_is_refused_with_a_reason() {
             Box::new(|d| d.setups[0].operations[0].operation = OperationKind::Face { face: FaceOp { stepover: Some(7.0), ..FaceOp::default() } }),
         ),
         (
-            "it cuts with the tap cycle",
+            "the tap cycle goes by its pitch",
             Box::new(|d| {
-                d.tools[0].kind = crate::tool::ToolKind::Tap;
-                d.tools[0].geometry.thread_pitch = 1.0;
-                d.setups[0].operations[0].operation = OperationKind::Drill { drill: drill_op() };
+                let cycle = crate::DrillCycle::Tap { pitch: 0.0 };
+                d.setups[0].operations[0].operation = OperationKind::Drill { drill: DrillOp { cycle, ..drill_op() } };
             }),
         ),
         (

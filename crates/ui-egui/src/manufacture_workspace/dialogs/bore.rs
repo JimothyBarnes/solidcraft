@@ -317,10 +317,14 @@ impl BoreForm {
                         }
                     }
                     Tab::Heights => {
-                        self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
-                            ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                        })
-                        .changed();
+                        if self.heights.replaces_bottom() {
+                            said(ui, tr("manufacture.contour_bottom_replaced"));
+                        } else {
+                            self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
+                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
+                            })
+                            .changed();
+                        }
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {

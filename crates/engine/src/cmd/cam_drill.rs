@@ -2,8 +2,10 @@
 //! holes picked on the model of any size, each found among the holes the setup can drill each
 //! time the toolpath is worked out and drilled from its own top to its own bottom (decision 0012's
 //! rule), and points picked on the model, each drilled from its own height.
-use solidcore_record::Vec3;
-use solidcraft_cam::{DepthTo, DrillCycle, DrillOp, HoleAt, Placement};
+use solidcore_record::{Vec2, Vec3};
+use solidcraft_cam::{DepthTo, DrillCycle, DrillOp, HoleAt, Placement, Tool, ToolKind, Warning, measure};
+
+use super::About;
 
 use crate::schema::cam::{HoleBottom, HoleGroup};
 
@@ -43,6 +45,93 @@ pub fn manufacture_hole_depth(group: &HoleGroup, tap: Option<f64>) -> (f64, &'st
     )
 }
 
+/// The pitch `drill` cuts a thread at with `tool`, if it does: the tap cycle's, or a tap's own in
+/// any other cycle (decision 0057 of the CAM work).
+pub(super) fn tapped(drill: &DrillOp, tool: &Tool) -> Option<f64> {
+    match drill.cycle {
+        DrillCycle::Tap { pitch } => Some(pitch),
+        _ => (tool.kind == ToolKind::Tap).then_some(tool.geometry.thread_pitch),
+    }
+}
+
+/// A hole that a thread is cut in: its middle, X and Y in the WCS, and the lowest Z the tool goes
+/// to in it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ThreadedHole {
+    pub at: [f64; 2],
+    pub lowest: f64,
+}
+
+/// The holes of `each` as `tool` threads them.
+pub(super) fn threaded(each: &[HoleAt], tool: &Tool) -> Vec<ThreadedHole> {
+    let point = |to: DepthTo| if to == DepthTo::FullDiameter { tool.point_length() } else { 0.0 };
+    each.iter().map(|h| ThreadedHole { at: h.at, lowest: h.top - h.depth - point(h.depth_to) }).collect()
+}
+
+/// A place in an operation this near to the middle of a hole of the model is in that hole, and
+/// heights this near are one, mm.
+const SAME_PLACE: f64 = 1e-3;
+/// How many of its pitches a tap is wider than its hole, at the least and at the most: from what
+/// one that forms its thread needs to a little under the thread's minor diameter (1.08).
+const TAP_HOLES: (f64, f64) = (0.4, 1.25);
+
+/// What to check where tool `number` cuts a thread `major` mm wide in `holes`, by the model's holes
+/// there (`groups`), which a simulation that can't show a thread does not say: that it goes to the
+/// bottom of one or past it, and with a tap (its `pitch`) that one is not its size. Nothing is
+/// said where the model has no hole.
+///
+/// The tool goes through every hole of the model at its place that starts above its lowest point.
+/// The first that is narrower than the thread is the one that is threaded; with none, the last it
+/// goes into. Each has its bottom, also where it steps down to a smaller one, but for one as wide
+/// as the thread that goes on as another (a counterbore over the hole).
+pub(super) fn thread_warnings(groups: &[HoleGroup], holes: &[ThreadedHole], number: u32, major: f64, pitch: Option<f64>) -> Vec<Warning> {
+    // How far past its bottom, the hole, and the Z of the bottom; and the hole with its width.
+    let mut past: Vec<(f64, ThreadedHole, f64)> = Vec::new();
+    let mut unsuited: Vec<(ThreadedHole, f64)> = Vec::new();
+    for hole in holes {
+        let here = |at: &[f64; 2]| measure::apart(Vec2 { x: at[0], y: at[1] }, Vec2 { x: hole.at[0], y: hole.at[1] }) <= SAME_PLACE;
+        let mut there: Vec<&HoleGroup> = groups.iter().filter(|g| g.holes.iter().any(here)).collect();
+        there.sort_by(|a, b| b.top.total_cmp(&a.top));
+        let into: Vec<&HoleGroup> = there.iter().filter(|g| hole.lowest < g.top - SAME_PLACE).copied().collect();
+        let deepest = into
+            .iter()
+            .filter(|g| g.bottom != HoleBottom::Through)
+            .map(|g| (g.top - g.depth, g))
+            .filter(|(end, g)| g.diameter < major || !there.iter().any(|next| next.diameter < g.diameter && (next.top - end).abs() <= SAME_PLACE))
+            .map(|(end, _)| (end - hole.lowest, *hole, end))
+            .filter(|(by, ..)| *by >= -1e-6)
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        past.extend(deepest);
+        if let Some(pitch) = pitch.filter(|pitch| *pitch > 0.0)
+            && let Some(wide) = into.iter().find(|g| g.diameter < major).or(into.last()).map(|g| g.diameter)
+            && !(major - TAP_HOLES.1 * pitch - 1e-6..=major - TAP_HOLES.0 * pitch + 1e-6).contains(&wide)
+        {
+            unsuited.push((*hole, wide));
+        }
+    }
+    let of = |count: usize| if count > 1 { format!(" ({count} holes are like that)") } else { String::new() };
+    let place = |hole: &ThreadedHole| format!("the hole at X {:.3} mm Y {:.3} mm", hole.at[0], hole.at[1]);
+    let mut warnings = Vec::new();
+    if let (Some((hole, wide)), Some(pitch)) = (unsuited.first(), pitch) {
+        let text = format!(
+            "{} is {wide} mm wide, not the size for a {major} mm thread at a pitch of {pitch} mm{}: tool {number} can break, or leave a poor thread. Check the tap, its pitch and the holes",
+            place(hole),
+            of(unsuited.len())
+        );
+        warnings.push(Warning { about: About::Tool, text });
+    }
+    if let Some((_, hole, end)) = past.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+        let text = format!(
+            "tool {number} goes down to Z {:.3} mm in {}, whose full width ends at Z {end:.3} mm{}: it can hit the bottom and break, and the simulation does not show it. Check the depth and the heights",
+            hole.lowest,
+            place(hole),
+            of(past.len())
+        );
+        warnings.push(Warning { about: About::Depth, text });
+    }
+    warnings
+}
+
 fn point(p: &[f64; 3]) -> Vec3 {
     Vec3 { x: p[0], y: p[1], z: p[2] }
 }
@@ -53,6 +142,7 @@ fn point(p: &[f64; 3]) -> Vec3 {
 /// the point, where a hole picked is no longer found.
 pub(super) fn holes_of(
     drill: &DrillOp,
+    tool: &solidcraft_cam::Tool,
     placement: &Placement,
     groups: impl FnOnce() -> Result<Vec<HoleGroup>, String>,
 ) -> Result<Vec<HoleAt>, String> {
@@ -71,10 +161,8 @@ pub(super) fn holes_of(
             .collect());
     }
     let groups = groups()?;
-    let tap = match drill.cycle {
-        DrillCycle::Tap { pitch } => Some(pitch),
-        _ => None,
-    };
+    // A tap goes as deep in any other cycle.
+    let tap = tapped(drill, tool);
     let mut taken: Vec<(usize, usize)> = Vec::new();
     let mut holes = Vec::with_capacity(drill.picked.len());
     for p in &drill.picked {

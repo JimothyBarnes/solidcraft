@@ -450,8 +450,8 @@ fn holes(s: &Session, cmd: &str, setup: &Setup) -> Result<Vec<HoleGroup>> {
     let found = with_bodies(s, cmd, setup, |bodies| {
         let mut all = Vec::new();
         for body in bodies {
-            let of_body = super::cam_holes::holes_along(&body.body, p.z_axis)
-                .map_err(|e| bad(cmd, format!("finding the holes of body '{}': {e}", body.name)))?;
+            let of_body =
+                super::cam_holes::holes_read(body, p.z_axis).map_err(|e| bad(cmd, format!("finding the holes of body '{}': {e}", body.name)))?;
             all.extend(of_body);
         }
         Ok(all)
@@ -1873,10 +1873,10 @@ fn worked_out(
         }),
         OperationKind::Drill { drill } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
-            drill.validate(tool).map_err(failed)?;
+            drill.validate().map_err(failed)?;
             // Each hole from its own top to its own depth, as the operation's heights have them
             // (decision 0040 of the CAM work).
-            let each = super::cam_drill::holes_of(drill, &placement, || holes(s, cmd, setup).map_err(said))
+            let each = super::cam_drill::holes_of(drill, tool, &placement, || holes(s, cmd, setup).map_err(said))
                 .and_then(|found| {
                     let deep = |h: solidcraft_cam::HoleAt| deep_enough(Some(h.top), h.depth, &placement, op);
                     found
@@ -1888,7 +1888,14 @@ fn worked_out(
             let done = drill.toolpath_of(&each, start, tool, &placement, material).map_err(failed)?;
             let numbers = serde_json::json!({"rpm": done.rpm, "feed": done.feed, "bottom": done.bottom, "r": done.r, "clearance": done.clearance});
             let into_part = super::cam_drill::into_part(drill, &each, tool);
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part })
+            let mut warnings = done.warnings;
+            if let Some(pitch) = super::cam_drill::tapped(drill, tool) {
+                // What can't be looked for is not said: the holes are no part of the toolpath.
+                let found = holes(s, cmd, setup).unwrap_or_default();
+                let threaded = super::cam_drill::threaded(&each, tool);
+                warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, tool.geometry.diameter, Some(pitch)));
+            }
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
         }
         OperationKind::Face { face } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2057,7 +2064,13 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "centre_feed": done.centre_feed, "plunge_feed": done.plunge_feed, "top": done.top,
                 "bottom": done.bottom, "pitch": done.pitch, "minor": done.minor, "passes": done.passes, "turns": done.turns
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
+            // Its tip goes lower than the thread.
+            let lowest = done.toolpath.stats().map_or(done.bottom, |stats| stats.min.z.min(done.bottom));
+            let threaded: Vec<_> = thread.holes.iter().map(|&at| super::cam_drill::ThreadedHole { at, lowest }).collect();
+            let found = holes(s, cmd, setup).unwrap_or_default();
+            let mut warnings = done.warnings;
+            warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, thread.diameter, None));
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2203,28 +2216,10 @@ pub struct ToolChoice {
 /// command would refuse.
 pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec<ToolChoice> {
     let Ok(data) = manufacture_data(doc) else { return Vec::new() };
-    let drill = DrillOp {
-        holes: vec![[0.0, 0.0]],
-        picked: Vec::new(),
-        points: Vec::new(),
-        order: Default::default(),
-        top: None,
-        depth: 1.0,
-        depth_to: Default::default(),
-        r_above: None,
-        between: Default::default(),
-        cycle: solidcraft_cam::DrillCycle::Drill { dwell: 0.0 },
-        rpm: None,
-        feed: None,
-    };
-    // A tap drills with the tap cycle at its own pitch.
+    // To Drill a tap has a pitch, at which its own cycle feeds.
     let pitch = |tool: &Tool| (tool.kind == solidcraft_cam::ToolKind::Tap).then_some(tool.geometry.thread_pitch);
-    let taps = |tool: &Tool| {
-        pitch(tool).is_some_and(|pitch| DrillOp { cycle: solidcraft_cam::DrillCycle::Tap { pitch }, ..drill.clone() }.validate(tool).is_ok())
-    };
     let can = |tool: &Tool| match operation {
         "face" => FaceOp::default().validate(tool).is_ok(),
-        "drill" => drill.validate(tool).is_ok() || taps(tool),
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),

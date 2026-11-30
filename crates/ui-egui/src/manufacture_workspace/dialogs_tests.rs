@@ -2049,6 +2049,82 @@ fn simulate_draws_the_stock_as_it_is_left_and_says_what_it_found() {
 }
 
 #[test]
+fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_own() {
+    // A hole of 5 (drilled for M6), 12 deep in the block (its top at Z -1); a 5 mm drill (T1), and taps of 6 x 1
+    // (T2) and 10 x 1.5 (T3).
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.cylinder", json!({"diameter": 5, "height": 12, "base": [30, 20, 8], "operation": "cut"})).unwrap();
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_tool(&mut h, "drill", 5.0);
+    for (diameter, pitch) in [(6.0, 1.0), (10.0, 1.5)] {
+        let mut tool = ToolForm::new(&h.app);
+        tool.kind = KINDS.iter().position(|k| k.0 == "tap").unwrap();
+        (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (diameter, pitch, 25.0, 80.0);
+        (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+        assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    }
+    ribbon(&mut h, "cam.op.drill");
+    let pick = |h: &mut Harness, tool: usize| {
+        let form = drill_form(h);
+        (form.tool, form.picked_tool) = (tool, true);
+        h.frames(3);
+    };
+    let bottom = |h: &mut Harness| drill_form(h).worked.get().and_then(|(_, preview)| preview.numbers["bottom"].as_f64()).unwrap();
+    pick(&mut h, 1);
+    assert_eq!(bottom(&mut h), -12.0, "a pitch short of the hole's bottom");
+    // With the drill the bottom is set to the model's own. A tap is kept to it as well, and shows it.
+    pick(&mut h, 0);
+    drill_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
+    h.frames(3);
+    pick(&mut h, 1);
+    form_tab(&mut h, "heights");
+    assert_eq!(
+        (bottom(&mut h), h.widget(tr("manufacture.height_bottom")).is_some()),
+        (-21.0, true),
+        "Z of the tap's tip, and whether the form shows why"
+    );
+    // That height is how deep it goes, in place of the depth. The tap goes past the end of its hole, which the
+    // simulation can't show: it is said with any tab, and a click on it opens Heights.
+    let past = "it can hit the bottom and break";
+    let said = |h: &mut Harness, words: &str| {
+        let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
+        text
+    };
+    assert!(h.widget(tr("manufacture.depth_replaced")).is_some() && h.widget(tr("manufacture.drill_depth")).is_none());
+    form_tab(&mut h, "geometry");
+    let text = said(&mut h, past).unwrap();
+    press(&mut h, &text);
+    assert!(h.widget(tr("manufacture.height_bottom")).is_some());
+    // A drill may go past the end of a hole the model has: the simulation shows what it cuts.
+    pick(&mut h, 0);
+    assert_eq!(said(&mut h, past), None);
+    pick(&mut h, 1);
+    drill_form(&mut h).heights.set("bottom", "feature", 0.0);
+    h.frames(3);
+    assert!(
+        said(&mut h, past).is_none() && h.widget(tr("manufacture.depth_replaced")).is_none() && h.widget(tr("manufacture.drill_depth")).is_some()
+    );
+    // A depth typed is looked at as well: to the bottom, 12 down, and just short of it.
+    for (depth, at_bottom) in [(12.0, true), (11.9, false), (12.5, true)] {
+        (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (depth, true);
+        h.frames(3);
+        assert_eq!(said(&mut h, past).is_some(), at_bottom, "{depth}");
+    }
+    drill_form(&mut h).typed_depth = false;
+    h.frames(3);
+    // The M6 tap is for that hole, and the M10 tap is not: that is said with any tab, and a click on it opens Tool.
+    form_tab(&mut h, "geometry");
+    assert_eq!(said(&mut h, "not the size for"), None);
+    pick(&mut h, 2);
+    let text = said(&mut h, "not the size for").unwrap();
+    press(&mut h, &text);
+    assert!(h.widget(tr("manufacture.field_tool")).is_some());
+}
+
+#[test]
 fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     let mut h = harness();
     holed(&mut h);
@@ -2075,12 +2151,13 @@ fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     );
     // 200 m/min on 7 mm is 9095 rev/min, to the whole turn, and one pitch a turn.
     assert_eq!((form.rpm, form.feed, form.worked.trouble()), (9095.0, 9095.0, None));
-    assert!(!on_any_tab(&mut h, tr("manufacture.drill_cycle")) && h.widget(tr("manufacture.drill_tool_wider")).is_none());
-    assert!(h.step(&json!({"click": {"handle": "dialog:form_tab:passes"}})).is_err(), "a tap has nothing in Passes");
+    assert!(h.widget(tr("manufacture.drill_tool_wider")).is_none() && h.widget(tr("manufacture.drill_tap_hole")).is_none());
+    form_tab(&mut h, "passes");
+    assert!(h.widget(tr("manufacture.drill_cycle")).is_some() && h.widget(tr("manufacture.tool_thread_pitch")).is_some());
+    assert_eq!((drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch), (1.0, false));
     form_tab(&mut h, "heights");
-    assert!(h.widget(tr("manufacture.drill_depth_tap")).is_some() && h.widget(tr("manufacture.height_bottom")).is_none());
+    assert!(h.widget(tr("manufacture.drill_depth_tap")).is_some() && h.widget(tr("manufacture.height_bottom")).is_some());
     form_tab(&mut h, "tool");
-    assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some() && h.widget("1.00 mm").is_some());
     assert!(h.widget(tr("manufacture.drill_tap_feed")).is_some());
     assert!(h.widget("1.00 mm/rev").is_some(), "the feed is its pitch, shown and not typed");
     // A speed typed is the tap's; its feed stays its pitch, and a feed typed is never sent.
@@ -2096,7 +2173,7 @@ fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     let kept = data(&mut h)["setups"][0]["operations"][0].clone();
     assert_eq!((kept["tool"].as_u64(), kept["operation"]["drill"]["cycle"].clone()), (Some(2), json!({"type": "tap", "pitch": 1.0})));
     assert_eq!((kept["operation"]["drill"]["rpm"].as_f64(), kept["operation"]["drill"]["feed"].clone()), (Some(400.0), Value::Null));
-    // Opened again it is still a tapped hole: the pitch shown, no cycle to choose.
+    // Opened again it is still a tapped hole, at its tap's pitch.
     let form = DrillForm::edit(&h.app, "op-1").unwrap();
     assert_eq!((form.tool, form.params()["drill"]["cycle"].clone()), (1, json!({"type": "tap", "pitch": 1.0})));
     // Blind holes are tapped to one pitch short of their bottom: the two of 8 that are 10 deep.
@@ -2106,6 +2183,126 @@ fn drill_taps_with_a_tap_at_its_pitch_and_a_speed_only() {
     h.frames(3);
     assert_eq!(drill_form(&mut h).depth, 9.0);
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn drill_keeps_a_taps_cycle_and_feed_apart_from_a_drills() {
+    // T1 a 6 mm drill, T2 a tap of 7 with Add Tool's 1 mm pitch. 500 rev/min is typed for both.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    add_tool(&mut h, "tap", 7.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let at = |name: &str| CYCLES.iter().position(|cycle| cycle.0 == name).unwrap();
+    let pick = |h: &mut Harness, tool: usize| {
+        (drill_form(h).tool, drill_form(h).picked_tool) = (tool, true);
+        h.frames(3);
+    };
+    // What is given to the command: the cycle, and the feed where one is typed; and the feed it comes to.
+    let given = |h: &mut Harness| {
+        let drill = drill_form(h).params()["drill"].clone();
+        let feed = drill_form(h).worked.get().map(|(_, preview)| preview.feed).unwrap();
+        (drill["cycle"]["type"].as_str().unwrap().to_string(), drill.get("feed").and_then(Value::as_f64), feed)
+    };
+    let form = drill_form(&mut h);
+    (form.rpm, form.typed_rpm, form.feed, form.typed_feed) = (500.0, true, 100.0, true);
+    (form.cycle, form.picked_cycle) = (at("peck"), true);
+    h.frames(3);
+    assert_eq!(given(&mut h), ("peck".to_string(), Some(100.0), 100.0));
+    // The drill was to be pecked. Pecked, a tap breaks: it is tapped, at its pitch.
+    pick(&mut h, 1);
+    assert_eq!(given(&mut h), ("tap".to_string(), None, 500.0));
+    // With a tapping head it is fed back out, at its pitch's feed until one is typed. What the feed
+    // has to be is said once, with any tab, and a click on it opens Passes.
+    (drill_form(&mut h).cycle, drill_form(&mut h).picked_cycle) = (at("ream"), true);
+    h.frames(3);
+    assert_eq!(given(&mut h), ("ream".to_string(), None, 500.0));
+    let warning = |h: &mut Harness| -> String {
+        let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text)
+    };
+    form_tab(&mut h, "geometry");
+    let said = warning(&mut h);
+    assert!(said.ends_with("1 mm x 500 rpm = 500.0 mm/min") && h.widgets(&said).len() == 1, "{said}");
+    press(&mut h, &said);
+    assert!(h.widget(tr("manufacture.drill_cycle")).is_some());
+    (drill_form(&mut h).feed, drill_form(&mut h).typed_feed) = (450.0, true);
+    h.frames(3);
+    assert!(warning(&mut h).ends_with("and it is 450.0 mm/min: that tears the thread or breaks the tap"), "{}", warning(&mut h));
+    // Each has its own again when it is picked again.
+    pick(&mut h, 0);
+    assert_eq!(given(&mut h), ("peck".to_string(), Some(100.0), 100.0));
+    pick(&mut h, 1);
+    assert_eq!(given(&mut h), ("ream".to_string(), Some(450.0), 450.0));
+    for cycle in ["drill", "peck", "chip_break"] {
+        drill_form(&mut h).cycle = at(cycle);
+        h.frames(3);
+        assert!(warning(&mut h).contains("pulls it back at rapid while it is in its thread: that breaks the tap"), "{cycle}");
+    }
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(2)), "{:?}", h.app.status);
+    // Changed from its row it has the cycle and the feed it was kept with.
+    let form = DrillForm::edit(&h.app, "op-1").unwrap();
+    let drill = form.params()["drill"].clone();
+    assert_eq!((drill["cycle"]["type"].as_str(), drill["feed"].as_f64()), (Some("chip_break"), Some(450.0)));
+}
+
+#[test]
+fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
+    // Two drills of 6 (T1, T2) and the holes of 6.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    ribbon(&mut h, "cam.op.drill");
+    let tap = CYCLES.iter().position(|cycle| cycle.0 == "tap").unwrap();
+    let form = drill_form(&mut h);
+    (form.tool, form.picked_tool, form.cycle, form.picked_cycle) = (0, true, tap, true);
+    h.frames(3);
+    // That its pitch is to be typed is said once, with any tab, and a click on it opens Passes.
+    form_tab(&mut h, "geometry");
+    press(&mut h, tr("manufacture.thread_pitch_missing"));
+    assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some());
+    let why = drill_form(&mut h).worked.trouble().unwrap().to_string();
+    assert!(why.contains("goes by its pitch") && h.widget(&solidcraft_engine::cmd::manufacture_tidied(&why)).is_none(), "{why}");
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("drill", json!([])));
+    // With it the holes are tapped, as deep as with a tap, and what to check is said.
+    (drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch) = (1.25, true);
+    h.frames(3);
+    let form = drill_form(&mut h);
+    assert_eq!((form.params()["drill"]["cycle"].clone(), form.depth), (json!({"type": "tap", "pitch": 1.25}), 24.75));
+    let warnings = form.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap();
+    // Its holes are as wide as the thread would be, which is said too.
+    assert!(
+        warnings.len() == 2
+            && warnings[0].text.contains("is a drill, not saved as a tap")
+            && warnings[1].text.contains("is 6 mm wide, not the size for a 6 mm thread at a pitch of 1.25 mm (3 holes"),
+        "{warnings:?}"
+    );
+    for warning in &warnings {
+        assert_eq!(h.widgets(&solidcraft_engine::cmd::manufacture_tidied(&warning.text)).len(), 1, "{warning:?}");
+    }
+    // A pitch is for the tool it was typed for: another one is asked for its own.
+    drill_form(&mut h).tool = 1;
+    h.frames(3);
+    // (Text on one line is a node of its own in the button that it is in, at the same place.)
+    let mut places = h.widgets(tr("manufacture.thread_pitch_missing"));
+    places.dedup();
+    assert_eq!((drill_form(&mut h).pitch, places.len()), (0.0, 1), "{places:?}");
+    (drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch) = (1.0, true);
+    h.frames(3);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let kept = data(&mut h)["setups"][0]["operations"][0].clone();
+    assert_eq!((kept["tool"].clone(), kept["operation"]["drill"]["cycle"].clone()), (json!(2), json!({"type": "tap", "pitch": 1.0})));
+    row_menu(&mut h, "Drill 1 (T2)", "manufacture.edit");
+    h.frames(3);
+    let form = drill_form(&mut h);
+    assert_eq!((form.pitch, form.typed_pitch, form.params()["drill"]["cycle"].clone()), (1.0, true, json!({"type": "tap", "pitch": 1.0})));
 }
 
 #[test]
@@ -3898,6 +4095,14 @@ fn bore_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list
     let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
     let wall = |x: f64, y: f64| [x - across, y + across, 18.0];
     let holes = |h: &mut Harness| bore_form(h).params()["contour"]["openings"].clone();
+    // A bottom height that is not the bore's own says how deep it goes, in place of its own bottom.
+    form_tab(&mut h, "heights");
+    for (from, replaced) in [("model_bottom", true), ("feature", false)] {
+        bore_form(&mut h).heights.set("bottom", from, 0.0);
+        h.frames(3);
+        let shown = (h.widget(tr("manufacture.contour_bottom_replaced")).is_some(), h.widget(tr("manufacture.contour_bottom")).is_some());
+        assert_eq!(shown, (replaced, !replaced), "{from}");
+    }
     // One of them is clicked. With another tab open a click on the next is neither the form's pick nor the app's own.
     form_tab(&mut h, "geometry");
     click_model(&mut h, wall(50.0, 30.0));
@@ -5440,6 +5645,46 @@ fn thread_mill_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_anoth
     form_tab(&mut h, "passes");
     press(&mut h, tr("manufacture.drill_no_holes"));
     assert!(h.widget(tr("manufacture.field_setup")).is_some() && h.widget(tr("manufacture.drill_holes")).is_none());
+}
+
+#[test]
+fn thread_mill_says_what_goes_to_the_bottom_of_a_hole_and_where_its_depth_is_from() {
+    // A hole of 8.5 drilled for M10, 12 deep in the block (its top at Z -1), and a 7 mm thread mill with one row
+    // of teeth of 1.5: its tip starts 0.375 under the thread.
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.cylinder", json!({"diameter": 8.5, "height": 12, "base": [30, 20, 8], "operation": "cut"})).unwrap();
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (7.0, 1.5, 1.5, 80.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    let past = |h: &mut Harness| {
+        let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let said = warnings.iter().find(|w| w.text.contains("it can hit the bottom and break"));
+        let text = said.map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
+        text
+    };
+    assert_eq!((thread_form(&mut h).depth, past(&mut h)), (10.5, None), "a pitch short of the bottom");
+    for (depth, at_bottom) in [(11.6, false), (11.7, true), (12.5, true)] {
+        (thread_form(&mut h).depth, thread_form(&mut h).typed_depth) = (depth, true);
+        h.frames(3);
+        assert_eq!(past(&mut h).is_some(), at_bottom, "{depth}");
+    }
+    form_tab(&mut h, "tool");
+    let text = past(&mut h).unwrap();
+    press(&mut h, &text);
+    assert!(h.widget(tr("manufacture.thread_depth")).is_some());
+    thread_form(&mut h).typed_depth = false;
+    for (from, replaced) in [("model_bottom", true), ("feature", false)] {
+        thread_form(&mut h).heights.set("bottom", from, 0.0);
+        h.frames(3);
+        let shown = (h.widget(tr("manufacture.depth_replaced")).is_some(), h.widget(tr("manufacture.thread_depth")).is_some());
+        assert_eq!((shown, past(&mut h).is_some()), ((replaced, !replaced), replaced), "{from}");
+    }
 }
 
 #[test]

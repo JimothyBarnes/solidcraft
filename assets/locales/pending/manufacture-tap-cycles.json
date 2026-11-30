@@ -1,0 +1,34 @@
+{
+  "en": {
+    "manufacture.cycle_tap": "Tap",
+    "manufacture.depth_replaced": "The bottom height below says how deep this goes, in place of the depth."
+  },
+  "ar": {
+    "manufacture.cycle_tap": "لولبة",
+    "manufacture.depth_replaced": "الارتفاع السفلي أدناه هو الذي يحدد العمق هنا بدلًا من قيمة العمق."
+  },
+  "he": {
+    "manufacture.cycle_tap": "הברזה",
+    "manufacture.depth_replaced": "הגובה התחתון שלמטה קובע כאן את העומק, במקום ערך העומק."
+  },
+  "ja": {
+    "manufacture.cycle_tap": "タップ加工",
+    "manufacture.depth_replaced": "深さの値の代わりに、下にある下端の高さで加工の深さが決まります。"
+  },
+  "vi": {
+    "manufacture.cycle_tap": "Taro",
+    "manufacture.depth_replaced": "Chiều cao dưới ở bên dưới quyết định độ sâu, thay cho giá trị chiều sâu."
+  },
+  "zh": {
+    "manufacture.cycle_tap": "攻丝",
+    "manufacture.depth_replaced": "此处的深度由下方的底部高度决定，而不是深度值。"
+  },
+  "de": {
+    "manufacture.cycle_tap": "Gewindebohren",
+    "manufacture.depth_replaced": "Die untere Höhe darunter bestimmt, wie tief es geht, anstelle der Tiefe."
+  },
+  "ko": {
+    "manufacture.cycle_tap": "탭핑",
+    "manufacture.depth_replaced": "깊이 값 대신 아래에 있는 아래쪽 높이가 깊이를 정합니다."
+  }
+}
