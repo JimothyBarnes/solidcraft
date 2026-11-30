@@ -440,14 +440,6 @@ fn speed_and_feed(
     (speed, typed)
 }
 
-/// Under the feeds of a form without tabs, what to check before its operation is run (decision
-/// 0052 of the CAM work).
-fn warned(ui: &mut egui::Ui, worked: &Worked<OperationPreview>) {
-    for warning in worked.get().map(|(_, preview)| preview.warnings.as_slice()).unwrap_or_default() {
-        ui_kit::status_line(ui, &worded(ui, warning), ui_kit::StatusTone::Warning);
-    }
-}
-
 /// `warning` as a form says it: in the app's own words where there are some for it.
 fn worded(ui: &egui::Ui, warning: &Warning) -> String {
     match warning.about {
@@ -600,14 +592,6 @@ impl<T> Worked<T> {
 
     fn trouble(&self) -> Option<&str> {
         self.result.as_ref().err().map(String::as_str)
-    }
-}
-
-/// Says that what is `found` on the model changed under the open form, which may have let go of
-/// what was picked, or have something else picked in its place.
-fn found_changed<T>(ui: &mut egui::Ui, found: &Worked<T>) {
-    if found.changed {
-        ui_kit::status_line(ui, tr("manufacture.found_changed"), ui_kit::StatusTone::Warning);
     }
 }
 

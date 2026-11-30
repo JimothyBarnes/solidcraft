@@ -835,6 +835,36 @@ fn an_engraving_with_a_drill_past_its_flutes_is_warned_of_everywhere_and_refused
 }
 
 #[test]
+fn a_thread_with_an_end_mill_is_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 2 is a 10 mm end mill, and tool 8 a thread mill, which a form starts with.
+    let mut s = plate();
+    run(&mut s, "cam.tool.create", json!({"tool": thread_mill()}));
+    let offered = crate::cmd::manufacture_tools(&s.doc, "thread");
+    assert_eq!(offered.iter().map(|tool| (tool.number, tool.starts, tool.pitch)).collect::<Vec<_>>(), [(2, false, None), (8, true, Some(1.5))]);
+    let thread = |pitch: Value| json!({"setup": "setup-1", "tool": 2, "thread": {"holes": [[0, 0]], "diameter": 16, "pitch": pitch, "depth": 6}});
+    let none = crate::cmd::manufacture_preview(&s, "cam.op.thread", &thread(json!(null))).err().unwrap();
+    assert!(none.contains("tool 2 has no thread pitch: give the thread's"), "{none}");
+    let flutes = run(&mut s, "cam.data", json!({}))["data"]["tools"][0]["geometry"]["flute_length"].as_f64().unwrap();
+    let words = [
+        "tool 2 is a flat end mill, not made to mill a thread".to_string(),
+        format!("tool 2's {flutes} mm of flutes are longer than the pitch, 2 mm"),
+    ];
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.thread", &thread(json!(2))).unwrap();
+    assert!(preview.warnings.len() == 2 && preview.warnings.iter().all(|warning| warning.about == About::Tool), "{:?}", preview.warnings);
+    assert_eq!(preview.numbers["turns"], json!(3));
+    let id = run(&mut s, "cam.op.thread", thread(json!(2)))["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        for words in &words {
+            assert_eq!(value["notes"].to_string().matches(words.as_str()).count(), 1, "{words}: {}", value["notes"]);
+        }
+    }
+    // The end mill takes the wall of the hole away, which the simulation finds: there is no hole in the plate.
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1"}));
+    assert!(sim["gouge_count"].as_u64().unwrap() > 0 && sim["operations"][0]["skipped"].is_null(), "{sim:#}");
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
@@ -3610,13 +3640,13 @@ fn a_thread_is_milled_round_drilled_holes_and_posts_as_helical_arcs() {
     assert!(t["numbers"]["passes"].as_array().is_some_and(|p| p.len() == 3) && near(&t["min"], [-21.5, -1.5, -7.375]), "{t}");
     let kept = run(&mut s, "cam.data", json!({}))["data"]["setups"][0]["operations"][0]["operation"].clone();
     assert_eq!((kept["kind"].clone(), kept["thread"]["hand"].clone(), kept["thread"]["passes"].clone()), (json!("thread"), json!("left"), json!(3)));
-    // Refused, with why: a tool that is no thread mill, a thread too small for the tool, no depth.
+    // Refused, with why: no pitch to go by, a thread too small for the tool, no depth.
     let why =
         |s: &mut Session, thread: Value, tool: u32| match s.execute("cam.op.thread", &json!({"setup": "setup-1", "tool": tool, "thread": thread})) {
             Err(e) => e.to_string(),
             Ok(made) => refused(s, "cam.op.toolpath", json!({"id": made["id"]})),
         };
-    assert!(why(&mut s, json!({"holes": [[0, 0]], "diameter": 10, "depth": 6}), 2).contains("does not mill a thread"));
+    assert!(why(&mut s, json!({"holes": [[0, 0]], "diameter": 16, "depth": 6}), 2).contains("tool 2 has no thread pitch"));
     assert!(
         why(&mut s, json!({"holes": [[0, 0]], "diameter": 8, "depth": 6, "pitch": 1.25}), 8)
             .contains("does not go into a hole drilled for this thread")

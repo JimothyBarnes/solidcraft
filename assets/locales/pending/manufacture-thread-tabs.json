@@ -1,0 +1,74 @@
+{
+  "en": {
+    "manufacture.help_thread_depth": "How far down the thread goes, from the top of each hole.",
+    "manufacture.help_thread_diameter": "The thread's major diameter: 0.25 in for 1/4-20, or 10 mm for M10. It starts as the size the hole and the pitch are for. Check it before you cut.",
+    "manufacture.help_thread_hand": "Which way the thread turns. Most threads are right-hand.",
+    "manufacture.help_thread_holes": "The holes to thread, by size and depth. Click holes on the model to thread only those.",
+    "manufacture.help_thread_passes": "How many cuts the thread is made in. More cuts take less at a time and take longer.",
+    "manufacture.help_thread_pitch": "The distance from one thread to the next: 0.05 in for 20 threads per inch. It comes from the tool until you type it.",
+    "manufacture.thread_pitch_missing": "Type the thread's pitch: this tool has none."
+  },
+  "ar": {
+    "manufacture.help_thread_depth": "مقدار نزول اللولب، من أعلى كل ثقب.",
+    "manufacture.help_thread_diameter": "القطر الأكبر للولب: 0.25 بوصة للولب 1/4-20، أو 10 مم للولب M10. يبدأ بالمقاس الموافق للثقب والخطوة. تحقق منه قبل القطع.",
+    "manufacture.help_thread_hand": "الاتجاه الذي يدور فيه اللولب. معظم اللوالب يمينية.",
+    "manufacture.help_thread_holes": "الثقوب المراد لولبتها، حسب المقاس والعمق. انقر ثقوبًا على النموذج للولبتها وحدها.",
+    "manufacture.help_thread_passes": "عدد التمريرات التي يُقطع بها اللولب. كلما زادت قلّ ما يُقطع في كل مرة وطال الوقت.",
+    "manufacture.help_thread_pitch": "المسافة من سن إلى السن التالي: 0.05 بوصة لكل 20 سنًا في البوصة. تأتي من الأداة حتى تكتبها.",
+    "manufacture.thread_pitch_missing": "اكتب خطوة اللولب: ليست لهذه الأداة خطوة."
+  },
+  "he": {
+    "manufacture.help_thread_depth": "כמה ההברגה יורדת, מראש כל קדח.",
+    "manufacture.help_thread_diameter": "הקוטר הגדול של ההברגה: 0.25 אינץ' ל-1/4-20, או 10 מ\"מ ל-M10. הוא מתחיל בגודל שמתאים לקדח ולפסיעה. בדקו אותו לפני החיתוך.",
+    "manufacture.help_thread_hand": "לאיזה כיוון ההברגה פונה. רוב ההברגות ימניות.",
+    "manufacture.help_thread_holes": "הקדחים להברגה, לפי גודל ועומק. לחצו על קדחים במודל כדי להבריג רק אותם.",
+    "manufacture.help_thread_passes": "בכמה מעברים ההברגה נחתכת. יותר מעברים מורידים פחות בכל פעם ולוקחים יותר זמן.",
+    "manufacture.help_thread_pitch": "המרחק משן אחת לבאה: 0.05 אינץ' ל-20 שיניים באינץ'. הוא מגיע מהכלי עד שמקלידים אותו.",
+    "manufacture.thread_pitch_missing": "הקלידו את פסיעת התבריג: לכלי הזה אין פסיעה."
+  },
+  "ja": {
+    "manufacture.help_thread_depth": "各穴の上端から、ねじを切る深さです。",
+    "manufacture.help_thread_diameter": "ねじの呼び径（おねじの外径）です。1/4-20 なら 0.25 インチ、M10 なら 10 mm です。最初は穴とピッチに合う寸法になります。切削前に確認してください。",
+    "manufacture.help_thread_hand": "ねじの向きです。ほとんどのねじは右ねじです。",
+    "manufacture.help_thread_holes": "ねじを切る穴を径と深さで選びます。モデル上で穴をクリックすると、その穴だけにねじを切ります。",
+    "manufacture.help_thread_passes": "ねじを何回に分けて切るかです。多くすると1回の切削量が減り、時間が長くなります。",
+    "manufacture.help_thread_pitch": "ねじ山から次のねじ山までの距離です。1インチあたり20山なら 0.05 インチです。入力するまでは工具の値を使います。",
+    "manufacture.thread_pitch_missing": "ねじピッチを入力してください。この工具にはピッチがありません。"
+  },
+  "vi": {
+    "manufacture.help_thread_depth": "Ren đi xuống bao sâu, tính từ đỉnh của mỗi lỗ.",
+    "manufacture.help_thread_diameter": "Đường kính ngoài của ren: 0,25 in cho 1/4-20, hoặc 10 mm cho M10. Ban đầu là cỡ ứng với lỗ và bước ren. Hãy kiểm tra trước khi cắt.",
+    "manufacture.help_thread_hand": "Ren xoay theo chiều nào. Hầu hết ren là ren phải.",
+    "manufacture.help_thread_holes": "Các lỗ cần cắt ren, theo cỡ và chiều sâu. Nhấp vào các lỗ trên mô hình để chỉ cắt ren các lỗ đó.",
+    "manufacture.help_thread_passes": "Ren được cắt trong bao nhiêu lượt. Nhiều lượt hơn thì mỗi lượt cắt ít hơn và mất nhiều thời gian hơn.",
+    "manufacture.help_thread_pitch": "Khoảng cách từ ren này đến ren kế tiếp: 0,05 in cho 20 ren mỗi inch. Giá trị lấy từ dao cho đến khi bạn nhập.",
+    "manufacture.thread_pitch_missing": "Hãy nhập bước ren: dao này không có bước ren."
+  },
+  "zh": {
+    "manufacture.help_thread_depth": "螺纹从每个孔的顶面向下的深度。",
+    "manufacture.help_thread_diameter": "螺纹大径：1/4-20 为 0.25 英寸，M10 为 10 毫米。初始值为与孔和螺距相符的尺寸。切削前请核对。",
+    "manufacture.help_thread_hand": "螺纹的旋向。大多数螺纹为右旋。",
+    "manufacture.help_thread_holes": "要加工螺纹的孔，按尺寸和深度分组。在模型上点击孔可只加工这些孔。",
+    "manufacture.help_thread_passes": "螺纹分几次切削完成。次数越多，每次切得越少，用时越长。",
+    "manufacture.help_thread_pitch": "相邻两牙之间的距离：每英寸 20 牙为 0.05 英寸。输入之前使用刀具的值。",
+    "manufacture.thread_pitch_missing": "请输入螺距：此刀具没有螺距。"
+  },
+  "de": {
+    "manufacture.help_thread_depth": "Wie weit das Gewinde nach unten geht, von der Oberkante jeder Bohrung aus.",
+    "manufacture.help_thread_diameter": "Der Außendurchmesser des Gewindes: 0,25 Zoll für 1/4-20 oder 10 mm für M10. Am Anfang steht die Größe, die zu Bohrung und Steigung passt. Vor dem Fräsen prüfen.",
+    "manufacture.help_thread_hand": "In welche Richtung das Gewinde läuft. Die meisten Gewinde sind rechtsgängig.",
+    "manufacture.help_thread_holes": "Die Bohrungen, die ein Gewinde bekommen, nach Größe und Tiefe. Mit Klicks am Modell bekommen nur die angeklickten eines.",
+    "manufacture.help_thread_passes": "In wie vielen Durchgängen das Gewinde gefräst wird. Mehr Durchgänge nehmen jeweils weniger ab und dauern länger.",
+    "manufacture.help_thread_pitch": "Der Abstand von einem Gewindegang zum nächsten: 0,05 Zoll bei 20 Gängen pro Zoll. Er kommt vom Werkzeug, bis er eingegeben wird.",
+    "manufacture.thread_pitch_missing": "Die Gewindesteigung eingeben: Dieses Werkzeug hat keine."
+  },
+  "ko": {
+    "manufacture.help_thread_depth": "각 구멍의 윗면에서 나사를 내는 깊이입니다.",
+    "manufacture.help_thread_diameter": "나사의 바깥지름입니다. 1/4-20은 0.25인치, M10은 10mm입니다. 처음에는 구멍과 피치에 맞는 크기입니다. 절삭하기 전에 확인하세요.",
+    "manufacture.help_thread_hand": "나사가 도는 방향입니다. 대부분의 나사는 오른나사입니다.",
+    "manufacture.help_thread_holes": "나사를 낼 구멍을 크기와 깊이로 고릅니다. 모델에서 구멍을 클릭하면 그 구멍에만 나사를 냅니다.",
+    "manufacture.help_thread_passes": "나사를 몇 번에 나누어 깎는지입니다. 많을수록 한 번에 적게 깎고 시간이 더 걸립니다.",
+    "manufacture.help_thread_pitch": "한 나사산에서 다음 나사산까지의 거리입니다. 인치당 20산이면 0.05인치입니다. 입력하기 전에는 공구의 값을 씁니다.",
+    "manufacture.thread_pitch_missing": "나사 피치를 입력하세요. 이 공구에는 피치가 없습니다."
+  }
+}

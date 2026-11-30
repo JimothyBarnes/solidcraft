@@ -15,8 +15,7 @@
     "manufacture.height_picking": "Click a face on the model for this height.",
     "manufacture.height_point": "Point",
     "manufacture.height_retract": "Retract height",
-    "manufacture.height_top": "Top height",
-    "manufacture.heights": "Heights"
+    "manufacture.height_top": "Top height"
   },
   "ar": {
     "manufacture.height_bottom": "الارتفاع السفلي",
@@ -34,8 +33,7 @@
     "manufacture.height_picking": "انقر على وجه في النموذج لهذا الارتفاع.",
     "manufacture.height_point": "النقطة",
     "manufacture.height_retract": "ارتفاع التراجع",
-    "manufacture.height_top": "الارتفاع العلوي",
-    "manufacture.heights": "الارتفاعات"
+    "manufacture.height_top": "الارتفاع العلوي"
   },
   "he": {
     "manufacture.height_bottom": "גובה תחתון",
@@ -53,8 +51,7 @@
     "manufacture.height_picking": "לחצו על פאה במודל עבור גובה זה.",
     "manufacture.height_point": "נקודה",
     "manufacture.height_retract": "גובה נסיגה",
-    "manufacture.height_top": "גובה עליון",
-    "manufacture.heights": "גבהים"
+    "manufacture.height_top": "גובה עליון"
   },
   "ja": {
     "manufacture.height_bottom": "下端の高さ",
@@ -72,8 +69,7 @@
     "manufacture.height_picking": "この高さに使う面をモデル上でクリックしてください。",
     "manufacture.height_point": "点",
     "manufacture.height_retract": "退避高さ",
-    "manufacture.height_top": "上端の高さ",
-    "manufacture.heights": "高さ"
+    "manufacture.height_top": "上端の高さ"
   },
   "vi": {
     "manufacture.height_bottom": "Chiều cao dưới",
@@ -91,8 +87,7 @@
     "manufacture.height_picking": "Nhấp vào một mặt trên mô hình cho chiều cao này.",
     "manufacture.height_point": "Điểm",
     "manufacture.height_retract": "Chiều cao rút dao",
-    "manufacture.height_top": "Chiều cao trên",
-    "manufacture.heights": "Chiều cao"
+    "manufacture.height_top": "Chiều cao trên"
   },
   "zh": {
     "manufacture.height_bottom": "底部高度",
@@ -110,8 +105,7 @@
     "manufacture.height_picking": "在模型上单击一个面作为此高度。",
     "manufacture.height_point": "点",
     "manufacture.height_retract": "退刀高度",
-    "manufacture.height_top": "顶部高度",
-    "manufacture.heights": "高度"
+    "manufacture.height_top": "顶部高度"
   },
   "de": {
     "manufacture.height_bottom": "Untere Höhe",
@@ -129,8 +123,7 @@
     "manufacture.height_picking": "Für diese Höhe eine Fläche am Modell anklicken.",
     "manufacture.height_point": "Punkt",
     "manufacture.height_retract": "Rückzugshöhe",
-    "manufacture.height_top": "Obere Höhe",
-    "manufacture.heights": "Höhen"
+    "manufacture.height_top": "Obere Höhe"
   },
   "ko": {
     "manufacture.height_bottom": "아래쪽 높이",
@@ -148,7 +141,6 @@
     "manufacture.height_picking": "이 높이에 쓸 면을 모델에서 클릭하십시오.",
     "manufacture.height_point": "점",
     "manufacture.height_retract": "후퇴 높이",
-    "manufacture.height_top": "위쪽 높이",
-    "manufacture.heights": "높이"
+    "manufacture.height_top": "위쪽 높이"
   }
 }

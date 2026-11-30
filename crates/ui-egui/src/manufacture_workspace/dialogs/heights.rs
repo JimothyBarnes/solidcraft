@@ -176,14 +176,8 @@ impl HeightsForm {
         }
     }
 
-    /// The section: a row for where each height the operation takes is measured from, its
-    /// offset, and for a point, the point and a button to pick it.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
-        let changed = self.rows.iter().zip(self.shown).any(|(row, shown)| shown && *row != Row::default());
-        ui_kit::editor_section(ui, "manufacture_heights", tr("manufacture.heights"), changed, |ui| self.rows(ui, units, decimals));
-    }
-
-    /// The section's rows alone, for a form with a tab of its own for them.
+    /// The rows of a form's tab for them: where each height the operation takes is measured from,
+    /// its offset, and for a point, the point and a button to pick it.
     pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
         // Set in, as the kit's nested rows are: which height each is of is seen at a glance.
         let offset = format!("  {}", tr("manufacture.height_offset"));

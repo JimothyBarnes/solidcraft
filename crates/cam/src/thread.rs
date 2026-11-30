@@ -24,6 +24,7 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, About, Warning};
 
 /// The most holes one operation threads.
 pub const MAX_THREADS: usize = 1_000;
@@ -36,8 +37,39 @@ pub const MAX_THREAD_TURNS: f64 = 2_000.0;
 /// How deep an ISO metric internal thread is cut, as a share of its pitch: five eighths of the
 /// height of the 60 degree triangle, (5 / 8) x (sqrt 3 / 2).
 pub const THREAD_DEPTH: f64 = 0.541_265_877_365_273_9;
+/// An inch, mm.
+const INCH: f64 = 25.4;
 /// The finest and the coarsest pitch, mm.
 pub const THREAD_PITCHES: (f64, f64) = (0.05, 50.0);
+
+/// How far from whole its threads an inch may be for a pitch to be an inch thread's: less than an
+/// ISO metric pitch is (1.5 mm is 16.93 an inch, 0.4% off), and more than one typed in inches to
+/// four places is (0.0179 in for 56, 0.24%).
+const INCH_PITCH: f64 = 0.003;
+/// The most threads an inch of a Unified size. (A metric pitch of 0.2 mm is 127 of them.)
+const MOST_PER_INCH: f64 = 80.0;
+
+/// The major diameter of the thread that a hole of diameter `hole` is drilled for at `pitch`, mm: to
+/// the nearest Unified size where the pitch is so many threads an inch, else to half a millimetre,
+/// or a tenth for the smallest (`research/thread-milling.md`). The hole may be drilled to the
+/// thread's minor diameter, or wider, to its size less one pitch: what is added to it is half way
+/// between the two.
+pub fn thread_size(hole: f64, pitch: f64) -> f64 {
+    let about = hole + (0.5 + THREAD_DEPTH) * pitch;
+    let per_inch = INCH / pitch;
+    // From 2 inches there are sizes with four and a half threads an inch.
+    let whole = if per_inch < 5.0 { 0.5 * (2.0 * per_inch).round() } else { per_inch.round() };
+    if !(about.is_finite() && (1.0..=MOST_PER_INCH).contains(&whole) && (per_inch - whole).abs() <= INCH_PITCH * whole) {
+        return if about < 2.3 { (10.0 * about).round() / 10.0 } else { (2.0 * about).round() / 2.0 };
+    }
+    // Numbers 0 to 6, 8, 10 and 12, then fractions of an inch in steps that grow with them.
+    let numbered = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0].map(|number| 0.06 + 0.013 * number);
+    let inches = about / INCH;
+    let step = [(0.625, 0.0625), (1.5, 0.125)].iter().find(|(to, _)| inches < *to).map_or(0.25, |(_, step)| *step);
+    let fraction = ((inches / step).round() * step).max(0.25);
+    let off = |size: &f64| (size - inches).abs();
+    INCH * numbered.into_iter().chain([fraction]).min_by(|a, b| off(a).total_cmp(&off(b))).unwrap_or(fraction)
+}
 
 /// Which way a thread turns.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +88,7 @@ pub struct ThreadOp {
     pub holes: Vec<[f64; 2]>,
     /// The thread's major diameter, mm (10 for M10).
     pub diameter: f64,
-    /// Its pitch, mm; `None` for the tool's own.
+    /// Its pitch, mm; `None` for the tool's own, which a thread mill and a tap have.
     #[serde(default)]
     pub pitch: Option<f64>,
     /// The Z of the holes' top, in the WCS; `None` for the model's top.
@@ -99,6 +131,8 @@ pub struct Threaded {
     /// How many turns each pass takes in a hole: one for every stretch of thread as long as the
     /// tool's teeth.
     pub turns: usize,
+    /// What to check before the program is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath.
     pub notes: Vec<String>,
 }
@@ -128,22 +162,17 @@ impl ThreadOp {
         if !self.holes.iter().flatten().all(|v| v.abs() <= MAX_COORDINATE) {
             return bad(format!("the holes' places must be finite and within {MAX_COORDINATE} mm"));
         }
-        if tool.kind != ToolKind::ThreadMill {
-            return bad(format!("tool {} ({:?}) does not mill a thread: use a thread mill", tool.number, tool.kind));
-        }
         let g = tool.geometry;
+        if self.pitch.is_none() && !(g.thread_pitch > 0.0) {
+            return bad(format!("tool {} has no thread pitch: give the thread's", tool.number));
+        }
         let pitch = self.pitch.unwrap_or(g.thread_pitch);
         if !(THREAD_PITCHES.0..=THREAD_PITCHES.1).contains(&pitch) {
             return bad(format!("the thread's pitch must be {} to {} mm", THREAD_PITCHES.0, THREAD_PITCHES.1));
         }
-        // The pitches the teeth span: one row of teeth cuts any pitch, several only their own.
-        let rows = (g.flute_length / pitch + 1e-9).floor().max(1.0);
-        if rows >= 2.0 && (pitch - g.thread_pitch).abs() > 1e-9 {
-            return bad(format!(
-                "tool {} has teeth {} mm apart along {} mm: it cuts that pitch, not {pitch} mm",
-                tool.number, g.thread_pitch, g.flute_length
-            ));
-        }
+        // The pitches the teeth span. Only a thread mill's are a pitch apart, and only at that
+        // pitch do they cut more thread than one in a turn: anything else takes a turn for each.
+        let rows = if Self::own_pitch(tool, pitch) { (g.flute_length / pitch + 1e-9).floor().max(1.0) } else { 1.0 };
         if !(self.diameter > 0.0 && self.diameter <= MAX_COORDINATE) {
             return bad("the thread's major diameter must be above 0".into());
         }
@@ -151,7 +180,7 @@ impl ThreadOp {
         let minor = self.diameter - 2.0 * cut;
         if !(g.diameter > 0.0 && g.diameter < minor - 1e-9) {
             return bad(format!(
-                "tool {} ({} mm across) does not go into a hole drilled for this thread ({minor:.3} mm): use a narrower thread mill",
+                "tool {} ({} mm across) does not go into a hole drilled for this thread ({minor:.3} mm): use a narrower tool",
                 tool.number, g.diameter
             ));
         }
@@ -171,19 +200,63 @@ impl ThreadOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        // The tool goes a quarter of a pitch below the thread to come on to its circle.
-        let reach = if g.shoulder_length > 0.0 { g.shoulder_length } else { tool.holder.stick_out };
-        if !(self.depth + 0.25 * pitch <= reach + 1e-9) {
-            return bad(format!(
-                "the thread is {} mm deep and the tool starts a quarter of a pitch below it, more than the {reach} mm tool {} reaches down a hole",
-                self.depth, tool.number
-            ));
-        }
         let span = rows * pitch;
         if !((self.depth / span).ceil() <= MAX_THREAD_TURNS) {
             return bad(format!("the thread would take more than {MAX_THREAD_TURNS} turns a pass"));
         }
         Ok(Shape { pitch, cut, radius: 0.5 * (self.diameter - g.diameter), span, passes })
+    }
+
+    /// Whether `tool`'s teeth are known to be `pitch` apart.
+    fn own_pitch(tool: &Tool, pitch: f64) -> bool {
+        tool.kind == ToolKind::ThreadMill && (pitch - tool.geometry.thread_pitch).abs() <= 1e-9
+    }
+
+    /// What to check of a thread of `pitch` with `tool` (decision 0052 of the CAM work).
+    fn warnings(&self, tool: &Tool, pitch: f64) -> Vec<Warning> {
+        let (g, number) = (tool.geometry, tool.number);
+        // A thread mill's one row of teeth cuts any pitch up to its own, and several rows only their
+        // own. Of any other tool, what is longer than a pitch takes the thread beside it away again
+        // on every turn.
+        let rows = |pitch: f64| g.flute_length / pitch + 1e-9 >= 2.0;
+        let teeth = if Self::own_pitch(tool, pitch) {
+            None
+        } else if tool.kind == ToolKind::ThreadMill {
+            (rows(g.thread_pitch) || rows(pitch)).then(|| {
+                format!(
+                    "tool {number}'s teeth are {} mm apart along {} mm, and the thread's pitch is {pitch} mm: more than one row of them spoils the thread. Use a thread mill of that pitch or with one row of teeth, or check the tool's pitch",
+                    g.thread_pitch, g.flute_length
+                )
+            })
+        } else {
+            (g.flute_length > pitch + 1e-9).then(|| {
+                format!(
+                    "tool {number}'s {} mm of flutes are longer than the pitch, {pitch} mm: unless its teeth are that far apart, it cuts the thread away and can leave a plain hole {} mm across. Check its teeth, its flutes and the pitch",
+                    g.flute_length, self.diameter
+                )
+            })
+        };
+        let teeth = teeth.map(|text| Warning { about: About::Tool, text });
+        // The tool goes a quarter of a pitch below the thread to come on to its circle. A thread
+        // mill's neck is narrower than its teeth; any other tool's shank begins where its flutes end.
+        let wide = g.shank_diameter > g.diameter + 1e-9;
+        let reach = if g.shoulder_length > 0.0 {
+            g.shoulder_length
+        } else if wide && tool.kind != ToolKind::ThreadMill {
+            g.flute_length
+        } else {
+            tool.holder.stick_out
+        };
+        let deep = (self.depth + 0.25 * pitch > reach + 1e-9).then(|| Warning {
+            about: About::Depth,
+            text: format!(
+                "the thread is {} mm deep and the tool starts a quarter of a pitch below it, more than the {reach} mm tool {number} reaches down a hole: its shank or its holder can hit the part. Use a longer tool{}",
+                self.depth,
+                if warning::unseen(tool).is_empty() { ", or check it in the simulation" } else { warning::unseen(tool) }
+            ),
+        });
+        let made = warning::not_made(tool, &[ToolKind::ThreadMill], "mill a thread");
+        [made, warning::tapping_feed(tool, self.feed), teeth, deep].into_iter().flatten().collect()
     }
 
     /// The diameter the hole is drilled to for this thread with `tool`, mm: its minor diameter.
@@ -266,7 +339,7 @@ impl ThreadOp {
         toolpath.validate()?;
         let mut notes = f.notes;
         notes.push(format!(
-            "the program's feed is the tool's centre's, {centre_feed:.1} mm/min: its circle is {:.3} mm across where the cutting edge's is {} mm, and the edge is fed {:.1}",
+            "the program's feed is the tool's centre's, {centre_feed:.1} mm/min: its circle is {:.3} mm across where the cutting edge's is {} mm, and the edge is fed {:.1} mm/min",
             self.diameter - g.diameter,
             self.diameter,
             f.feed
@@ -288,6 +361,7 @@ impl ThreadOp {
             minor: self.diameter - 2.0 * shape.cut,
             passes,
             turns,
+            warnings: self.warnings(tool, pitch),
             notes,
         })
     }
