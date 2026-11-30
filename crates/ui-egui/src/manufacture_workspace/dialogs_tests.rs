@@ -2335,6 +2335,7 @@ fn bore_offers_the_holes_and_the_widest_end_mill_that_leaves_room_for_its_helix(
     // has, with the depth and the steps Bore's form leaves to the hole and the tool.
     row_menu(&mut h, "Bore 1 (T2)", "manufacture.edit");
     assert_eq!(open(&h), "contour");
+    form_tab(&mut h, "geometry");
     let count = solidcraft_ui_text::format("manufacture.pocket_kept", &[("count", "1")]);
     assert!(h.widget(&count).is_some() && h.widget(tr("manufacture.contour_side_inside")).is_some() && h.widget("OK").is_some());
     assert!(h.widget(tr("manufacture.contour_tabs")).is_none(), "no tabs inside");

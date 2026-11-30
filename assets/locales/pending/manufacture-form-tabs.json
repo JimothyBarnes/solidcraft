@@ -9,7 +9,7 @@
     "manufacture.help_contour_lead": "The radius of the arcs on to the wall and off it. Larger is gentler but needs more room. Zero goes straight in and out.",
     "manufacture.help_contour_leave": "Stock to leave on the wall for a later cut. Zero cuts to size.",
     "manufacture.help_contour_opening": "The openings to cut round. Choose them here, or click them on the model.",
-    "manufacture.help_contour_passes": "How many passes to take towards the wall at each level. More cut away wider stock beside the part.",
+    "manufacture.help_contour_passes": "How many passes to take at each level, each nearer the wall than the last. More cut away wider stock beside the part.",
     "manufacture.help_contour_side": "Which side of the shape the tool cuts on.",
     "manufacture.help_contour_stepover": "How far apart the passes are. More cuts a wider strip each time, with more load on the tool.",
     "manufacture.help_contour_tab_height": "How far each bridge stands up from the bottom of the cut. A higher one holds better and takes longer to cut off.",
