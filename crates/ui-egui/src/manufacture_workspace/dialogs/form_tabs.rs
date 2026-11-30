@@ -205,6 +205,7 @@ fn tab_of(warning: &Warning) -> Tab {
         About::Tool => Tab::Tool,
         About::Setup | About::Holding => Tab::Geometry,
         About::Passes => Tab::Passes,
+        About::Depth => Tab::Heights,
     }
 }
 
