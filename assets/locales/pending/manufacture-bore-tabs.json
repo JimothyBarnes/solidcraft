@@ -1,0 +1,26 @@
+{
+  "en": {
+    "manufacture.help_bore_holes": "The holes to bore, by size and depth. Click holes on the model to bore only those."
+  },
+  "ar": {
+    "manufacture.help_bore_holes": "الثقوب المراد تفريزها، حسب المقاس والعمق. انقر ثقوبًا على النموذج لتفريزها وحدها."
+  },
+  "he": {
+    "manufacture.help_bore_holes": "הקדחים לכרסום, לפי גודל ועומק. לחצו על קדחים במודל כדי לכרסם רק אותם."
+  },
+  "ja": {
+    "manufacture.help_bore_holes": "加工する穴を径と深さで選びます。モデル上で穴をクリックすると、その穴だけを加工します。"
+  },
+  "vi": {
+    "manufacture.help_bore_holes": "Các lỗ cần phay, theo cỡ và chiều sâu. Nhấp vào các lỗ trên mô hình để chỉ phay các lỗ đó."
+  },
+  "zh": {
+    "manufacture.help_bore_holes": "要铣的孔，按尺寸和深度分组。在模型上点击孔可只铣这些孔。"
+  },
+  "de": {
+    "manufacture.help_bore_holes": "Die zu fräsenden Bohrungen nach Größe und Tiefe. Mit Klicks am Modell werden nur die angeklickten gefräst."
+  },
+  "ko": {
+    "manufacture.help_bore_holes": "가공할 구멍을 크기와 깊이로 고릅니다. 모델에서 구멍을 클릭하면 그 구멍만 가공합니다."
+  }
+}
