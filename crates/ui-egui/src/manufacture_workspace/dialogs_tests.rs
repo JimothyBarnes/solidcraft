@@ -1677,7 +1677,10 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     press(&mut h, "Cancel");
     add_tool(&mut h, "drill", 6.0);
     ribbon(&mut h, "cam.op.contour");
-    assert!(h.widget(tr("manufacture.no_tool_for_contour")).is_some(), "a drill cuts no wall");
+    // A drill is not made for walls. With nothing else the form has it, and says so.
+    assert!(h.widget(tr("manufacture.no_tool_for_contour")).is_none());
+    let warnings = contour_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+    assert!(warnings.iter().any(|warning| warning.text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
     press(&mut h, "Cancel");
 
     // With the 20 mm end mill (T2) the form shows what the engine works out, nothing typed: down
