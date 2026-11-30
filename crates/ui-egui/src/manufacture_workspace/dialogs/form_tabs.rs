@@ -5,6 +5,7 @@
 //! the cutting time) is drawn by [`below`]: the open tab's rows scroll where they have too little
 //! room, and what is below them does not.
 use egui::{Color32, Painter, Rect, Stroke, pos2, vec2};
+use solidcraft_engine::cmd::{About, Warning};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::tr;
 
@@ -195,6 +196,28 @@ pub(super) fn to_do(ui: &mut egui::Ui, open: &mut Tab, tab: Tab, what: &str) {
     }
     if said.clicked() {
         *open = tab;
+    }
+}
+
+/// The tab with what a warning is about.
+fn tab_of(warning: &Warning) -> Tab {
+    match warning.about {
+        About::Tool => Tab::Tool,
+        About::Setup => Tab::Geometry,
+        About::Passes => Tab::Passes,
+    }
+}
+
+/// Whether one of `warnings` is about something on `tab`.
+pub(super) fn warned(warnings: &[Warning], tab: Tab) -> bool {
+    warnings.iter().any(|warning| tab_of(warning) == tab)
+}
+
+/// What the engine warns of, below the rows: a click on a warning opens its tab.
+pub(super) fn to_check(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning]) {
+    for warning in warnings {
+        let text = super::in_units(ui, &warning.text);
+        to_do(ui, open, tab_of(warning), &text);
     }
 }
 

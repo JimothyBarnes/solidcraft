@@ -473,9 +473,10 @@ fn forms_are_offered_the_posts_and_the_tools_that_can_do_the_work() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
     let numbers = |s: &Session, operation: &str| crate::cmd::manufacture_tools(&s.doc, operation).iter().map(|t| t.number).collect::<Vec<_>>();
-    // Tool 3 is a drill, tool 4 a flat end mill: the mill faces, both drill (a flat end mill plunges).
-    assert_eq!((numbers(&s, "face"), numbers(&s, "drill"), numbers(&s, "any")), (vec![4], vec![3, 4], vec![3, 4]));
-    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "face")[0].diameter, 20.0);
+    // Tool 3 is a drill, tool 4 a flat end mill: both face and both drill. The mill is the one made to face.
+    assert_eq!((numbers(&s, "face"), numbers(&s, "drill"), numbers(&s, "any")), (vec![3, 4], vec![3, 4], vec![3, 4]));
+    let faces = crate::cmd::manufacture_tools(&s.doc, "face");
+    assert_eq!((faces[1].diameter, faces[0].starts, faces[1].starts), (20.0, false, true));
     assert!(crate::cmd::manufacture_tools(&Session::default().doc, "face").is_empty());
 }
 
@@ -817,7 +818,9 @@ fn a_setup_that_lists_no_bodies_says_which_it_machines_once_in_each_place() {
             all.push((op.to_string(), count(&run(s, "cam.op.toolpath", json!({"id": op}))["notes"])));
         }
         let face = json!({"setup": "setup-1", "tool": 3, "face": {"rpm": 5000, "feed": 500}});
-        all.push(("preview".into(), count(&json!(crate::cmd::manufacture_preview(s, "cam.op.face", &face).unwrap().notes))));
+        let preview = crate::cmd::manufacture_preview(s, "cam.op.face", &face).unwrap();
+        let warnings = preview.warnings.iter().map(|warning| warning.text.clone()).collect::<Vec<_>>();
+        all.push(("preview".into(), count(&json!([warnings, preview.notes]))));
         all.push(("simulation".into(), count(&run(s, "cam.simulate", json!({"setup": "setup-1"}))["notes"])));
         all.push(("sheet".into(), count(&run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"])));
         all.push(("post".into(), count(&run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["notes"])));

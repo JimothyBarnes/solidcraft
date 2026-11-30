@@ -597,7 +597,7 @@ fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_fir
         rpm: None,
         fed,
         drills,
-        starts_holes: true,
+        starts: true,
         drilling_warning: None,
     };
     // Four as wide, the drill with no feed of its own; one wider and one narrower.
@@ -878,7 +878,7 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
     ribbon(&mut h, "cam.op.face");
     face_form(&mut h).tool = 0;
     h.frames(3);
-    let warned = |h: &mut Harness| face_form(h).worked.get().and_then(|(_, preview)| preview.too_fast.clone());
+    let warned = |h: &mut Harness| face_form(h).worked.get().and_then(|(_, preview)| preview.warnings.first().map(|warning| warning.text.clone()));
     assert_eq!(warned(&mut h), None);
     (face_form(&mut h).feed, face_form(&mut h).typed_feed) = (25_000.0, true);
     h.frames(3);
@@ -905,7 +905,11 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
     (form.tool, form.picked_tool, form.rpm, form.typed_rpm) = (1, true, 8000.0, true);
     h.frames(3);
     let form = drill_form(&mut h);
-    let warning = form.worked.get().and_then(|(_, preview)| preview.too_fast.clone()).unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
+    let warning = form
+        .worked
+        .get()
+        .and_then(|(_, preview)| preview.warnings.first().map(|warning| warning.text.clone()))
+        .unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
     assert!(warning.contains("32000 mm/min (1260 in/min)") && h.widget(&warning).is_some(), "{warning}");
     press(&mut h, "Cancel");
 }
@@ -2582,6 +2586,74 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     contour_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_some() && h.widget(tr("manufacture.contour_bottom")).is_none());
+}
+
+#[test]
+fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    // T1 a drill and T2 an end mill. Both are offered, and the form starts with the one made to face.
+    add_tool(&mut h, "drill", 10.0);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    ribbon(&mut h, "cam.op.face");
+    let warnings = |h: &mut Harness| face_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+    assert_eq!((face_form(&mut h).tool, face_form(&mut h).tools.len(), warnings(&mut h)), (1, 2, vec![]));
+    let rows = [
+        ("tool", tr("manufacture.face_spindle_speed")),
+        ("geometry", tr("manufacture.face_note")),
+        ("heights", tr("manufacture.height_bottom")),
+        ("passes", tr("manufacture.face_stepover")),
+    ];
+    let look = |tab: &str| solidcraft_ui_text::format("manufacture.tab_look", &[("tab", tr(&format!("manufacture.tab_{tab}")))]);
+    for (at, (tab, _)) in rows.iter().enumerate() {
+        if at > 0 {
+            form_tab(&mut h, tab);
+        }
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == *tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.face_time")).is_some() && h.widget(&look(tab)).is_none(), "{tab}");
+    }
+    assert!(h.step(&json!({"click": {"handle": "dialog:form_tab:linking"}})).is_err(), "Face has nothing in Linking");
+    // Multiple depths brings the stepdown.
+    assert!(h.widget(tr("manufacture.face_stepdown")).is_none());
+    face_form(&mut h).multiple_depths = true;
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.face_stepdown")).is_some());
+    face_form(&mut h).multiple_depths = false;
+    // With the drill there are two things to check: the tool, and the ridges its point leaves. They
+    // are in view with every tab, the tabs they are about are marked, and a click opens them.
+    face_form(&mut h).tool = 0;
+    h.frames(3);
+    let said: Vec<String> = warnings(&mut h).iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect();
+    assert!(said.len() == 2 && said[0].contains("is a drill, not made to face") && said[1].contains("ridges up to 1 mm high"), "{said:?}");
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        assert!(said.iter().all(|text| h.widgets(text).len() == 1), "each once with {tab} open");
+        assert_eq!(h.widget(&look(tab)).is_some(), tab == "tool" || tab == "passes", "{tab}");
+    }
+    form_tab(&mut h, "geometry");
+    press(&mut h, &said[1]);
+    assert!(h.widget(tr("manufacture.face_stepover")).is_some() && h.widget(tr("manufacture.face_note")).is_none());
+    press(&mut h, &said[0]);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widget(tr("manufacture.face_stepover")).is_none());
+    // The machinist decides: it is made, with the drill.
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
+    // With no tool made to face, the form starts with the one there is, and says so.
+    h.app.run("cam.op.delete", json!({"id": "op-1"})).unwrap();
+    h.app.run("cam.tool.delete", json!({"number": 2})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    assert_eq!((face_form(&mut h).tool, face_form(&mut h).missing(), warnings(&mut h).len()), (0, None, 2));
+    press(&mut h, "Cancel");
+    // A setup that lists none of its bodies is looked at in Geometry, where the setup is.
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [80, 0, 0], "operation": "new_body"})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    let bodies = warnings(&mut h).pop().unwrap().text;
+    assert!(bodies.contains("machines every body that is shown") && h.widgets(&bodies).len() == 1, "{bodies}");
+    press(&mut h, &bodies);
+    assert!(h.widget(tr("manufacture.face_note")).is_some() && h.widget(&look("geometry")).is_some());
 }
 
 #[test]

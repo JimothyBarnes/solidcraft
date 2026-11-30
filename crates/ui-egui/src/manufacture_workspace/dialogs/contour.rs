@@ -673,7 +673,7 @@ impl ContourForm {
             }
             None => None,
         };
-        let fast = self.worked.get().and_then(|(_, preview)| preview.too_fast.clone());
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
         // Nothing holds a part that is cut round all the way down without tabs. Down to a
         // shoulder's floor the part stands where it was.
         let tabbed = !inside && !along && self.passes <= 1;
@@ -683,11 +683,13 @@ impl ContourForm {
         let loose = !inside && !along && all_the_way && !(tabbed && self.tabs > 0);
         // Round the outside, or round edges picked, nothing found is cut.
         let changed = inside && !edges && self.found.changed;
-        let mut tabs =
-            vec![(Tab::Tool, fast.is_some()), (Tab::Geometry, to_pick.is_some() || loose || changed), (Tab::Heights, false), (Tab::Passes, false)];
+        let mut tabs = vec![(Tab::Tool, false), (Tab::Geometry, to_pick.is_some() || loose || changed), (Tab::Heights, false), (Tab::Passes, false)];
         // Along an open chain there are no arcs in and out, and nothing else in Linking.
         if !along {
             tabs.push((Tab::Linking, false));
+        }
+        for (tab, look) in &mut tabs {
+            *look |= form_tabs::warned(&warnings, *tab);
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_contour");
@@ -856,9 +858,7 @@ impl ContourForm {
                         let what = super::in_units(ui, what);
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
                     }
-                    if let Some(what) = &fast {
-                        form_tabs::to_do(ui, &mut tab, Tab::Tool, what);
-                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
                     if loose {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.contour_loose"));
                     }
@@ -866,11 +866,8 @@ impl ContourForm {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                        // Said above, as something to put right.
-                        if fast.as_deref() != Some(note.as_str()) {
-                            let note = super::in_units(ui, note);
-                            said(ui, &note);
-                        }
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
                     }
                     if let Some(levels) = &levels {
                         ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
