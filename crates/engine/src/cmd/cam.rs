@@ -1992,7 +1992,7 @@ fn worked_out(
         OperationKind::Slot { slot } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             // Its numbers and tool first: what is wrong with them is said before the model is cut.
-            slot.validate(tool).map_err(failed)?;
+            slot.validate().map_err(failed)?;
             let levels = Levels::of(op, &placement);
             let mut slot = slot.clone();
             if let Some(top) = levels.top(slot.top.unwrap_or(placement.stock.max.z)).map_err(|e| bad(cmd, of(op, e)))? {
@@ -2008,7 +2008,7 @@ fn worked_out(
                 "levels": done.levels, "stepdown": done.stepdown, "widths": done.widths, "lengths": done.lengths, "legs": done.legs,
                 "left": done.left
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Engrave { engrave } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2209,7 +2209,6 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "drill" => drill.validate(tool).is_ok() || taps(tool),
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
-        "slot" => solidcraft_cam::SlotOp { slots: vec![[0.0, 0.0]], ..Default::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
         "engrave" => solidcraft_cam::EngraveOp { sketch: "any".into(), ..Default::default() }.validate(tool).is_ok(),
         "thread" => tool.kind == solidcraft_cam::ToolKind::ThreadMill,
@@ -2231,7 +2230,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             drills: t.kind == solidcraft_cam::ToolKind::Drill,
             starts: match operation {
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
-                "contour" | "bore" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
+                "contour" | "bore" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }

@@ -2751,11 +2751,25 @@ fn slots_are_found_on_the_model_and_milled_along_their_middle() {
         refused(&mut s, "cam.op.slot", json!({"setup": "setup-1", "tool": 2, "slot": {"slots": [[0, 0]], "ramp_angle": 2}}))
             .contains("the ramp angle must be 0.5 to 30 degrees")
     );
-    // Slot's form is offered the end mills, not the drill.
+    // Slot's form is offered the drill too (tool 3), and starts with none but the end mills.
     run(&mut s, "cam.tool.create", json!({"tool": drill10()}));
-    let mut offered: Vec<u32> = crate::cmd::manufacture_tools(&s.doc, "slot").iter().map(|t| t.number).collect();
+    let mut offered: Vec<(u32, bool)> = crate::cmd::manufacture_tools(&s.doc, "slot").iter().map(|t| (t.number, t.starts)).collect();
     offered.sort_unstable();
-    assert_eq!(offered, vec![2, 4, 6]);
+    assert_eq!(offered, vec![(2, true), (3, false), (4, true), (6, true)]);
+    // Made with the drill, as wide as the first slot, its warnings are in the form, the toolpath, the program and the sheet.
+    let words = ["is a drill, not made to cut a slot", "above its tip: below that it leaves stock on the wall"];
+    let params = json!({"setup": "setup-1", "tool": 3, "slot": {"slots": [[-10, -25]], "rpm": 2000, "feed": 500}});
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.slot", &params).unwrap();
+    assert!(preview.warnings.len() == 2 && preview.warnings.iter().zip(words).all(|(w, words)| w.about == About::Tool && w.text.contains(words)));
+    let other: Vec<Value> = run(&mut s, "cam.data", json!({}))["data"]["setups"][0]["operations"].as_array().unwrap().clone();
+    for op in other {
+        run(&mut s, "cam.op.delete", json!({"id": op["id"]}));
+    }
+    let id = run(&mut s, "cam.op.slot", params)["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        assert_eq!(words.map(|words| value["notes"].to_string().matches(words).count()), [1, 1], "{}", value["notes"]);
+    }
 }
 
 #[test]

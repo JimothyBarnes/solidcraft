@@ -265,7 +265,8 @@ impl PocketForm {
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
             if self.found.find(app, &json!({"id": setup}), || manufacture_pockets(&app.session, &setup)) {
-                self.suited_to = None;
+                // Other pockets: the first choice again. A choice and the picks are places in the list.
+                (self.pocket, self.suited_to) = (0, None);
             }
             let choices = self.pockets().len() + usize::from(self.offers_all()) + usize::from(!self.picks.is_empty());
             if self.found.get().is_some() {

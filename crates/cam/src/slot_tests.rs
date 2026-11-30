@@ -5,8 +5,9 @@ use solidcore_record::Loop2;
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
-use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
+use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry, ToolKind};
 use crate::toolpath::ArcDirection;
+use crate::warning::testing;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -410,18 +411,10 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
     // What is not a slot, by its point.
     let pocket = SlotShape { bottom: -7.0, region: Region2 { outer: Loop2::circle(q(20.0, 0.0), 8.0), holes: vec![] } };
     assert_eq!(refused(&at, &mill(10.0), &[pocket]), "the slot at X 20 mm Y 0 mm: it is round: drill it or bore it");
-    // Heights: a bottom that is not below the top, a slot deeper than the tool reaches, levels
-    // deeper than its flutes.
+    // A bottom that is not below the top.
     assert!(
         refused(&SlotOp { bottom: Some(0.0), ..at.clone() }, &mill(10.0), &[shape()]).contains("its bottom (Z 0 mm) is not below the top (Z 0 mm)")
     );
-    assert!(
-        refused(&SlotOp { bottom: Some(-30.0), ..at.clone() }, &mill(10.0), &[shape()])
-            .contains("is 30 mm deep, more than the 22 mm tool 2 reaches down a wall")
-    );
-    let mut short = mill(10.0);
-    (short.geometry.flute_length, short.geometry.shoulder_length) = (3.0, 22.0);
-    assert!(refused(&at, &short, &[shape()]).contains("each level is 3.5 mm deep, past tool 2's 3 mm of flutes"));
     assert!(
         refused(&SlotOp { top: Some(6.0), ..at.clone() }, &mill(10.0), &[shape()])
             .contains("the retract height (5 mm) must be above the slot's top (6 mm)")
@@ -435,7 +428,7 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
     );
     // The points and the slots read for them must agree in number.
     assert!(refused(&at, &mill(10.0), &[shape(), shape()]).contains("2 slots were read from the model for the operation's 1 points"));
-    // The parameters, each by name, and the tools that do not cut a slot.
+    // The parameters, each by name.
     for (op, why) in [
         (SlotOp::default(), "a slot operation cuts 1 to 1000 slots, not 0"),
         (SlotOp { slots: vec![[0.0, 0.0]; 1001], ..SlotOp::default() }, "a slot operation cuts 1 to 1000 slots, not 1001"),
@@ -453,9 +446,6 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
         let e = refused(&op, &mill(10.0), &[shape()]);
         assert!(e.contains(why), "{op:?}: {e:?} does not mention {why:?}");
     }
-    let mut drill = mill(10.0);
-    drill.kind = ToolKind::Drill;
-    assert_eq!(refused(&at, &drill, &[shape()]), "tool 2 (Drill) does not cut a slot: use a flat or bull-nose end mill");
     // Outlines no model gives never panic: no sides, sides of no length, numbers that are none.
     let nan = f64::NAN;
     for outer in [
@@ -471,6 +461,41 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
         let hostile = SlotShape { bottom: -7.0, region: Region2 { outer, holes: vec![] } };
         assert!(slotted(&at, &mill(10.0), &[hostile]).is_err());
     }
+}
+
+#[test]
+fn any_tool_cuts_a_slot_as_a_flat_one_of_its_size_does_and_goes_straight_down_into_nothing() {
+    let op = SlotOp { rpm: Some(2000.0), feed: Some(500.0), ..one([20.0, 0.0]) };
+    let shape = slot(straight((0.0, 0.0), (40.0, 0.0), 10.0));
+    let cut = |tool: &Tool| slotted(&op, tool, std::slice::from_ref(&shape)).unwrap();
+    let flat = cut(&mill(10.0));
+    assert_eq!(flat.warnings, vec![]);
+    for kind in testing::KINDS {
+        let tool = testing::of_kind(&mill(10.0), kind);
+        let d = cut(&tool);
+        assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+        let not_made = d.warnings.iter().filter(|warning| warning.text.contains("not made to cut a slot")).count();
+        assert_eq!(not_made, usize::from(!WALL_TOOLS.contains(&kind)), "{kind:?}: {:?}", d.warnings);
+        if crate::sim::Simulation::cuts_with(&tool).is_ok() {
+            let downs = testing::straight_down(placed().stock, &d.toolpath, &tool);
+            assert!(!downs.is_empty() && downs.iter().all(|(_, removed)| *removed < 1e-6), "{kind:?}: {downs:?}");
+        }
+    }
+}
+
+#[test]
+fn a_slot_past_the_reach_or_the_flutes_is_warned_of() {
+    let shape = slot(straight((0.0, 0.0), (40.0, 0.0), 10.0));
+    let said = |op: &SlotOp, tool: &Tool, words: &str| {
+        let d = slotted(op, tool, std::slice::from_ref(&shape)).unwrap();
+        d.warnings.iter().filter(|warning| warning.text.contains(words)).count()
+    };
+    let (at, reach) = (one([20.0, 0.0]), "the cut is 30 mm deep, more than the 22 mm tool 2 reaches down a wall");
+    assert_eq!(said(&SlotOp { bottom: Some(-30.0), ..at.clone() }, &mill(10.0), reach), 1);
+    let mut short = mill(10.0);
+    (short.geometry.flute_length, short.geometry.shoulder_length) = (3.0, 22.0);
+    assert_eq!(said(&at, &short, "each level is 3.5 mm deep, past tool 2's 3 mm of flutes"), 1);
+    assert_eq!((said(&SlotOp { stepdown: Some(3.0), ..at.clone() }, &short, "flutes"), said(&at, &mill(10.0), "mm")), (0, 0));
 }
 
 #[test]

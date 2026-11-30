@@ -378,6 +378,12 @@ impl ListPicks {
         changed
     }
 
+    /// In place of [`ListPicks::take`] while another of the form's tabs is open, unless the
+    /// viewport picks for something else: a click on the model picks nothing.
+    pub(crate) fn hold(&mut self, app: &mut SolveApp, ctx: &egui::Context, label: &'static str) {
+        self.clicked.hold(app, ctx, label);
+    }
+
     /// What the form says of the picking under its row: that the things can be clicked
     /// (`hint`), or that the last click was on none (`missed`).
     pub(crate) fn says(&self, hint: &'static str, missed: &'static str) -> &'static str {

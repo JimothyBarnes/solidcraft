@@ -18,14 +18,15 @@ use serde::{Deserialize, Serialize};
 use solidcore_record::{Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
 
-use crate::contour::{MIN_STEP, SAME_HEIGHT, apart, bad, cut};
+use crate::contour::{MIN_STEP, SAME_HEIGHT, WALL_TOOLS, apart, bad, cut};
 use crate::feeds::op_feeds;
 use crate::offset::JOINT_TOLERANCE;
 use crate::placement::Placement;
 use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES};
-use crate::tool::{Engagement, Tool, ToolKind};
+use crate::tool::{Engagement, Tool};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, Warning};
 use crate::{Error, Result};
 
 /// The most slots one operation may cut.
@@ -102,6 +103,8 @@ pub struct Slotted {
     pub legs: Vec<usize>,
     /// The stock left on each wall of each slot, mm: half of what it is wider than the tool.
     pub left: Vec<f64>,
+    /// What to check before it is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed, walls left to finish).
     pub notes: Vec<String>,
 }
@@ -125,8 +128,8 @@ struct Plan {
 }
 
 impl SlotOp {
-    /// Checks the parameters and that `tool` can cut a slot.
-    pub fn validate(&self, tool: &Tool) -> Result<()> {
+    /// Checks the parameters.
+    pub fn validate(&self) -> Result<()> {
         if self.slots.is_empty() || self.slots.len() > MAX_SLOTS {
             return bad(format!("a slot operation cuts 1 to {MAX_SLOTS} slots, not {}", self.slots.len()));
         }
@@ -157,10 +160,7 @@ impl SlotOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        match tool.kind {
-            ToolKind::FlatEndMill | ToolKind::BullNoseEndMill => Ok(()),
-            other => bad(format!("tool {} ({other:?}) does not cut a slot: use a flat or bull-nose end mill", tool.number)),
-        }
+        Ok(())
     }
 
     /// The toolpath from `start` (where the tool is; `None` for above where it first goes down, at
@@ -168,7 +168,7 @@ impl SlotOp {
     /// `material`, in `shapes`: the slots as read from the model, one for each of the operation's
     /// points, in their order.
     pub fn toolpath(&self, start: Option<Vec3>, tool: &Tool, placement: &Placement, material: Option<&str>, shapes: &[SlotShape]) -> Result<Slotted> {
-        self.validate(tool)?;
+        self.validate()?;
         if shapes.len() != self.slots.len() {
             return bad(format!("{} slots were read from the model for the operation's {} points", shapes.len(), self.slots.len()));
         }
@@ -182,13 +182,13 @@ impl SlotOp {
             return bad(format!("the retract height ({retract} mm) must be above the slot's top ({top} mm)"));
         }
         let stepdown = self.stepdown.unwrap_or(DEFAULT_SLOT_STEPDOWN * g.diameter);
-        let reach = if g.shoulder_length > 0.0 { g.shoulder_length } else { g.flute_length };
         let angle = self.ramp_angle.unwrap_or(DEFAULT_RAMP_ANGLE);
 
         // Each slot's middle line, levels and ramp, before any move is written.
         let mut plans: Vec<Plan> = Vec::with_capacity(shapes.len());
         let mut notes: Vec<String> = Vec::new();
-        let mut deepest = 0.0_f64;
+        // The deepest level, and the deepest slot.
+        let (mut deepest, mut deep) = (0.0_f64, 0.0_f64);
         let mut tool_at: Option<Vec2> = None;
         for (shape, at) in shapes.iter().zip(&self.slots) {
             // The point as given, but for a zero that is written with a minus sign.
@@ -205,24 +205,13 @@ impl SlotOp {
             if !(depth > SAME_HEIGHT) {
                 return bad(format!("{what}: its bottom (Z {bottom} mm) is not below the top (Z {top} mm)"));
             }
-            if !(depth <= reach + 1e-9) {
-                return bad(format!(
-                    "{what} is {depth} mm deep, more than the {reach} mm tool {} reaches down a wall: use a longer tool",
-                    tool.number
-                ));
-            }
+            deep = deep.max(depth);
             let count = (depth / stepdown - 1e-9).ceil().max(1.0);
             if !(count <= MAX_SLOT_LEVELS as f64) {
                 return bad(format!("{what}: {depth} mm in steps of {stepdown} mm takes more than {MAX_SLOT_LEVELS} levels"));
             }
             let count = count as usize;
             let per_level = depth / count as f64;
-            if !(per_level <= g.flute_length + 1e-9) {
-                return bad(format!(
-                    "{what}: each level is {per_level} mm deep, past tool {}'s {} mm of flutes: give the operation a smaller stepdown",
-                    tool.number, g.flute_length
-                ));
-            }
             // Down one level in whole lengths of the middle line, none steeper than the angle.
             let length = m.line.length();
             let legs = (per_level / angle.tan() / length).ceil();
@@ -298,6 +287,13 @@ impl SlotOp {
         moves.push(Move::SpindleStop);
         let toolpath = Toolpath { start: start.unwrap_or(at(first, clearance)), moves };
         toolpath.validate()?;
+        let warnings = [
+            warning::not_made(tool, &WALL_TOOLS, "cut a slot"),
+            warning::tapping_feed(tool, self.feed),
+            warning::wall(tool, &WALL_TOOLS),
+            warning::past_flutes(tool, deepest),
+            warning::past_reach(tool, deep),
+        ];
         Ok(Slotted {
             toolpath,
             rpm: f.rpm,
@@ -311,6 +307,7 @@ impl SlotOp {
             lengths: plans.iter().map(|plan| plan.line.length()).collect(),
             legs: plans.iter().map(|plan| plan.legs).collect(),
             left: plans.iter().map(|plan| (0.5 * (plan.width - g.diameter)).max(0.0)).collect(),
+            warnings: warnings.into_iter().flatten().collect(),
             notes: f.notes.into_iter().chain(notes).collect(),
         })
     }
