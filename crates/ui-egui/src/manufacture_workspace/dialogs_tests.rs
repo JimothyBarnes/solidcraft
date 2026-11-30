@@ -2714,6 +2714,39 @@ fn what_is_typed_stays_in_its_field_when_it_comes_in_one_frame_with_tabs() {
 }
 
 #[test]
+fn what_is_typed_stays_in_its_field_however_its_keys_fall_into_frames() {
+    // The control channel's own keys, each with its release, as an agent's or a script's are, with
+    // every gap of up to four frames between one and the next.
+    let mut wrong = Vec::new();
+    for gaps in 0..5_usize.pow(3) {
+        let mut h = harness();
+        h.app.preferences.manufacture_units = "in".into();
+        block(&mut h);
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+        add_mill(&mut h, true);
+        ribbon(&mut h, "cam.op.contour");
+        h.step(&json!({"click": {"handle": format!("dialog:{}", tr("manufacture.face_spindle_speed"))}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.frames(3);
+        let gap = |k: u32| gaps / 5_usize.pow(k) % 5;
+        h.call("ui.text", json!({"text": "5000"}));
+        h.frames(gap(0));
+        h.call("ui.key", json!({"key": "Tab"}));
+        h.frames(gap(1));
+        h.call("ui.text", json!({"text": "20"}));
+        h.frames(gap(2));
+        h.call("ui.key", json!({"key": "Tab"}));
+        h.frames(20);
+        let form = contour_form(&mut h);
+        if (form.rpm - 5000.0).abs() > 1e-6 || (form.feed - 508.0).abs() > 1e-6 {
+            wrong.push(format!("{} {} {} frames between: {} rev/min, {} mm/min", gap(0), gap(1), gap(2), form.rpm, form.feed));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 125: {:#?}", wrong.len(), &wrong[..wrong.len().min(12)]);
+}
+
+#[test]
 fn contour_says_that_nothing_holds_the_part_by_the_depth_it_cuts_to() {
     let mut h = harness();
     block(&mut h);
