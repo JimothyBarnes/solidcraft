@@ -215,9 +215,6 @@ const CYCLES: [(&str, &str); 5] = [
     ("ream", "manufacture.cycle_ream"),
     ("tap", "manufacture.cycle_tap"),
 ];
-/// How much narrower than its tap a hole to be tapped is, in pitches: from a hole for a tap that forms
-/// its thread to one a little narrower than the thread's minor diameter (`research/thread-milling.md`).
-const TAP_HOLES: (f64, f64) = (0.4, 1.25);
 /// What Drill drills (decision 0040 of the CAM work): a group of the holes found on the model,
 /// holes of any size picked on it, or points picked on it.
 const DRILL_GEOMETRIES: [(&str, &str); 3] =
@@ -2454,17 +2451,8 @@ impl DrillForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
-        // A hole that is tapped is narrower than its tap by so many of its pitches: every hole there is.
-        let widest = match self.geometry {
-            HOLES_PICKED => picked_widths.iter().copied().max_by(f64::total_cmp),
-            _ => narrowest,
-        };
         let no_pitch = tap_cycle && self.pitch <= 0.0;
-        let unsuited = kept_holes.is_none()
-            && tap.filter(|pitch| *pitch > 0.0).zip(tool_widths.get(self.tool)).zip(narrowest.zip(widest)).is_some_and(
-                |((pitch, width), (narrowest, widest))| narrowest < width - TAP_HOLES.1 * pitch - 1e-6 || widest > width - TAP_HOLES.0 * pitch + 1e-6,
-            );
-        // A tap is wider than the hole it threads.
+        // A tap is wider than the hole it threads: whether the hole is its size is the engine's to say.
         let wider =
             kept_holes.is_none() && tap.is_none() && narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
         // Points picked are drilled where they are, whatever is found.
@@ -2484,8 +2472,7 @@ impl DrillForm {
                 text.map(|text| Warning { about: About::Tool, text }).into_iter().collect()
             }
         };
-        let mut tabs =
-            [(Tab::Tool, wider || unsuited), (Tab::Geometry, changed || to_pick.is_some()), (Tab::Heights, false), (Tab::Passes, no_pitch)];
+        let mut tabs = [(Tab::Tool, wider), (Tab::Geometry, changed || to_pick.is_some()), (Tab::Heights, false), (Tab::Passes, no_pitch)];
         for (tab, look) in &mut tabs {
             *look |= form_tabs::warned(&warnings, *tab);
         }
@@ -2566,22 +2553,27 @@ impl DrillForm {
                         }
                     }
                     Tab::Heights => {
-                        // Holes picked go each to its own bottom, or a depth typed below each one's top.
+                        // Holes picked go each to its own bottom, or a depth typed below each one's top; with a
+                        // bottom height all go down to that.
+                        let replaced = self.heights.replaces_bottom();
                         let own_row = self.geometry == HOLES_PICKED;
-                        if own_row {
+                        if replaced {
+                            form_tabs::said(ui, tr("manufacture.depth_replaced"));
+                        }
+                        if own_row && !replaced {
                             let box_of = ui_kit::checkbox(ui, tr("manufacture.drill_own_bottoms"), &mut self.own_bottoms);
                             if box_of.changed() && !self.own_bottoms && self.depth <= 0.0 {
                                 self.depth = tool_widths.get(self.tool).copied().unwrap_or(1.0);
                             }
                             ui_kit::BackingTooltipExt::backing_on_hover_text(box_of, tr("manufacture.help_drill_own_bottoms"));
                         }
-                        if !(own_row && self.own_bottoms) {
+                        if !replaced && !(own_row && self.own_bottoms) {
                             self.typed_depth |= helped(ui, "manufacture.help_drill_depth", |ui| {
                                 ui_kit::row(ui, tr("manufacture.drill_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
                             })
                             .changed();
                         }
-                        if let Some(measured) = &measured {
+                        if let Some(measured) = measured.as_ref().filter(|_| !replaced) {
                             form_tabs::said(ui, measured);
                         }
                         self.heights.rows(ui, units, decimals);
@@ -2617,9 +2609,6 @@ impl DrillForm {
                     }
                     if no_pitch {
                         form_tabs::to_do(ui, &mut tab, Tab::Passes, tr("manufacture.thread_pitch_missing"));
-                    }
-                    if unsuited {
-                        form_tabs::to_do(ui, &mut tab, Tab::Tool, tr("manufacture.drill_tap_hole"));
                     }
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));

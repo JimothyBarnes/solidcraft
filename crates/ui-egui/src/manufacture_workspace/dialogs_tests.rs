@@ -2086,32 +2086,41 @@ fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_
     );
     // That height is how deep it goes, in place of the depth. The tap goes past the end of its hole, which the
     // simulation can't show: it is said with any tab, and a click on it opens Heights.
-    let past = tr("manufacture.tool_past_bottom");
+    let past = "it can hit the bottom and break";
+    let said = |h: &mut Harness, words: &str| {
+        let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
+        text
+    };
     assert!(h.widget(tr("manufacture.depth_replaced")).is_some() && h.widget(tr("manufacture.drill_depth")).is_none());
     form_tab(&mut h, "geometry");
-    press(&mut h, past);
+    let text = said(&mut h, past).unwrap();
+    press(&mut h, &text);
     assert!(h.widget(tr("manufacture.height_bottom")).is_some());
     // A drill may go past the end of a hole the model has: the simulation shows what it cuts.
     pick(&mut h, 0);
-    assert!(h.widget(past).is_none());
+    assert_eq!(said(&mut h, past), None);
     pick(&mut h, 1);
     drill_form(&mut h).heights.set("bottom", "feature", 0.0);
     h.frames(3);
-    assert!(h.widget(past).is_none() && h.widget(tr("manufacture.depth_replaced")).is_none() && h.widget(tr("manufacture.drill_depth")).is_some());
+    assert!(
+        said(&mut h, past).is_none() && h.widget(tr("manufacture.depth_replaced")).is_none() && h.widget(tr("manufacture.drill_depth")).is_some()
+    );
     // A depth typed is looked at as well: to the bottom, 12 down, and just short of it.
-    for (depth, said) in [(12.0, true), (11.9, false), (12.5, true)] {
+    for (depth, at_bottom) in [(12.0, true), (11.9, false), (12.5, true)] {
         (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (depth, true);
         h.frames(3);
-        assert_eq!(h.widget(past).is_some(), said, "{depth}");
+        assert_eq!(said(&mut h, past).is_some(), at_bottom, "{depth}");
     }
     drill_form(&mut h).typed_depth = false;
     h.frames(3);
     // The M6 tap is for that hole, and the M10 tap is not: that is said with any tab, and a click on it opens Tool.
-    let said = "manufacture.drill_tap_hole";
     form_tab(&mut h, "geometry");
-    assert!(h.widget(tr(said)).is_none());
+    assert_eq!(said(&mut h, "not the size for"), None);
     pick(&mut h, 2);
-    press(&mut h, tr(said));
+    let text = said(&mut h, "not the size for").unwrap();
+    press(&mut h, &text);
     assert!(h.widget(tr("manufacture.field_tool")).is_some());
 }
 
@@ -5644,22 +5653,29 @@ fn thread_mill_says_what_goes_to_the_bottom_of_a_hole_and_where_its_depth_is_fro
     (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
     assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
     panel_menu(&mut h, "DRILLING", "cam.op.thread");
-    let past = tr("manufacture.tool_past_bottom");
-    assert_eq!((thread_form(&mut h).depth, h.widget(past).is_some()), (10.5, false), "a pitch short of the bottom");
-    for (depth, said) in [(11.6, false), (11.7, true), (12.5, true)] {
+    let past = |h: &mut Harness| {
+        let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let said = warnings.iter().find(|w| w.text.contains("it can hit the bottom and break"));
+        let text = said.map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
+        text
+    };
+    assert_eq!((thread_form(&mut h).depth, past(&mut h)), (10.5, None), "a pitch short of the bottom");
+    for (depth, at_bottom) in [(11.6, false), (11.7, true), (12.5, true)] {
         (thread_form(&mut h).depth, thread_form(&mut h).typed_depth) = (depth, true);
         h.frames(3);
-        assert_eq!(h.widget(past).is_some(), said, "{depth}");
+        assert_eq!(past(&mut h).is_some(), at_bottom, "{depth}");
     }
     form_tab(&mut h, "tool");
-    press(&mut h, past);
+    let text = past(&mut h).unwrap();
+    press(&mut h, &text);
     assert!(h.widget(tr("manufacture.thread_depth")).is_some());
     thread_form(&mut h).typed_depth = false;
     for (from, replaced) in [("model_bottom", true), ("feature", false)] {
         thread_form(&mut h).heights.set("bottom", from, 0.0);
         h.frames(3);
         let shown = (h.widget(tr("manufacture.depth_replaced")).is_some(), h.widget(tr("manufacture.thread_depth")).is_some());
-        assert_eq!((shown, h.widget(past).is_some()), ((replaced, !replaced), replaced), "{from}");
+        assert_eq!((shown, past(&mut h).is_some()), ((replaced, !replaced), replaced), "{from}");
     }
 }
 
