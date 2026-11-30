@@ -4727,6 +4727,88 @@ fn chamfer_takes_the_edges_clicked_on_the_model() {
     assert_eq!((after["edges"].clone(), after["openings"].clone(), after["width"].clone()), (json!("picked"), kept["openings"].clone(), json!(0.8)));
 }
 
+/// The block with a pocket 20 x 20 in it, 1.8 deep, and two holes of 8 through it, at X 36 and X 50;
+/// a 10 mm, 90 degree chamfer mill (T1); and Chamfer open on it, seen from the corner. A tip that is
+/// 1.6 below the chamfer and not 1 goes 2.1 down, which is more than the pocket.
+fn chamfer_by_a_shallow_pocket() -> Harness {
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 5, "corner": [4, 10, 18.2], "operation": "cut"})).unwrap();
+    for x in [36, 50] {
+        h.app.run("solid.cylinder", json!({"diameter": 8, "height": 30, "base": [x, 20, -5], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "chamfer_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.chamfer");
+    h
+}
+
+/// The far side of the wall of its hole at `x`, just under its mouth.
+fn by_hole(x: f64) -> [f64; 3] {
+    [x - 8.0_f64.sqrt(), 20.0 + 8.0_f64.sqrt(), 19.0]
+}
+
+#[test]
+fn chamfer_keeps_the_edges_clicked_while_its_numbers_change() {
+    let mut h = chamfer_by_a_shallow_pocket();
+    let numbers: [(&str, fn(&mut ChamferForm)); 5] = [
+        ("speed", |form| (form.rpm, form.typed_rpm) = (3000.0, true)),
+        ("feed", |form| (form.feed, form.typed_feed) = (400.0, true)),
+        ("direction", |form| form.direction = 1),
+        ("width", |form| (form.width, form.typed_width) = (0.4, true)),
+        ("tip", |form| (form.tip_below, form.typed_tip_below) = (0.9, true)),
+    ];
+    let mut lost = Vec::new();
+    for (name, change) in numbers {
+        // The rim of one hole, with the outside edge the form starts with.
+        chamfer_form(&mut h).edges = 0;
+        h.frames(3);
+        click_model(&mut h, by_hole(50.0));
+        let picked = chamfer_form(&mut h).picked.clone();
+        assert_eq!((chamfer_form(&mut h).edges, picked.0, picked.1.len()), (2, true, 1), "{name}");
+        change(chamfer_form(&mut h));
+        h.frames(3);
+        let form = chamfer_form(&mut h);
+        if (form.edges, &form.picked) != (2, &picked) {
+            lost.push(name);
+        }
+        // The same click takes it out again: it is the one picked.
+        click_model(&mut h, by_hole(50.0));
+        if chamfer_form(&mut h).edges != 0 {
+            lost.push("to take out");
+        }
+    }
+    assert!(lost.is_empty(), "lost: {lost:?}");
+}
+
+#[test]
+fn chamfer_leaves_an_opening_clicked_out_while_the_tool_can_break_fewer() {
+    let mut h = chamfer_by_a_shallow_pocket();
+    let rims = |h: &mut Harness| {
+        let params = chamfer_form(h).params();
+        solidcraft_engine::cmd::manufacture_rims(&h.app.session, &params).unwrap()
+    };
+    // All of them, and the hole that is listed next after the pocket clicked out.
+    chamfer_form(&mut h).edges = 1;
+    h.frames(3);
+    let listed = rims(&mut h);
+    let pocket = listed.iter().position(|at| at[0] < 0.0).unwrap();
+    assert!(listed.len() == 3 && pocket < 2, "a hole is listed after the pocket: {listed:?}");
+    let (out, kept) = if listed[pocket + 1][0] < 12.0 { (36.0, 50.0) } else { (50.0, 36.0) };
+    click_model(&mut h, by_hole(out));
+    let has = |h: &mut Harness, x: f64| chamfer_form(h).picked.1.iter().any(|at| (at[0] - (x - 30.0)).hypot(at[1]) < 4.0);
+    assert_eq!((chamfer_form(&mut h).edges, chamfer_form(&mut h).picked.1.len(), has(&mut h, out), has(&mut h, kept)), (2, 2, false, true));
+    // The tool's point goes deeper than the pocket now, whose rim it can't break. Then the outside
+    // edge is clicked out: of the holes, only the one that was picked still is.
+    (chamfer_form(&mut h).tip_below, chamfer_form(&mut h).typed_tip_below) = (1.6, true);
+    h.frames(3);
+    assert_eq!(rims(&mut h).len(), 2);
+    click_model(&mut h, [60.0, 20.0, 10.0]);
+    assert!(!chamfer_form(&mut h).picked.0);
+    assert_eq!((has(&mut h, out), has(&mut h, kept)), (false, true), "{out} was clicked out: {:?}", chamfer_form(&mut h).picked);
+}
+
 fn engrave_form(h: &mut Harness) -> &mut EngraveForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::Engrave(form)) => form,
