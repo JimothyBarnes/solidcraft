@@ -79,7 +79,19 @@ pub(crate) fn past_flutes(tool: &Tool, depth: f64) -> Option<Warning> {
     })
 }
 
-/// The lowest ridge that is warned of, mm.
+/// Where `tool` goes straight down `depth` into stock after a tab. Whether it cuts at its center
+/// is not among its numbers, so this is said of any tool.
+pub(crate) fn plunges_after_tabs(tool: &Tool, depth: f64) -> Option<Warning> {
+    (depth > RIDGE).then(|| Warning {
+        about: About::Tool,
+        text: format!(
+            "after each tab tool {} goes straight down into stock, up to {depth:.3} mm: it must cut at its center. Check that it does, and that its feed down is slow enough",
+            tool.number
+        ),
+    })
+}
+
+/// The lowest ridge that is warned of, and the least that is of going down into stock, mm.
 const RIDGE: f64 = 1e-3;
 
 /// Where `tool` leaves ridges between straight passes `apart` from each other, in a cut `depth` deep.

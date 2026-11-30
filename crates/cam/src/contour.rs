@@ -26,6 +26,7 @@ use crate::pocket::{DEFAULT_RAMP_ANGLE, MAX_RAMP_TURNS, RAMP_ANGLES, ramp};
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{ArcDirection, Coolant, MAX_FEED, MAX_SPINDLE_RPM, MIN_ARC_RADIUS, Move, Plane, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, Warning};
 use crate::{Error, Result};
 
 /// The most levels a contour may take.
@@ -203,6 +204,8 @@ pub struct Contoured {
     /// The middle of each tab on the tool's centre path, X and Y; and the Z of the tabs' tops.
     pub tabs: Vec<[f64; 2]>,
     pub tab_top: Option<f64>,
+    /// What to check before it is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed, a long way in).
     pub notes: Vec<String>,
 }
@@ -487,6 +490,12 @@ impl ContourOp {
             .zip(&lifts)
             .flat_map(|(r, lifts)| lifts.iter().filter_map(|&(up, down)| place_along(&r.segs, 0.5 * (up + down)).map(|p| [p.x, p.y])))
             .collect();
+        // After a tab the tool is at the tabs' tops. What stands under it there is as high as that
+        // at most, and no higher than the level above.
+        let plunge = tab_top.map_or(0.0, |tabs_top| {
+            let above = std::iter::once(top).chain(levels.iter().copied());
+            above.zip(&levels).map(|(above, &z)| above.min(tabs_top) - z).fold(0.0, f64::max)
+        });
         Ok(Contoured {
             toolpath,
             rpm: f.rpm,
@@ -498,6 +507,7 @@ impl ContourOp {
             offset,
             passes,
             stepover,
+            warnings: warning::plunges_after_tabs(tool, plunge).into_iter().collect(),
             round: rounds.iter().map(|r| r.segs.iter().map(Seg2Geom::length).sum::<f64>()).sum(),
             entries: rounds.iter().map(|r| [r.entry.x, r.entry.y]).collect(),
             leads: rounds.iter().map(Round::lead).collect(),
@@ -698,6 +708,7 @@ impl ContourOp {
             leads: rounds.iter().map(Round::lead).collect(),
             tabs: Vec::new(),
             tab_top: None,
+            warnings: Vec::new(),
             notes,
         })
     }
