@@ -884,6 +884,15 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
     h.frames(3);
     let warning = warned(&mut h).unwrap();
     assert!(warning.contains("25000 mm/min (984 in/min)") && h.widget(&warning).is_some(), "{warning}");
+    // A speed typed past the spindle's is said with it, once, and goes when the speed does.
+    (face_form(&mut h).rpm, face_form(&mut h).typed_rpm) = (15_000.0, true);
+    h.frames(3);
+    let both = warned(&mut h).unwrap();
+    assert!(both.contains("15000 rpm is faster than the Haas VF-4SS can turn, 12000 rpm; a feed of 25000 mm/min"), "{both}");
+    assert_eq!((h.widgets(&both).len(), face_form(&mut h).rpm), (1, 15_000.0));
+    face_form(&mut h).rpm = 12_000.0;
+    h.frames(3);
+    assert_eq!(warned(&mut h), Some(warning));
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["operation"]["face"]["feed"].as_f64()), ("none", Some(25_000.0)));
     // A tap's feed is its pitch's, which is not typed: 1 mm a turn at 12 000 is under it, and a
