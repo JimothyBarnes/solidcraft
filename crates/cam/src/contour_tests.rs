@@ -876,6 +876,42 @@ fn tabs_are_left_at_the_bottom_one_to_a_side_where_they_fit() {
 }
 
 #[test]
+fn how_far_the_tool_goes_straight_down_into_stock_after_a_tab_is_warned_of() {
+    // The block as above, in levels of 3 down to -21, with 10 mm of stock round it.
+    let wide = placed_on(Bounds { min: p(0.0, 0.0, 0.0), max: p(60.0, 40.0, 20.0) }, 10.0);
+    let stock = Bounds { min: p(-40.0, -30.0, -21.0), max: p(40.0, 30.0, 0.0) };
+    let in_wide = |op: &ContourOp| op.toolpath(None, &mill6(), &wide, Some("aluminium"), &[polygon(&BLOCK)]).unwrap();
+    for (height, deepest, downs) in [
+        // Tops at -19: at -21 alone, where the level above left the stock at -18 and the way over the tab cut it to -19.
+        (None, 2.0, 4),
+        // Tops at -17: 1 at -18, and at -21 from where that level left it: 3, not the 4 the tabs are high.
+        (Some(4.0), 3.0, 8),
+    ] {
+        let d = in_wide(&ContourOp { tabs: Some(Tabs { count: 4, width: None, height }), ..ContourOp::default() });
+        // Measured: how high the stock stands where the tool goes down from a tab's top, just before it does.
+        let (mut at, mut met) = (d.toolpath.start, Vec::new());
+        for (k, m) in d.toolpath.moves.iter().enumerate() {
+            let to = m.end(at);
+            if matches!(m, Move::Linear { .. }) && at.x == to.x && at.y == to.y && to.z < at.z && Some(at.z) == d.tab_top {
+                let mut sim = crate::sim::Simulation::new(stock, 0.25, 0.01).unwrap();
+                sim.cut(1, &Toolpath { start: d.toolpath.start, moves: d.toolpath.moves[..k].to_vec() }, &mill6()).unwrap();
+                let f = &sim.stock;
+                let under = f.at(((to.x - f.x) / f.dx - 0.5).round() as usize, ((to.y - f.y) / f.dy - 0.5).round() as usize).unwrap();
+                met.push(under.min(at.z) - to.z);
+            }
+            at = to;
+        }
+        assert!(met.len() == downs && close(met.iter().copied().fold(0.0, f64::max), deepest), "{met:?}");
+        assert_eq!(d.warnings.len(), 1, "{:?}", d.warnings);
+        let text = &d.warnings[0].text;
+        assert!(d.warnings[0].about == warning::About::Tool && text.contains(&format!("straight down into stock, up to {deepest:.3} mm")), "{text}");
+        assert!(text.starts_with("after each tab tool 6 ") && text.contains("it must cut at its center"), "{text}");
+    }
+    // With no tabs there is nothing to say.
+    assert_eq!(in_wide(&ContourOp::default()).warnings, vec![]);
+}
+
+#[test]
 fn tabs_keep_to_straight_sides_where_they_can_and_are_evenly_spaced_where_they_cannot() {
     let along = |from: f64, to: f64| Seg2::Line { a: q(from, 0.0), b: q(to, 0.0) };
     // A corner as an arc of the given length (its radius 10) from (x, 0).

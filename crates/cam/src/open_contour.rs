@@ -143,6 +143,7 @@ impl ContourOp {
             leads: steps.iter().map(|_| 0.0).collect(),
             tabs: Vec::new(),
             tab_top: None,
+            warnings: Vec::new(),
             notes,
         })
     }

@@ -675,6 +675,24 @@ fn a_tool_not_made_to_face_and_a_level_past_its_flutes_are_warned_of_everywhere_
 }
 
 #[test]
+fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
+    let contour = |tabs: Value| json!({"setup": "setup-1", "tool": 4, "contour": {"rpm": 2000, "feed": 500, "tabs": tabs}});
+    let words = "after each tab tool 4 goes straight down into stock, up to 2.000 mm: it must cut at its center";
+    let preview = |s: &Session, tabs: Value| crate::cmd::manufacture_preview(s, "cam.op.contour", &contour(tabs)).unwrap();
+    let held = preview(&s, json!({"count": 2}));
+    assert!(held.warnings.iter().filter(|warning| warning.about == About::Tool && warning.text.contains(words)).count() == 1, "{:?}", held.warnings);
+    assert!(!held.notes.iter().any(|note| note.contains(words)), "{:?}", held.notes);
+    assert!(!preview(&s, json!(null)).warnings.iter().any(|warning| warning.text.contains("after each tab")));
+    run(&mut s, "cam.op.contour", contour(json!({"count": 2})));
+    let said = |value: &Value| value["notes"].to_string().matches(words).count();
+    assert_eq!(said(&run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))), 1);
+    assert_eq!(said(&run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}))), 1);
+    assert_eq!(said(&run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))), 1);
+}
+
+#[test]
 fn a_spindle_speed_the_machine_cannot_reach_is_warned_of_everywhere_and_refused_nowhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));

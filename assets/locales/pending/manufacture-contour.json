@@ -14,7 +14,7 @@
     "manufacture.contour_tab_height": "Tab height",
     "manufacture.contour_tab_width": "Tab width",
     "manufacture.contour_tabs": "Tabs",
-    "manufacture.contour_tabs_note": "Tabs hold each part: the tool lifts over them at the bottom and goes straight down after each. Cut them by hand afterwards.",
+    "manufacture.contour_tabs_note": "Tabs hold each part: the tool lifts over them at the bottom, and after each one it goes straight down into the stock, so it must cut at its center. Cut the tabs by hand afterwards.",
     "manufacture.direction_climb": "Climb",
     "manufacture.direction_conventional": "Conventional",
     "manufacture.no_tool_for_contour": "Add a flat or bull-nose end mill first, with Add Tool."
@@ -34,7 +34,7 @@
     "manufacture.contour_tab_height": "ارتفاع اللسان",
     "manufacture.contour_tab_width": "عرض اللسان",
     "manufacture.contour_tabs": "ألسنة التثبيت",
-    "manufacture.contour_tabs_note": "ألسنة التثبيت تمسك كل قطعة: ترتفع الأداة فوقها عند القاع وتنزل عموديًا بعد كل واحد منها. اقطعها يدويًا بعد ذلك.",
+    "manufacture.contour_tabs_note": "ألسنة التثبيت تمسك كل قطعة: ترتفع الأداة فوقها عند القاع، وبعد كل واحد منها تنزل عموديًا داخل الخامة، لذلك يجب أن تقطع عند مركزها. اقطع الألسنة يدويًا بعد ذلك.",
     "manufacture.direction_climb": "تفريز متسلق",
     "manufacture.direction_conventional": "تفريز تقليدي",
     "manufacture.no_tool_for_contour": "أضف قاطعة طرفية مسطحة أو بزاوية مستديرة أولًا عبر «إضافة أداة»."
@@ -54,7 +54,7 @@
     "manufacture.contour_tab_height": "גובה לשונית",
     "manufacture.contour_tab_width": "רוחב לשונית",
     "manufacture.contour_tabs": "לשוניות אחיזה",
-    "manufacture.contour_tabs_note": "לשוניות האחיזה מחזיקות כל חלק: הכלי מתרומם מעליהן בתחתית ויורד ישר למטה אחרי כל אחת. חתוך אותן ביד לאחר מכן.",
+    "manufacture.contour_tabs_note": "לשוניות האחיזה מחזיקות כל חלק: הכלי מתרומם מעליהן בתחתית, ואחרי כל אחת הוא יורד ישר לתוך חומר הגלם, ולכן עליו לחתוך במרכזו. חתוך את הלשוניות ביד לאחר מכן.",
     "manufacture.direction_climb": "בכיוון ההזנה",
     "manufacture.direction_conventional": "נגד כיוון ההזנה",
     "manufacture.no_tool_for_contour": "הוסף תחילה כרסום אצבע שטוח או עם רדיוס פינה, באמצעות \"הוספת כלי\"."
@@ -74,7 +74,7 @@
     "manufacture.contour_tab_height": "タブの高さ",
     "manufacture.contour_tab_width": "タブの幅",
     "manufacture.contour_tabs": "タブ",
-    "manufacture.contour_tabs_note": "タブが各部品を保持します。工具は底でタブの上に持ち上がり、タブを過ぎるたびに真下に下降します。タブは後で手作業で切り離してください。",
+    "manufacture.contour_tabs_note": "タブが各部品を保持します。工具は底でタブの上に持ち上がり、タブを過ぎるたびに素材の中へ真下に下降するため、中心まで切れる工具が必要です。タブは後で手作業で切り離してください。",
     "manufacture.direction_climb": "ダウンカット",
     "manufacture.direction_conventional": "アップカット",
     "manufacture.no_tool_for_contour": "先に「工具を追加」でフラットエンドミルまたはラジアスエンドミルを追加してください。"
@@ -94,7 +94,7 @@
     "manufacture.contour_tab_height": "Chiều cao cầu giữ",
     "manufacture.contour_tab_width": "Chiều rộng cầu giữ",
     "manufacture.contour_tabs": "Cầu giữ",
-    "manufacture.contour_tabs_note": "Cầu giữ giữ từng chi tiết: dao nhấc lên đi qua chúng ở đáy và đi thẳng xuống sau mỗi cầu. Sau đó hãy cắt chúng bằng tay.",
+    "manufacture.contour_tabs_note": "Cầu giữ giữ từng chi tiết: dao nhấc lên đi qua chúng ở đáy, và sau mỗi cầu thì đi thẳng xuống phôi, nên dao phải cắt được ở tâm. Sau đó hãy cắt các cầu giữ bằng tay.",
     "manufacture.direction_climb": "Phay thuận",
     "manufacture.direction_conventional": "Phay nghịch",
     "manufacture.no_tool_for_contour": "Hãy thêm dao phay ngón đầu phẳng hoặc bo góc trước, bằng Thêm dao."
@@ -114,7 +114,7 @@
     "manufacture.contour_tab_height": "连接桥高度",
     "manufacture.contour_tab_width": "连接桥宽度",
     "manufacture.contour_tabs": "连接桥",
-    "manufacture.contour_tabs_note": "连接桥固定每个零件：刀具在底部抬起越过它们，并在每个连接桥之后垂直下刀。加工后请手工切断。",
+    "manufacture.contour_tabs_note": "连接桥固定每个零件：刀具在底部抬起越过它们，并在每个连接桥之后垂直切入毛坯，因此刀具必须能在中心切削。加工后请手工切断连接桥。",
     "manufacture.direction_climb": "顺铣",
     "manufacture.direction_conventional": "逆铣",
     "manufacture.no_tool_for_contour": "请先用“添加刀具”添加平底立铣刀或圆鼻立铣刀。"
@@ -134,7 +134,7 @@
     "manufacture.contour_tab_height": "Steghöhe",
     "manufacture.contour_tab_width": "Stegbreite",
     "manufacture.contour_tabs": "Haltestege",
-    "manufacture.contour_tabs_note": "Haltestege halten jedes Teil: Das Werkzeug fährt am Boden angehoben über sie hinweg und taucht nach jedem Steg senkrecht ein. Die Stege danach von Hand trennen.",
+    "manufacture.contour_tabs_note": "Haltestege halten jedes Teil: Das Werkzeug fährt am Boden angehoben über sie hinweg und taucht nach jedem Steg senkrecht ins Rohteil ein. Es muss deshalb über die Mitte schneiden. Die Stege danach von Hand trennen.",
     "manufacture.direction_climb": "Gleichlauf",
     "manufacture.direction_conventional": "Gegenlauf",
     "manufacture.no_tool_for_contour": "Zuerst mit „Werkzeug hinzufügen“ einen Schaft- oder Torusfräser hinzufügen."
@@ -154,7 +154,7 @@
     "manufacture.contour_tab_height": "탭 높이",
     "manufacture.contour_tab_width": "탭 너비",
     "manufacture.contour_tabs": "탭",
-    "manufacture.contour_tabs_note": "탭이 각 부품을 잡아 줍니다. 공구는 바닥에서 탭 위로 들어 올려 지나가고, 탭을 지날 때마다 수직으로 내려갑니다. 탭은 나중에 손으로 잘라 내세요.",
+    "manufacture.contour_tabs_note": "탭이 각 부품을 잡아 줍니다. 공구는 바닥에서 탭 위로 들어 올려 지나가고, 탭을 지날 때마다 소재 안으로 수직으로 내려가므로 중심까지 절삭하는 공구여야 합니다. 탭은 나중에 손으로 잘라 내세요.",
     "manufacture.direction_climb": "하향 절삭",
     "manufacture.direction_conventional": "상향 절삭",
     "manufacture.no_tool_for_contour": "먼저 공구 추가(으)로 플랫 엔드밀 또는 코너 R 엔드밀을 추가하세요."

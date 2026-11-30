@@ -2580,6 +2580,11 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     contour_form(&mut h).tabs = 2;
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_loose")).is_none() && h.widget(tr("manufacture.contour_tabs_note")).is_some());
+    // The tool goes straight down into stock after each, which is the tool's to check: a click on that opens Tool.
+    let warnings = contour_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+    assert!(warnings.len() == 1 && warnings[0].text.contains("straight down into stock, up to 2.000 mm"), "{warnings:?}");
+    press(&mut h, &warnings[0].text);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widget(tr("manufacture.contour_tabs")).is_none());
     // A bottom height is cut to in place of Cut down to Z, and that is said where its row was.
     form_tab(&mut h, "heights");
     assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_none());
