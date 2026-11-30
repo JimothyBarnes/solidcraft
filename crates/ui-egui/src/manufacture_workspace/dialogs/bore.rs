@@ -238,7 +238,7 @@ impl BoreForm {
             let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
             self.holes.take(app, ctx, found, &setup, groups, &mut self.group)
         } else {
-            self.holes.hold(app, ctx, None, busy)
+            self.holes.hold(app, ctx, found, busy)
         };
         if changed {
             self.refresh(app);
