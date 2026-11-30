@@ -135,6 +135,9 @@ fn within(lo: f64, hi: f64, origin: f64, side: f64, n: usize) -> Option<(usize, 
 struct Cutter {
     radius: f64,
     profile: Profile,
+    /// How wide its flutes cut on the way straight down: its radius, or less where its point is
+    /// longer than its flutes.
+    bored: f64,
     /// The tool above its flutes, from the tip up.
     body: Vec<Disc>,
 }
@@ -295,7 +298,8 @@ impl Cutter {
             }
             above += piece.length;
         }
-        Ok(Cutter { radius, profile, body })
+        let bored = if usable(g.flute_length) { tool.out(g.flute_length).min(radius) } else { 0.0 };
+        Ok(Cutter { radius, profile, bored, body })
     }
 
     /// How much its cutting surface rises for each millimetre out, where it slopes all the way
@@ -469,6 +473,11 @@ impl Piece {
             bounds = (bounds.0.min(p.x), bounds.1.max(p.x), bounds.2.min(p.y), bounds.3.max(p.y));
         }
         (arc.sweep.abs() > 0.0).then_some(Piece::Arc { centre, radius: arc.radius, start, sweep: arc.sweep, z, bounds })
+    }
+
+    /// Whether it goes down and nowhere else.
+    fn straight_down(&self) -> bool {
+        matches!(*self, Piece::Line { a, b } if a.x == b.x && a.y == b.y && b.z < a.z)
     }
 
     /// A rapid from `a` to `b`: a line when it moves along one axis, the box between its ends
@@ -776,9 +785,11 @@ impl Simulation {
     }
 
     /// Notes where a part of the tool that does not cut is in material during one piece of a
-    /// move, cutting or not: the material as it stands before the piece. A part higher than the
-    /// stock ever was is not looked at, which is nearly every move.
-    fn body_pass(&self, piece: &Piece, cutter: &Cutter, found: &mut Found) {
+    /// move, cutting or not: the material as it stands before the piece, but for what the flutes
+    /// cut on the way straight down, ahead of what follows them. A part higher than the stock
+    /// ever was is not looked at, which is nearly every move.
+    fn body_pass(&self, piece: &Piece, cutter: &Cutter, cutting: bool, found: &mut Found) {
+        let bored = if cutting && piece.straight_down() { cutter.bored } else { 0.0 };
         let field = &self.stock;
         let lowest = piece.height(0.0).min(piece.height(1.0));
         let (.., y0, y1) = piece.bounds();
@@ -796,6 +807,9 @@ impl Simulation {
                     for i in i0..=i1 {
                         let x = field.x + (i as f64 + 0.5) * field.dx;
                         let Some(height) = field.heights.get(j * field.nx + i) else { continue };
+                        if piece.away(x, y, 0.0) < bored {
+                            continue;
+                        }
                         for s in piece.over(x, y, r).into_iter().flatten() {
                             // The lowest that part of the tool gets over the cell.
                             let z = piece.height(s.from).min(piece.height(s.to)) + disc.above;
@@ -820,7 +834,7 @@ impl Simulation {
     /// notes the deepest cut below the part; at rapid, it notes where the tool is furthest below
     /// the material's top.
     fn pass(&mut self, piece: &Piece, cutter: &Cutter, cutting: bool, found: &mut Found) {
-        self.body_pass(piece, cutter, found);
+        self.body_pass(piece, cutter, cutting, found);
         let r = cutter.radius;
         let (.., y0, y1) = piece.bounds();
         let Some((j0, j1)) = self.stock.rows(y0 - r, y1 + r) else { return };

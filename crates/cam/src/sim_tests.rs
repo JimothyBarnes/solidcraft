@@ -551,11 +551,11 @@ fn short10() -> Tool {
 #[test]
 fn a_cut_deeper_than_the_flutes_puts_the_shank_in_material() {
     // A slot 15 deep in one pass with 10 mm of flutes: 5 mm of the stock above the flutes is in
-    // the way of what does not cut, in the plunge and in the slot after it.
+    // the way of what does not cut, in the slot. In the plunge before it the flutes have been there.
     let mut sim = stock();
     let deep = sim.cut(1, &path(p(20.0, 30.0, 5.0), vec![feed(20.0, 30.0, -15.0), feed(80.0, 30.0, -15.0)]), &short10()).unwrap();
-    assert_eq!((deep.body_hits, sim.body_hit_count, deep.gouges), (2, 2, 0));
-    let hit = sim.body_hits[1];
+    assert_eq!((deep.body_hits, sim.body_hit_count, deep.gouges), (1, 1, 0));
+    let hit = sim.body_hits[0];
     assert_eq!((hit.operation, hit.move_index, hit.part, hit.depth, hit.at.z), (1, 1, BodyPart::Shank, 5.0, -5.0));
     // The same slot in two passes of 7.5: at the second the stock above the flutes is gone, and
     // the wall beside the tool is the wall, not something in the shank's way.
@@ -563,15 +563,65 @@ fn a_cut_deeper_than_the_flutes_puts_the_shank_in_material() {
     let passes = vec![feed(20.0, 30.0, -7.5), feed(80.0, 30.0, -7.5), feed(80.0, 30.0, -15.0), feed(20.0, 30.0, -15.0)];
     assert_eq!(sim.cut(1, &path(p(20.0, 30.0, 5.0), passes), &short10()).unwrap().body_hits, 0);
     // Round an arc the same: a circle 15 deep in one pass has the stock above the flutes in the
-    // shank's way, 5 mm of it, in the plunge and in the turn.
+    // shank's way, 5 mm of it, in the turn.
     let mut sim = stock();
     let round =
         Move::Arc { to: p(70.0, 30.0, -15.0), center: p(50.0, 30.0, -15.0), plane: Plane::Xy, direction: ArcDirection::Clockwise, feed: 500.0 };
     let deep = sim.cut(1, &path(p(70.0, 30.0, 5.0), vec![feed(70.0, 30.0, -15.0), round]), &short10()).unwrap();
-    assert_eq!((deep.body_hits, sim.body_hits[1].part, sim.body_hits[1].depth), (2, BodyPart::Shank, 5.0));
+    let hit = sim.body_hits[0];
+    assert_eq!((deep.body_hits, hit.move_index, hit.part, hit.depth), (1, 1, BodyPart::Shank, 5.0));
     // With flutes to spare nothing is looked at, and nothing found: the 30 mm tool, 15 deep.
     let mut sim = stock();
     assert_eq!(sim.cut(1, &path(p(20.0, 30.0, 5.0), vec![feed(20.0, 30.0, -15.0), feed(80.0, 30.0, -15.0)]), &flat10()).unwrap().body_hits, 0);
+}
+
+#[test]
+fn going_straight_down_what_follows_the_flutes_is_in_what_they_have_cut() {
+    // A 10 mm tool with 10 mm of flutes, 15 deep in the middle of the stock, straight down: what is as
+    // wide as the flutes goes where they have been. The same in a drill's cycles.
+    let from = p(50.0, 30.0, 5.0);
+    let down = |z: f64| path(from, vec![feed(50.0, 30.0, z)]);
+    let cycle = |cycle: DrillCycle| path(from, vec![Move::Drill { to: p(50.0, 30.0, -15.0), r: 2.0, retract: 5.0, cycle, feed: 100.0 }]);
+    let hits = |tool: &Tool, path: &Toolpath| stock().cut(1, path, tool).unwrap().body_hits;
+    let with = |change: &dyn Fn(&mut Tool)| {
+        let mut t = short10();
+        change(&mut t);
+        t
+    };
+    let paths = [
+        ("a plunge", down(-15.0)),
+        ("a drill's cycle", cycle(DrillCycle::Drill { dwell: 0.0 })),
+        ("a pecking one", cycle(DrillCycle::Peck { peck: 4.0 })),
+    ];
+    let narrow: Vec<(&str, usize)> = paths.iter().map(|(what, path)| (*what, hits(&short10(), path))).collect();
+    // What is wider than the flutes is in the stock beside the hole all the same: a shank of 12, and a holder of 30
+    // that the tool sticks 12 out of.
+    let shank = with(&|t| t.geometry.shank_diameter = 12.0);
+    let held = with(&|t| {
+        t.holder = Holder { stick_out: 12.0, segments: vec![HolderSegment { length: 20.0, lower_diameter: 30.0, upper_diameter: 30.0 }] };
+    });
+    for (what, path) in &paths {
+        assert!(hits(&shank, path) > 0 && hits(&held, path) > 0, "{what}");
+    }
+    // A pointed tool is as wide as it cuts at the top of its flutes, and no wider: of a 90 degree point 10 across, 3 mm
+    // of flutes cut 6, and what is above them goes into the rest. With 5 mm they cut all of it.
+    let pointed = |flutes: f64| {
+        let mut t = tool(ToolKind::ChamferMill, 10.0, 0.0, 90.0);
+        (t.geometry.flute_length, t.geometry.shoulder_length) = (flutes, 0.0);
+        t
+    };
+    assert!(hits(&pointed(3.0), &down(-15.0)) > 0);
+    let point = hits(&pointed(5.0), &down(-15.0));
+    // Every other move is looked at as a whole: along, down a slope, and as far down at rapid; and a
+    // tenth of a millimetre along from where the tool stands in the stock, which is nowhere but there.
+    let slope = path(from, vec![feed(50.0, 30.0, 0.0), feed(51.0, 30.0, -15.0)]);
+    let along = path(p(-20.0, 30.0, -15.0), vec![feed(80.0, 30.0, -15.0)]);
+    let rapid = path(from, vec![Move::Rapid { to: p(50.0, 30.0, -15.0) }]);
+    let nudge = path(p(50.0, 30.0, -15.0), vec![feed(50.1, 30.0, -15.0)]);
+    for (what, path) in [("a slope", slope), ("along", along), ("a rapid", rapid), ("a nudge", nudge)] {
+        assert!(hits(&short10(), &path) > 0, "{what}");
+    }
+    assert_eq!((narrow, point), (paths.iter().map(|(what, _)| (*what, 0)).collect(), 0));
 }
 
 #[test]
@@ -590,11 +640,11 @@ fn a_shank_wider_than_the_cutter_and_a_holder_are_checked_to_their_width() {
     assert_eq!((cut.body_hits, sim.body_hits[0].move_index, sim.body_hits[0].part, sim.body_hits[0].depth), (2, 2, BodyPart::Shank, 2.0));
     let beside = sim.body_hits[1].at;
     assert!((beside.y - 30.0).abs() > 2.0 && (beside.y - 30.0).abs() < 5.0 && beside.z == -2.0, "{beside:?}");
-    // One pass 10 deep is within the shank's reach (it begins 12 up), though past the flutes:
-    // the stock above the flutes is in the neck's way under the cutter, and only there.
+    // One pass 10 deep is within the shank's reach (it begins 12 up), though past the flutes: along
+    // the slot the stock above the flutes is in the neck's way under the cutter, and only there.
     let mut sim = stock();
     let cut = sim.cut(1, &path(p(20.0, 30.0, 5.0), vec![feed(20.0, 30.0, -10.0), feed(80.0, 30.0, -10.0)]), &necked).unwrap();
-    assert_eq!((cut.body_hits, sim.body_hits[0].depth), (2, 2.0));
+    assert_eq!((cut.body_hits, sim.body_hits[0].move_index, sim.body_hits[0].depth), (1, 1, 2.0));
     assert!(sim.body_hits.iter().all(|hit| (hit.at.y - 30.0).abs() < 2.0), "{:?}", sim.body_hits);
     // A holder 30 mm across that the 10 mm tool sticks 12 out of, widening to 40 over 20 mm. A
     // pocket 16 x 16 cut 15 deep in two passes round a middle already cleared: the holder's face

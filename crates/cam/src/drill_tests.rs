@@ -389,21 +389,23 @@ fn holes_of_their_own_heights_go_each_to_its_own_bottom_and_cross_at_the_highest
 #[test]
 fn holes_past_the_flutes_are_warned_of_and_the_simulation_shows_a_shank_that_is_too_wide() {
     // 15 deep to the tip, with 10 mm of flutes.
-    let cut = |flutes: f64, shank: f64| {
+    let cut = |flutes: f64, shank: f64, cycle: DrillCycle| {
         let mut tool = drill10();
         (tool.geometry.flute_length, tool.geometry.shank_diameter) = (flutes, shank);
-        let d = DrillOp { depth_to: DepthTo::Tip, ..op(vec![[0.0, 0.0]], 15.0) };
+        let d = DrillOp { depth_to: DepthTo::Tip, cycle, ..op(vec![[0.0, 0.0]], 15.0) };
         let d = drilled(&d, &tool).unwrap();
         let mut sim = crate::sim::Simulation::new(placed().stock, 0.25, 0.01).unwrap();
         sim.cut(1, &d.toolpath, &tool).unwrap();
         let said = d.warnings.iter().filter(|w| w.about == About::Depth && w.text.contains("past tool 3's 10 mm of flutes: chips can pack")).count();
         (d.toolpath, said, d.warnings.len(), sim.body_hit_count > 0)
     };
-    let (path, said, all, hit) = cut(10.0, 14.0);
-    assert_eq!((said, all, hit), (1, 1, true));
-    // A shank as wide as the drill follows it down. Chips can pack all the same, and the path is the one a long drill takes.
-    assert_eq!(cut(10.0, 10.0), (path.clone(), 1, 1, false));
-    assert_eq!(cut(40.0, 10.0), (path, 0, 0, false));
+    for cycle in [DrillCycle::Drill { dwell: 0.0 }, DrillCycle::Peck { peck: 4.0 }, DrillCycle::ChipBreak { peck: 4.0 }] {
+        let (path, said, all, hit) = cut(10.0, 14.0, cycle);
+        assert_eq!((said, all, hit), (1, 1, true), "{cycle:?}");
+        // A shank as wide as the drill follows it down. Chips can pack all the same, and the path is the one a long drill takes.
+        assert_eq!(cut(10.0, 10.0, cycle), (path.clone(), 1, 1, false), "{cycle:?}");
+        assert_eq!(cut(40.0, 10.0, cycle), (path, 0, 0, false), "{cycle:?}");
+    }
 }
 
 #[test]
