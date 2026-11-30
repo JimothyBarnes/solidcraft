@@ -1481,6 +1481,36 @@ fn the_ridges_a_pocket_is_left_with_are_warned_of_as_high_as_they_are() {
 }
 
 #[test]
+fn rest_machining_after_a_tool_that_is_not_flat_goes_straight_down_into_what_it_left_and_that_is_warned_of() {
+    // A pocket cut by a tool 20 across, and then what it left by one of 10.
+    let shape = [pocket(&rect(-30.0, -20.0, 30.0, 20.0), &[])];
+    let cut = |op: &PocketOp, tool: &Tool| op.toolpath(None, tool, &placed(), Some("aluminium"), &shape).unwrap().toolpath;
+    let rest = cut(&PocketOp { rest: Some(20.0), ..one([0.0, 0.0]) }, &mill10());
+    for kind in [ToolKind::FlatEndMill, ToolKind::BullNoseEndMill, ToolKind::BallEndMill] {
+        let wide = Tool { number: 5, ..testing::of_kind(&mill(20.0), kind) };
+        let mut sim = Simulation::new(placed().stock, 0.25, 0.01).unwrap();
+        sim.cut(0, &cut(&one([0.0, 0.0]), &wide), &wide).unwrap();
+        let downs = testing::thickest_after(&mut sim, &rest, &mill10());
+        let thickest = downs.iter().map(|(.., thick)| *thick).fold(0.0, f64::max);
+        let warned = crate::warning::rest_warning(&mill10(), 20.0, &[&mill(8.0), &wide]);
+        if kind == ToolKind::FlatEndMill {
+            assert!(!downs.is_empty() && thickest < 1e-6 && warned.is_none(), "{thickest} {warned:?}");
+            continue;
+        }
+        // Its corner's radius: 2 and 10.
+        let high = wide.point_length();
+        assert!(thickest > 0.01 && thickest <= high, "{kind:?}: {thickest} {high}");
+        let text = warned.unwrap().text;
+        assert!(text.contains("takes tool 5 to have cleared") && text.contains(&format!("leave up to {high:.3} mm, which tool 2 goes")), "{text}");
+    }
+    // With no tool that wide before it, that it is taken to be flat is said.
+    for before in [vec![], vec![&mill(8.0)]] {
+        let text = crate::warning::rest_warning(&mill10(), 20.0, &before).unwrap().text;
+        assert!(text.contains("takes the 20 mm tool before it to have a flat end"), "{text}");
+    }
+}
+
+#[test]
 fn a_pocket_past_the_flutes_or_the_reach_is_warned_of() {
     let shape = PocketShape { floor: -19.0, ..pocket(&rect(-30.0, -20.0, 30.0, 20.0), &[]) };
     let cut = |op: &PocketOp, tool: &Tool| {

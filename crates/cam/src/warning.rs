@@ -155,6 +155,25 @@ pub(crate) fn plunges_to_finish(tool: &Tool, high: f64) -> Option<Warning> {
     })
 }
 
+/// What to check where rest machining with `tool` takes a tool `width` across to have cleared its
+/// whole width, and goes straight down there. `before` are the tools of the setup's operations
+/// before it. `None` when those as wide are all flat at their ends.
+pub fn rest_warning(tool: &Tool, width: f64, before: &[&Tool]) -> Option<Warning> {
+    let as_wide = before.iter().filter(|t| (t.geometry.diameter - width).abs() <= 1e-6);
+    let text = match as_wide.map(|t| (t.point_length(), t.number)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+        Some((high, _)) if high <= RIDGE => return None,
+        Some((high, number)) => format!(
+            "rest machining takes tool {number} to have cleared its whole width, but its end is not flat: it can leave up to {high:.3} mm, which tool {} goes straight down into. It must cut at its center: check that it does, and that its feed down is slow enough",
+            tool.number
+        ),
+        None => format!(
+            "rest machining takes the {width} mm tool before it to have a flat end, and no operation before it in this setup has a tool that wide. After one with a round or pointed end tool {} goes straight down into what is left: check that end, or that tool {} cuts at its center",
+            tool.number, tool.number
+        ),
+    };
+    Some(Warning { about: About::Passes, text })
+}
+
 /// The lowest ridge that is warned of, and the least that is of going down into stock, mm.
 pub(crate) const RIDGE: f64 = 1e-3;
 
@@ -230,7 +249,11 @@ pub(crate) mod testing {
 
     /// [`straight_down`], and how thick what is removed is at most, mm.
     pub(crate) fn thickest_down(stock: Bounds, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64, f64)> {
-        let mut sim = Simulation::new(stock, 0.25, 0.01).unwrap();
+        thickest_after(&mut Simulation::new(stock, 0.25, 0.01).unwrap(), path, tool)
+    }
+
+    /// [`thickest_down`] in what `sim` has left so far.
+    pub(crate) fn thickest_after(sim: &mut Simulation, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64, f64)> {
         let (mut at, mut found) = (path.start, Vec::new());
         for m in &path.moves {
             let to = m.end(at);
