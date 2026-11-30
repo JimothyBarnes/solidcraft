@@ -922,6 +922,11 @@ fn any_tool_contours_as_a_flat_one_of_its_size_does_and_goes_straight_down_into_
     // Round the block in two passes sideways, and round the inside of a hole 24 across.
     let outside = ContourOp { passes: Some(2), ..typed.clone() };
     let inside = ContourOp { side: ContourSide::Inside, openings: vec![[0.0, 0.0]], ..typed };
+    // Where there is something under it that is seen: after each of two tabs 2 high, most of a 20 mm disc.
+    let tabs = ContourOp { tabs: Some(Tabs { count: 2, width: None, height: None }), ..outside.clone() };
+    let tabbed = cut(&ContourOp { passes: None, ..tabs }, &mill20(), polygon(&BLOCK));
+    let met = testing::straight_down(stock, &tabbed.toolpath, &mill20()).iter().filter(|(_, removed)| *removed > 100.0).count();
+    assert_eq!(met, 2);
     for kind in testing::KINDS {
         let tool = testing::of_kind(&mill20(), kind);
         for (op, line) in [(&outside, polygon(&BLOCK)), (&inside, circle(12.0))] {
