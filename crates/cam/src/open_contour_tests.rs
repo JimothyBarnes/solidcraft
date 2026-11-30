@@ -3,10 +3,11 @@ use std::f64::consts::PI;
 use solidcore_record::Loop2;
 
 use super::*;
-use crate::contour::{ContourSide, CutDirection, Tabs};
+use crate::contour::{ContourSide, CutDirection, Tabs, WALL_TOOLS};
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry, ToolKind};
+use crate::warning::testing;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -212,6 +213,29 @@ fn passes_sideways_are_cut_the_furthest_first_each_along_the_chain() {
     let first_on_wall = ys.iter().position(|&y| near(y, -10.0)).unwrap();
     assert!(ys[..first_on_wall].iter().all(|&y| near(y, -18.0)) && first_on_wall > 0, "{ys:?}");
     assert_eq!(done.entries.len(), 2);
+}
+
+#[test]
+fn along_a_chain_any_tool_goes_where_a_flat_one_does_and_straight_down_into_nothing() {
+    // The L, whose side wall stands across the chain's end. The second pass starts beside it with no air
+    // there, so the tool goes down where the first pass was.
+    let op = ContourOp { passes: Some(2), rpm: Some(2000.0), feed: Some(500.0), ..to_ledge() };
+    let chain = vec![line((-30.0, 0.0), (20.0, 0.0))];
+    let along = |tool: &Tool| op.toolpath_along(None, tool, &block(), Some("aluminium"), &l_walls(), std::slice::from_ref(&chain)).unwrap();
+    let (flat, stock) = (along(&mill20()), block().stock);
+    for kind in testing::KINDS {
+        let tool = testing::of_kind(&mill20(), kind);
+        let d = along(&tool);
+        assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+        let made = WALL_TOOLS.contains(&kind);
+        assert_eq!(d.warnings.iter().any(|warning| warning.text.contains("not made to cut a contour")), !made, "{:?}", d.warnings);
+        if crate::sim::Simulation::cuts_with(&tool).is_ok() {
+            let downs = testing::straight_down(stock, &d.toolpath, &tool);
+            let within = |at: &Vec3| at.x > stock.min.x && at.x < stock.max.x && at.y > stock.min.y && at.y < stock.max.y;
+            assert!(downs.iter().any(|(at, _)| within(at)), "none of them is over the stock: {downs:?}");
+            assert!(downs.iter().all(|(_, removed)| *removed < 1e-6), "{kind:?}: {downs:?}");
+        }
+    }
 }
 
 #[test]

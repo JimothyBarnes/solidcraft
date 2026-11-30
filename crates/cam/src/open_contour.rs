@@ -24,6 +24,7 @@ use crate::placement::Placement;
 use crate::pocket::{DEFAULT_RAMP_ANGLE, Entry, MAX_RAMP_TURNS, Step, cut_step};
 use crate::tool::{Engagement, Tool};
 use crate::toolpath::{Coolant, Move, SpindleDirection, Toolpath};
+use crate::warning;
 
 impl ContourOp {
     /// The toolpath from `start` (where the tool is; `None` for above where it first goes down, at
@@ -116,6 +117,8 @@ impl ContourOp {
         let toolpath = Toolpath { start: start.unwrap_or(at(first, clearance)), moves };
         toolpath.validate()?;
 
+        let mut warnings = self.warnings(tool, top - bottom, per_level);
+        warnings.extend((passes > 1).then(|| warning::ridges(tool, stepover, top - bottom)).flatten());
         let steps: Vec<&Step> = plans.iter().flatten().collect();
         let mut notes = f.notes;
         if against > 0 {
@@ -143,7 +146,7 @@ impl ContourOp {
             leads: steps.iter().map(|_| 0.0).collect(),
             tabs: Vec::new(),
             tab_top: None,
-            warnings: Vec::new(),
+            warnings,
             notes,
         })
     }

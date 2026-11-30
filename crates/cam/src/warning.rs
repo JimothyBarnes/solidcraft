@@ -14,6 +14,8 @@ pub enum About {
     Setup,
     /// How deep or how far apart its passes are.
     Passes,
+    /// That nothing holds the part once it is cut free.
+    Holding,
 }
 
 /// Something to check. The operation is made and posted as it is.
@@ -79,6 +81,56 @@ pub(crate) fn past_flutes(tool: &Tool, depth: f64) -> Option<Warning> {
     })
 }
 
+/// Where the cut is `depth` deep beside a wall, and that is past where anything wider than the
+/// tool's cutting diameter begins.
+pub(crate) fn past_reach(tool: &Tool, depth: f64) -> Option<Warning> {
+    let g = tool.geometry;
+    let reach = if g.shoulder_length > 0.0 { g.shoulder_length } else { g.flute_length };
+    (depth > reach + 1e-9).then(|| Warning {
+        about: About::Tool,
+        text: format!(
+            "the cut is {depth} mm deep, more than the {reach} mm tool {} reaches down a wall: above that it can rub on the part or hit it. Use a longer tool, or check it in the simulation{}",
+            tool.number,
+            unseen(tool)
+        ),
+    })
+}
+
+/// Where `tool` is none of the kinds `made` for walls, and is not as wide as its diameter all the
+/// way up from its tip: what it leaves on a wall it goes along.
+pub(crate) fn wall(tool: &Tool, made: &[ToolKind]) -> Option<Warning> {
+    let point = tool.point_length();
+    let text = if made.contains(&tool.kind) {
+        return None;
+    } else if tool.kind == ToolKind::Dovetail {
+        format!("tool {} is widest at its tip: above that it leaves stock on the wall", tool.number)
+    } else if point > RIDGE {
+        format!("tool {} is as wide as its diameter only from {point:.3} mm above its tip: below that it leaves stock on the wall", tool.number)
+    } else {
+        return None;
+    };
+    Some(Warning { about: About::Tool, text })
+}
+
+/// Where `tool` goes round an opening that it clears to its middle, `out` from its path, in a cut
+/// `depth` deep, and leaves a peak there.
+pub(crate) fn peak(tool: &Tool, out: f64, depth: f64) -> Option<Warning> {
+    let high = tool.rise(out).min(depth);
+    (high > RIDGE).then(|| Warning {
+        about: About::Tool,
+        text: format!(
+            "tool {}'s end is not flat as far out as the middle of the opening: it leaves a peak up to {high:.3} mm high there",
+            tool.number
+        ),
+    })
+}
+
+/// Round the outside of a part, all the way down and with no tabs.
+pub(crate) fn loose() -> Warning {
+    let text = "nothing holds a part that is cut all the way down: leave tabs, stop above its bottom, or hold it another way";
+    Warning { about: About::Holding, text: text.into() }
+}
+
 /// Where `tool` goes straight down `depth` into stock after a tab. Whether it cuts at its center
 /// is not among its numbers, so this is said of any tool.
 pub(crate) fn plunges_after_tabs(tool: &Tool, depth: f64) -> Option<Warning> {
@@ -104,4 +156,65 @@ pub(crate) fn ridges(tool: &Tool, apart: f64, depth: f64) -> Option<Warning> {
             tool.number
         ),
     })
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::f64::consts::PI;
+
+    use solidcore_record::Vec3;
+
+    use super::*;
+    use crate::placement::Bounds;
+    use crate::toolpath::{Move, Toolpath};
+
+    pub(crate) const KINDS: [ToolKind; 14] = [
+        ToolKind::FlatEndMill,
+        ToolKind::BallEndMill,
+        ToolKind::BullNoseEndMill,
+        ToolKind::ChamferMill,
+        ToolKind::Engraving,
+        ToolKind::FaceMill,
+        ToolKind::Drill,
+        ToolKind::SpotDrill,
+        ToolKind::Reamer,
+        ToolKind::Tap,
+        ToolKind::ThreadMill,
+        ToolKind::SlotCutter,
+        ToolKind::Dovetail,
+        ToolKind::Lollipop,
+    ];
+
+    /// `flat` as a tool of `kind` of its size, with what the kind needs: a point of 90 degrees, a
+    /// corner of a tenth of its diameter.
+    pub(crate) fn of_kind(flat: &Tool, kind: ToolKind) -> Tool {
+        let mut t = flat.clone();
+        t.kind = kind;
+        let g = &mut t.geometry;
+        match kind {
+            ToolKind::BallEndMill | ToolKind::Lollipop => g.corner_radius = 0.5 * g.diameter,
+            ToolKind::BullNoseEndMill => g.corner_radius = 0.1 * g.diameter,
+            ToolKind::ChamferMill | ToolKind::Engraving | ToolKind::SpotDrill | ToolKind::Drill | ToolKind::Dovetail => g.tip_angle = 0.5 * PI,
+            ToolKind::Tap | ToolKind::ThreadMill => g.thread_pitch = 1.5,
+            ToolKind::FlatEndMill | ToolKind::FaceMill | ToolKind::Reamer | ToolKind::SlotCutter => {}
+        }
+        t.validate().unwrap();
+        t
+    }
+
+    /// Where each move of `path` straight down at a feed ends, and the volume `tool` removes from
+    /// `stock` in it, mm³.
+    pub(crate) fn straight_down(stock: Bounds, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64)> {
+        let mut sim = Simulation::new(stock, 0.25, 0.01).unwrap();
+        let (mut at, mut found) = (path.start, Vec::new());
+        for m in &path.moves {
+            let (to, before) = (m.end(at), sim.removed);
+            sim.cut(1, &Toolpath { start: at, moves: vec![*m] }, tool).unwrap();
+            if matches!(m, Move::Linear { .. }) && (at.x - to.x).hypot(at.y - to.y) < 1e-9 && to.z < at.z {
+                found.push((to, sim.removed - before));
+            }
+            at = to;
+        }
+        found
+    }
 }
