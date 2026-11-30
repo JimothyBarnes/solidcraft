@@ -5,12 +5,13 @@
 //! other operations' forms do.
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
-    OperationPreview, PickedChain, ToolChoice, manufacture_preview, manufacture_rim_at, manufacture_rims, manufacture_tools,
+    OperationPreview, PickedChain, ToolChoice, manufacture_preview, manufacture_rim_at, manufacture_rims, manufacture_rims_with, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_ui_text::tr;
 
 use super::contour::{DIRECTIONS, EDGES_PICKED, GEOMETRIES, chains_said, take_chain};
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     Edited, SetupChoice, Worked, kept_operation, labels, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed, window_words,
     word,
@@ -19,6 +20,8 @@ use crate::SolveApp;
 use crate::manufacture_workspace::picking;
 use crate::ui_kit;
 
+/// Its name among the forms whose open tab is kept.
+const TAB_OF: &str = "chamfer";
 /// What the form's picks on the model are called.
 const PICKED: &str = "Edges";
 /// The choice of edges the row gains while edges are picked on the model: after [`EDGES`].
@@ -31,6 +34,53 @@ const TIP_BELOW: f64 = 1.0;
 
 /// Which edges are broken: the command's word and the label.
 const EDGES: [(&str, &str); 2] = [("outside", "manufacture.chamfer_edges_outside"), ("all", "manufacture.chamfer_edges_all")];
+
+/// The openings the form has listed, each with an edge's number of its own: 0 is the outside edge,
+/// and these follow. Which of them the tool can break changes with the form's numbers, and with it
+/// their places in that list. An edge picked is the same one all the same.
+#[derive(Default)]
+struct Openings {
+    /// A point in each, X and Y in the setup's WCS.
+    seen: Vec<[f64; 2]>,
+    /// Its place among those the tool can break now, where it is one of them.
+    now: Vec<Option<usize>>,
+    /// Those the tool can break, and what they were asked for with, as last found.
+    rims: Vec<[f64; 2]>,
+    asked: Option<Value>,
+    /// Another one where these are other openings: on a changed model, or in another setup.
+    number: u64,
+}
+
+impl Openings {
+    /// Starts over with `rims`.
+    fn start(&mut self, rims: &[[f64; 2]]) {
+        (self.seen, self.now) = (rims.to_vec(), (0..rims.len()).map(Some).collect());
+        self.number += 1;
+    }
+
+    /// The tool can break `rims` now, and those listed before are at the places `now` among them.
+    fn follow(&mut self, rims: &[[f64; 2]], now: Vec<Option<usize>>) {
+        self.now = now;
+        for (k, at) in rims.iter().enumerate() {
+            if !self.now.contains(&Some(k)) {
+                self.seen.push(*at);
+                self.now.push(Some(k));
+            }
+        }
+    }
+
+    /// The edge at the place `at` among those the tool can break (0 the outside edge, then `rims`).
+    fn edge(&self, at: usize) -> Option<usize> {
+        let Some(k) = at.checked_sub(1) else { return Some(0) };
+        self.now.iter().position(|now| *now == Some(k)).map(|edge| edge + 1)
+    }
+
+    /// Where `edge` is among those the tool can break, as [`Openings::edge`] has them.
+    fn place(&self, edge: usize) -> Option<usize> {
+        let Some(k) = edge.checked_sub(1) else { return Some(0) };
+        self.now.get(k).copied().flatten().map(|at| at + 1)
+    }
+}
 
 /// Chamfer: the top outside edge of the part, or all its top edges.
 pub(crate) struct ChamferForm {
@@ -57,13 +107,16 @@ pub(crate) struct ChamferForm {
     /// The openings whose rims the tool can break, as the form's numbers have them: a point in
     /// each.
     rims: Worked<Vec<[f64; 2]>>,
-    /// What was clicked on the model: the faces, each with the edge it says (0 the outside
-    /// edge, then the openings' rims in the order of `rims`).
+    /// Those and the ones found for other numbers, which edges are told apart by.
+    openings: Openings,
+    /// Whether the model changed so that those are others.
+    found_changed: bool,
+    /// What was clicked on the model: the faces, each with the edge it says ([`Openings`]).
     clicked: picking::Picks<usize>,
     /// The choice of edges as the clicks last left it: another one since is the row's own.
     left_at: usize,
-    /// The edges the row's choice stands for that no click has taken out (0 the outside edge,
-    /// then the openings' rims): they count as picked though nothing lights them, so a click
+    /// The edges the row's choice stands for that no click has taken out ([`Openings`]): they
+    /// count as picked though nothing lights them, so a click
     /// on one takes it out, as a click on an edge picked does (the owner, 2026-11-24: the
     /// outside edge to start with, easy to take out).
     chosen: Vec<usize>,
@@ -105,18 +158,20 @@ impl ChamferForm {
         }
     }
 
-    /// For the setup the viewport draws and the first tool that can cut a chamfer.
+    /// For the setup the viewport draws and the first tool made to cut a chamfer, if there is one.
     pub fn new(app: &SolveApp) -> ChamferForm {
         let (setups, setup) = setups(app);
         // 0.020 in and 0.040 in.
         let units = crate::manufacture_workspace::units(app);
         let (width, typed_width) = super::starting(&units, WIDTH, 0.508);
         let (tip_below, typed_tip_below) = super::starting(&units, TIP_BELOW, 1.016);
+        let tools = manufacture_tools(&app.session.doc, "chamfer");
+        let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
         ChamferForm {
             setups,
-            tools: manufacture_tools(&app.session.doc, "chamfer"),
+            tools,
             setup,
-            tool: 0,
+            tool,
             geometry: 0,
             left_geometry: 0,
             chains: Vec::new(),
@@ -124,6 +179,8 @@ impl ChamferForm {
             edges: 0,
             picked: (false, Vec::new()),
             rims: Worked::new(),
+            openings: Openings::default(),
+            found_changed: false,
             clicked: picking::Picks::new(),
             left_at: 0,
             chosen: vec![0],
@@ -239,12 +296,12 @@ impl ChamferForm {
         )
     }
 
-    /// The form's parameters with no word about edges: what the edges that can be broken are
-    /// asked for with.
+    /// The form's parameters that say which edges can be broken: no word about the ones to break,
+    /// nor how fast and which way round.
     fn asked(&self) -> Value {
         let mut asked = self.params();
         if let Some(chamfer) = asked["chamfer"].as_object_mut() {
-            ["edges", "outside", "openings", "chains"].iter().for_each(|key| {
+            ["edges", "outside", "openings", "chains", "direction", "rpm", "feed"].iter().for_each(|key| {
                 chamfer.remove(*key);
             });
         }
@@ -257,13 +314,74 @@ impl ChamferForm {
         self.clicked.missed
     }
 
-    /// The edges the row's choice `edges` stands for, of an outside edge and `rims` openings: 0
-    /// the outside edge, then the rims; none for the edges picked, which say their own.
-    fn of_choice(edges: usize, rims: usize) -> Vec<usize> {
+    /// The edges the row's choice `edges` stands for: none for the edges picked, which say their
+    /// own. All of them are also those the tool can't break as its numbers are now.
+    fn of_choice(&self, edges: usize) -> Vec<usize> {
         match edges {
             0 => vec![0],
-            1 => (0..=rims).collect(),
+            1 => (0..=self.openings.seen.len()).collect(),
             _ => Vec::new(),
+        }
+    }
+
+    /// How many of the edges picked the tool can't break as its numbers are now.
+    fn left_sharp(&self) -> usize {
+        self.chosen.iter().chain(&self.lit).filter(|edge| self.openings.place(**edge).is_none()).count()
+    }
+
+    /// Has the edges picked that the tool can break broken: the row's own choice of them where it
+    /// has one (the outside edge alone, and all of them), else a choice the row gains, which may
+    /// be none.
+    fn settle(&mut self) {
+        let rims = &self.openings.rims;
+        let mut picked: Vec<usize> = self.chosen.iter().chain(&self.lit).filter_map(|edge| self.openings.place(*edge)).collect();
+        picked.sort_unstable();
+        picked.dedup();
+        self.edges = if picked == [0] {
+            0
+        } else if picked.len() == rims.len() + 1 {
+            1
+        } else {
+            self.picked = (picked.contains(&0), picked.iter().filter_map(|at| rims.get(at.checked_sub(1)?).copied()).collect());
+            PICKED_EDGES
+        };
+        self.left_at = self.edges;
+    }
+
+    /// Takes the edges found for `asked`. For other numbers each edge picked stays the one it is,
+    /// and waits while the tool can't break it. On a changed model, or in another setup, nothing
+    /// clicked stands: the row's own choice does, and where there is none, no edge is picked.
+    fn relist(&mut self, app: &SolveApp, asked: Value) {
+        let Some(rims) = self.rims.get().map(|(_, rims)| rims.clone()) else { return };
+        let before = self.openings.asked.replace(asked);
+        let asked = self.openings.asked.as_ref();
+        let (same, setup) = (before.as_ref() == asked, before.as_ref().map(|a| &a["setup"]) == asked.map(|a| &a["setup"]));
+        // The same numbers as before others that nothing can be found for, such as no width.
+        let again = same && self.openings.rims == rims;
+        let seen = &self.openings.seen;
+        let now = asked.filter(|_| setup && !again).and_then(|asked| manufacture_rims_with(&app.session, asked, seen).ok());
+        self.openings.rims.clone_from(&rims);
+        let kept = now.is_some();
+        match now {
+            Some(now) => self.openings.follow(&rims, now),
+            None => {
+                self.openings.start(&rims);
+                self.found_changed = same;
+            }
+        }
+        // A chamfer being changed keeps the edges it has.
+        if self.editing.is_some() {
+            return;
+        }
+        if !kept {
+            self.lit.clear();
+            self.picked = (false, Vec::new());
+            self.chosen = self.of_choice(self.edges);
+        } else {
+            if self.edges == 1 {
+                self.chosen = self.of_choice(1).into_iter().filter(|edge| !self.lit.contains(edge)).collect();
+            }
+            self.settle();
         }
     }
 
@@ -271,44 +389,27 @@ impl ChamferForm {
     /// work): a wall of the part is its outside edge, a wall or the floor of an opening (or of
     /// what stands in it) the opening's rim. A click on an edge not picked picks it; a click on
     /// one picked takes it out, whether a click picked it or the row's choice did (the outside
-    /// edge the form starts with is taken out by one click on a wall of the part). The edges
-    /// picked are the row's own choice of them where it has one (the outside edge alone, and
-    /// all of them), else a choice the row gains, which may be none. Whether what is cut
-    /// changed.
+    /// edge the form starts with is taken out by one click on a wall of the part). Whether what
+    /// is cut changed.
     fn take_picks(&mut self, app: &mut SolveApp, ctx: &egui::Context) -> bool {
         let asked = self.asked();
-        let (found, rims) = self.rims.get().map_or((None, Vec::new()), |(key, rims)| (Some(key), rims.clone()));
-        let on_edge = |app: &SolveApp, point| manufacture_rim_at(&app.session, &asked, point).ok().flatten();
-        let changed = match self.clicked.take(app, ctx, PICKED, found, on_edge) {
-            None => false,
-            Some(mut clicked) => {
-                // An edge the row's choice stood for, clicked: the click takes it out, and it is
-                // not lit.
-                let new: Vec<usize> = clicked.iter().filter(|edge| !self.lit.contains(edge)).copied().collect();
-                for edge in new {
-                    if let Some(at) = self.chosen.iter().position(|chosen| *chosen == edge) {
-                        self.chosen.remove(at);
-                        self.clicked.keep(app, |lit| *lit != edge);
-                        clicked.retain(|lit| *lit != edge);
-                    }
-                }
-                self.lit = clicked.clone();
-                let mut picked: Vec<usize> = self.chosen.iter().chain(&clicked).copied().filter(|edge| *edge <= rims.len()).collect();
-                picked.sort_unstable();
-                picked.dedup();
-                self.edges = if picked == [0] {
-                    0
-                } else if picked.len() == rims.len() + 1 {
-                    1
-                } else {
-                    self.picked = (picked.contains(&0), picked.iter().filter_map(|edge| rims.get(edge.checked_sub(1)?).copied()).collect());
-                    PICKED_EDGES
-                };
-                true
+        let found = self.rims.get().map(|_| self.openings.number);
+        let openings = &self.openings;
+        let on_edge = |app: &SolveApp, point| openings.edge(manufacture_rim_at(&app.session, &asked, point).ok().flatten()?);
+        let Some(mut clicked) = self.clicked.take(app, ctx, PICKED, found, on_edge) else { return false };
+        // An edge the row's choice stood for, clicked: the click takes it out, and it is
+        // not lit.
+        let new: Vec<usize> = clicked.iter().filter(|edge| !self.lit.contains(edge)).copied().collect();
+        for edge in new {
+            if let Some(at) = self.chosen.iter().position(|chosen| *chosen == edge) {
+                self.chosen.remove(at);
+                self.clicked.keep(app, |lit| *lit != edge);
+                clicked.retain(|lit| *lit != edge);
             }
-        };
-        self.left_at = self.edges;
-        changed
+        }
+        self.lit = clicked;
+        self.settle();
+        true
     }
 
     /// Whether no edge is picked: every one the form started with was clicked out.
@@ -321,7 +422,9 @@ impl ChamferForm {
     fn refresh(&mut self, app: &SolveApp) {
         (self.width, self.tip_below) = (self.width.max(0.0), self.tip_below.max(0.0));
         let asked = self.asked();
-        self.rims.refresh(app, &asked, || manufacture_rims(&app.session, &asked));
+        if self.rims.find(app, &asked, || manufacture_rims(&app.session, &asked)) {
+            self.relist(app, asked);
+        }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
@@ -367,10 +470,18 @@ impl ChamferForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ChamferForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is picked on the model is what is broken (decision 0030 of the CAM work): a
-        // choice from the row's list forgets it, and an edge clicked is taken and worked out.
+        // With Geometry open, what is picked on the model is what is broken (decision 0030 of the
+        // CAM work): a choice from the row's list forgets it, and an edge clicked is taken and
+        // worked out. With another tab open a click is taken all the same, and nothing is done
+        // with it.
+        let (choosing, busy) = (tab == Tab::Geometry, self.heights.picking());
         let chained = self.geometry == EDGES_PICKED;
         let picks = self.editing.is_none() && self.missing().is_none() && !chained;
         // Another geometry: what was picked for the other is let go of.
@@ -378,14 +489,19 @@ impl ChamferForm {
             self.clicked.forget(app);
             picking::stop(app);
             self.lit.clear();
-            self.chosen = Self::of_choice(self.edges, self.rims.get().map_or(0, |(_, rims)| rims.len()));
+            self.picked = (false, Vec::new());
+            self.chosen = self.of_choice(self.edges);
             self.left_geometry = self.geometry;
         }
         // Chains of edges picked (decision 0042): each edge clicked names its chain, and a chain
         // picked again is taken out.
-        if self.editing.is_none() && chained && !self.heights.picking() {
-            let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            take_chain(app, ctx, &setup, &mut self.chains, &mut self.chain_trouble);
+        if self.editing.is_none() && chained && !busy {
+            if choosing {
+                let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
+                take_chain(app, ctx, &setup, &mut self.chains, &mut self.chain_trouble);
+            } else {
+                picking::clicked_edge(app, ctx);
+            }
         }
         if picks {
             picking::faces_again(app);
@@ -393,12 +509,20 @@ impl ChamferForm {
         if picks && self.edges != self.left_at {
             self.clicked.forget(app);
             self.left_at = self.edges;
-            self.chosen = Self::of_choice(self.edges, self.rims.get().map_or(0, |(_, rims)| rims.len()));
+            self.chosen = self.of_choice(self.edges);
             self.lit.clear();
         }
         self.refresh(app);
-        if picks && self.take_picks(app, ctx) {
-            self.refresh(app);
+        if picks && choosing {
+            if self.take_picks(app, ctx) {
+                self.refresh(app);
+            }
+        } else if picks {
+            // What was clicked on other openings was let go of as they were listed.
+            self.clicked.let_go_of_others(self.rims.get().map(|_| self.openings.number));
+            if !busy {
+                self.clicked.hold(app, ctx, PICKED);
+            }
         }
         let picking = picks.then(|| tr(if self.clicked.missed { "manufacture.chamfer_pick_missed" } else { "manufacture.chamfer_pick_hint" }));
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
@@ -440,11 +564,26 @@ impl ChamferForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // What there is to put right, said below the rows whichever tab is open, and the tabs it is in.
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        // (All the edges are those the tool can break: what that leaves out is among the notes.)
+        let left_sharp = if picks && self.edges != 1 { self.left_sharp() } else { 0 };
+        let left_sharp =
+            (left_sharp > 0).then(|| solidcraft_ui_text::format("manufacture.chamfer_left_sharp", &[("count", &left_sharp.to_string())]));
+        let to_pick = (none_picked && left_sharp.is_none())
+            .then(|| tr(if chained { "manufacture.contour_chains_missing" } else { "manufacture.chamfer_none_picked" }));
+        let changed = picks && self.found_changed && self.edges != 0;
+        let mut tabs =
+            [(Tab::Tool, false), (Tab::Geometry, to_pick.is_some() || changed), (Tab::Heights, false), (Tab::Passes, left_sharp.is_some())];
+        for (tab, look) in &mut tabs {
+            *look |= form_tabs::warned(&warnings, *tab);
+        }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_chamfer");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_chamfer"), "cam_chamfer", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -456,83 +595,105 @@ impl ChamferForm {
                     }
                     return;
                 }
-                // An operation stays in its setup: the row is a choice only for a new one.
-                match (&self.editing, setup_labels.first()) {
-                    (Some(_), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_chamfer_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    _ => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_chamfer_setup", &mut self.setup, &setup_labels);
-                    }
-                }
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_chamfer_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                // What it breaks: edges found on the model, or chains of edges picked on it.
-                if self.editing.is_some() {
-                    ui_kit::value_row(ui, tr("manufacture.contour_geometry"), geometries.get(geometry).copied().unwrap_or_default());
-                } else {
-                    ui_kit::choice_row(ui, tr("manufacture.contour_geometry"), "manufacture_chamfer_geometry", &mut self.geometry, &geometries);
-                }
-                if chained {
-                    match &kept_chains {
-                        Some(kept) => {
-                            ui_kit::value_row(ui, tr("manufacture.contour_chains"), kept);
-                        }
-                        None => {
-                            ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
-                            ui_kit::text(ui, tr("manufacture.chamfer_chains_hint"), ui_kit::Text::Note("manufacture_chamfer_chains_hint"));
-                            if let Some(why) = &self.chain_trouble {
-                                ui_kit::text(ui, why, ui_kit::Text::Note("manufacture_chamfer_chain_trouble"));
+                    Tab::Geometry => {
+                        // An operation stays in its setup and on its geometry: the rows are choices only for a new one.
+                        helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
+                            (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
+                            _ => ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_chamfer_setup", &mut self.setup, &setup_labels),
+                        });
+                        // What it breaks: edges found on the model, or chains of edges picked on it.
+                        helped(ui, "manufacture.help_contour_geometry", |ui| {
+                            let label = tr("manufacture.contour_geometry");
+                            if self.editing.is_some() {
+                                ui_kit::value_row(ui, label, geometries.get(geometry).copied().unwrap_or_default())
+                            } else {
+                                ui_kit::choice_row(ui, label, "manufacture_chamfer_geometry", &mut self.geometry, &geometries)
                             }
+                        });
+                        if chained {
+                            let chains = kept_chains.as_ref().unwrap_or(&chains_said);
+                            helped(ui, "manufacture.help_contour_chains", |ui| ui_kit::value_row(ui, tr("manufacture.contour_chains"), chains));
+                            if kept_chains.is_none() {
+                                said(ui, tr("manufacture.chamfer_chains_hint"));
+                                if let Some(why) = &self.chain_trouble {
+                                    said(ui, why);
+                                }
+                            }
+                            return;
+                        }
+                        helped(ui, "manufacture.help_chamfer_edges", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.chamfer_edges"), "manufacture_chamfer_edges", &mut self.edges, &edges)
+                        });
+                        if let Some(picking) = picking {
+                            said(ui, picking);
+                        }
+                        let note = match self.edges {
+                            PICKED_EDGES if none_picked => None,
+                            PICKED_EDGES => Some("manufacture.chamfer_picked_note"),
+                            1 => Some("manufacture.chamfer_all_note"),
+                            _ => Some("manufacture.chamfer_note"),
+                        };
+                        if let Some(note) = note {
+                            said(ui, tr(note));
                         }
                     }
-                } else {
-                    ui_kit::choice_row(ui, tr("manufacture.chamfer_edges"), "manufacture_chamfer_edges", &mut self.edges, &edges);
-                    if let Some(picking) = picking {
-                        ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_chamfer_pick"));
+                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_direction", |ui| {
+                            let label = tr("manufacture.contour_direction");
+                            ui_kit::choice_row(ui, label, "manufacture_chamfer_direction", &mut self.direction, &directions)
+                        });
+                        self.typed_width |= helped(ui, "manufacture.help_chamfer_width", |ui| {
+                            ui_kit::row(ui, tr("manufacture.chamfer_width"), |ui| ui_kit::length_field(ui, &mut self.width, units, decimals))
+                        })
+                        .changed();
+                        self.typed_tip_below |= helped(ui, "manufacture.help_chamfer_tip_below", |ui| {
+                            ui_kit::row(ui, tr("manufacture.chamfer_tip_below"), |ui| ui_kit::length_field(ui, &mut self.tip_below, units, decimals))
+                        })
+                        .changed();
                     }
-                }
-                ui_kit::choice_row(ui, tr("manufacture.contour_direction"), "manufacture_chamfer_direction", &mut self.direction, &directions);
-                if ui_kit::row(ui, tr("manufacture.chamfer_width"), |ui| ui_kit::length_field(ui, &mut self.width, units, decimals)).changed() {
-                    self.typed_width = true;
-                }
-                if ui_kit::row(ui, tr("manufacture.chamfer_tip_below"), |ui| ui_kit::length_field(ui, &mut self.tip_below, units, decimals)).changed()
-                {
-                    self.typed_tip_below = true;
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::warned(ui, &self.worked);
-                if let Some(tip) = &tip {
-                    ui_kit::value_row(ui, tr("manufacture.chamfer_tip_z"), tip);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_chamfer_engine_note"));
-                }
-                // Edges picked say what they are in their own hint.
-                let note = match self.edges {
-                    _ if chained => None,
-                    PICKED_EDGES if none_picked => Some("manufacture.chamfer_none_picked"),
-                    PICKED_EDGES => Some("manufacture.chamfer_picked_note"),
-                    1 => Some("manufacture.chamfer_all_note"),
-                    _ => Some("manufacture.chamfer_note"),
-                };
-                if let Some(note) = note {
-                    ui_kit::text(ui, tr(note), ui_kit::Text::Note("manufacture_chamfer_note"));
-                }
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_chamfer_preview_note"));
-                }
-                // With no edge picked the note says what to do; the engine's refusal says it again.
-                refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !none_picked)));
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    if let Some(what) = to_pick {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, what);
+                    }
+                    if let Some(what) = &left_sharp {
+                        form_tabs::to_do(ui, &mut tab, Tab::Passes, what);
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
+                    }
+                    if let Some(tip) = &tip {
+                        ui_kit::value_row(ui, tr("manufacture.chamfer_tip_z"), tip);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_chamfer_preview_note"));
+                    }
+                    // With no edge picked it is said above; the engine's refusal says it again.
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !none_picked)));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "chamfer_mill";
             super::new_tool_for(app, super::Dialog::Chamfer(self), kind);

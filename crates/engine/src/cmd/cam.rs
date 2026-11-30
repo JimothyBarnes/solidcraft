@@ -99,7 +99,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("setup: id, name?, tool: a thread mill narrower than the drilled holes, thread: {holes: [[x, y]] the middle of each hole, diameter: the thread's major diameter, depth: mm of thread from the top, pitch?: mm (default the tool's), top?: Z, hand?: right | left, passes?: (default 2), rpm?, feed?: at the cutting edge} → id of the new operation: in each hole the tool goes down its middle, on to a circle round it by a half turn, round counter-clockwise rising a pitch a turn (a right-hand thread from the bottom up, a left-hand one from the top down), and off by a half turn; the holes have to be drilled to the thread's minor diameter first, a quarter of a pitch deeper than the thread"),
     CommandSpec::new("cam.op.chamfer", "Chamfer", crate::checked!("cam.op.chamfer", op_chamfer)).icon("cam_chamfer").doc_only()
         .contract(&TypedContract::<CamOpChamferParams>::new()).output(output_schema_for::<CamOpWritten>)
-        .params("setup: id, name?, tool: a chamfer mill or a spot drill, chamfer?: {width?: mm seen from above (default 0.5), tip_below?: mm the tool's tip is below the chamfer (default 1), top?: Z of the edge (default the model's top), edges?: outside | all | picked (with outside?: true and openings?: [[x, y]] a point in each opening), direction?: climb | conventional, lead?, rpm?, feed?} → id of the new operation: once round the part's wall (read from the model at the chamfer's lower edge when the toolpath is worked out), the tool's cone cutting the top outside edge; with edges all, round the inside of every opening in the part's top and round what stands in it as well, but for an opening too narrow for the tool or not open as far down as its point, which is left sharp and said; with edges picked, the outside edge only when asked and the rims of the openings named"),
+        .params("setup: id, name?, tool: one with a cone at its tip (one that is no chamfer mill or spot drill is warned of), chamfer?: {width?: mm seen from above (default 0.5), tip_below?: mm the tool's tip is below the chamfer (default 1), top?: Z of the edge (default the model's top), edges?: outside | all | picked (with outside?: true and openings?: [[x, y]] a point in each opening), direction?: climb | conventional, lead?, rpm?, feed?} → id of the new operation: once round the part's wall (read from the model at the chamfer's lower edge when the toolpath is worked out), the tool's cone cutting the top outside edge; with edges all, round the inside of every opening in the part's top and round what stands in it as well, but for an opening too narrow for the tool or not open as far down as its point, which is left sharp and said; with edges picked, the outside edge only when asked and the rims of the openings named"),
     CommandSpec::new("cam.op.toolpath", "Operation Toolpath", crate::checked!("cam.op.toolpath", op_toolpath_command)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<CamOpToolpathParams>::new()).output(output_schema_for::<CamOpToolpath>)
         .params("id: an operation → toolpath worked out now from its parameters, the setup's placement and the tool, with feed_length, rapid_length, cut_minutes, min, max, numbers, notes"),
@@ -701,10 +701,13 @@ fn rims_of(
     .map_err(said)
 }
 
-/// Whether `point` is in the opening `rim` is the air of: inside its wall, on the air or on what
-/// stands in it.
-fn in_rim(rim: &solidcore_record::Region2, point: solidcore_record::Vec2) -> bool {
-    solidcore_record::Region2 { outer: rim.outer.ccw(), holes: Vec::new() }.contains(point)
+/// Which of the openings `rims` are the air of `point` is in, if any: inside its wall, on the air
+/// or on what stands in it. A hole in what stands in a pocket is inside the pocket's wall too: it
+/// is the smallest of them.
+fn rim_of(rims: &[solidcore_record::Region2], point: solidcore_record::Vec2) -> Option<usize> {
+    let round_it = |rim: &solidcore_record::Region2| solidcore_record::Region2 { outer: rim.outer.ccw(), holes: Vec::new() }.contains(point);
+    let size = |rim: &solidcore_record::Region2| rim.outer.signed_area().abs();
+    rims.iter().enumerate().filter(|(_, rim)| round_it(rim)).min_by(|a, b| size(a.1).total_cmp(&size(b.1))).map(|(k, _)| k)
 }
 
 /// The rims and the openings read lately ([`rims_of`], [`openings_at`]), each under a number made
@@ -1372,6 +1375,14 @@ pub fn manufacture_rims(s: &Session, params: &Value) -> std::result::Result<Vec<
         .collect())
 }
 
+/// Which of [`manufacture_rims`]'s openings each of `points` is in, if any (X and Y in the setup's
+/// WCS, as it gives them): the same openings again, where the chamfer's numbers changed which of
+/// them the tool can break. It reads the design and changes nothing.
+pub fn manufacture_rims_with(s: &Session, params: &Value, points: &[[f64; 2]]) -> std::result::Result<Vec<Option<usize>>, String> {
+    let (.., rims) = chamfer_edges(s, params)?;
+    Ok(points.iter().map(|at| rim_of(&rims, solidcore_record::Vec2 { x: at[0], y: at[1] })).collect())
+}
+
 /// How far a picked point may be from an edge's wall and still be on it, mm, more than the
 /// chamfer's width: a model that has the chamfer on it is clicked on the chamfer's own face.
 const RIM_PICK_REACH: f64 = 0.05;
@@ -1419,7 +1430,7 @@ pub fn manufacture_rim_at(s: &Session, params: &Value, at: solidcore_record::Vec
         Some((k, far)) if far <= reach && far <= outside => Some(k + 1),
         _ if outside <= reach => Some(0),
         // Away from every wall: on an opening's floor, or on the part's outside lower down.
-        _ => rims.iter().position(|rim| within(&rim.outer)).map(|k| k + 1).or_else(|| (!outer.iter().any(|l| within(l))).then_some(0)),
+        _ => rim_of(&rims, q).map(|k| k + 1).or_else(|| (!outer.iter().any(|l| within(l))).then_some(0)),
     })
 }
 
@@ -2087,7 +2098,7 @@ fn worked_out(
                         let mut named = Vec::with_capacity(chamfer.openings.len());
                         for at in &chamfer.openings {
                             let point = solidcore_record::Vec2 { x: at[0], y: at[1] };
-                            let Some(rim) = openings.iter().find(|rim| in_rim(rim, point)) else {
+                            let Some(rim) = rim_of(&openings, point).and_then(|k| openings.get(k)) else {
                                 return Err(bad(
                                     cmd,
                                     of(
@@ -2121,7 +2132,7 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "top": done.top, "z": done.z, "heights": done.heights, "width": done.width,
                 "leg": done.leg, "offset": done.offset, "round": done.round, "entries": done.entries, "leads": done.leads
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: done.leg })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.leg })
         }
     }
 }
@@ -2238,6 +2249,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             starts: match operation {
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
                 "contour" | "bore" | "pocket" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
+                "chamfer" => solidcraft_cam::CHAMFER_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }

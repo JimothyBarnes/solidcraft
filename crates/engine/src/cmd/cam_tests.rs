@@ -789,6 +789,26 @@ fn holes_past_the_flutes_are_warned_of_everywhere_and_refused_nowhere() {
 }
 
 #[test]
+fn a_chamfer_with_a_drill_is_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 3 is a drill; tool 6 a chamfer mill, which a form starts with.
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": chamfer10()}));
+    let offered = crate::cmd::manufacture_tools(&s.doc, "chamfer");
+    let starts: Vec<(u32, bool)> = offered.iter().filter(|tool| [3, 6].contains(&tool.number)).map(|tool| (tool.number, tool.starts)).collect();
+    assert_eq!(starts, [(3, false), (6, true)]);
+    let chamfer = json!({"setup": "setup-1", "tool": 3});
+    let words = "tool 3 is a drill, not made to cut a chamfer: it is made to cut going down, and can break cutting sideways";
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.chamfer", &chamfer).unwrap();
+    assert!(preview.warnings.len() == 1 && preview.warnings[0].about == About::Tool, "{:?}", preview.warnings);
+    assert!(preview.warnings[0].text.contains(words) && !preview.notes.iter().any(|note| note.contains(words)));
+    let id = run(&mut s, "cam.op.chamfer", chamfer)["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{}", value["notes"]);
+    }
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
