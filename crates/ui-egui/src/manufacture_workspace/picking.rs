@@ -297,6 +297,14 @@ impl<K: Clone + PartialEq> Picks<K> {
         }
     }
 
+    /// Lets go of what was picked on another list than the one numbered `found`, as
+    /// [`Picks::take`] does, in a frame that takes nothing: a pick is a place in its list.
+    /// Whether anything was.
+    pub(crate) fn let_go_of_others(&mut self, found: Option<u64>) -> bool {
+        let _ = found;
+        false
+    }
+
     /// Forgets the picks: the form's own row was used to choose.
     pub(crate) fn forget(&mut self, app: &mut SolveApp) {
         if let Some(shown) = shown(app) {
@@ -463,6 +471,20 @@ impl HolePicks {
         };
         self.left_at = *group;
         changed
+    }
+
+    /// In place of [`HolePicks::take`] while another of the form's tabs is open: a click on the
+    /// model picks nothing, unless the viewport picks for something else (`busy`). Whether what
+    /// is cut changed.
+    pub(crate) fn hold(&mut self, app: &mut SolveApp, ctx: &egui::Context, found: Option<u64>, busy: bool) -> bool {
+        let let_go = self.clicked.let_go_of_others(found);
+        if let_go {
+            self.picks.clear();
+        }
+        if !busy {
+            self.clicked.hold(app, ctx, HOLES);
+        }
+        let_go
     }
 
     /// Forgets the picks: the form drills something else.

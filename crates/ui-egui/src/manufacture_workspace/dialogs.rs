@@ -1570,6 +1570,8 @@ impl SetupForm {
 
 /// Where the tab Face had open last is kept.
 const FACE_TAB: &str = "face";
+/// Where the tab Drill had open last is kept.
+const DRILL_TAB: &str = "drill";
 
 /// Face: the stock's top down to the part.
 pub(crate) struct FaceForm {
@@ -2279,9 +2281,14 @@ impl DrillForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<DrillForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(DRILL_TAB).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is picked on the model is what is drilled (decisions 0030 and 0040 of the CAM work):
+        // With Geometry open, what is picked on the model is what is drilled (decisions 0030 and 0040 of the CAM work):
         // a group chosen from the row's list forgets it, and a hole or a point clicked is taken and
         // worked out. Another geometry forgets what was picked for the last, and its depth.
         let picks = self.editing.is_none();
@@ -2298,13 +2305,33 @@ impl DrillForm {
         if picks {
             let found = self.found.get().map(|(key, _)| key);
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
+            let (choosing, busy) = (tab == Tab::Geometry, self.heights.picking());
             let changed = match self.geometry {
+                // With another tab open a click is taken, and nothing is done with it.
+                HOLES_PICKED if !choosing => {
+                    super::picking::faces_again(app);
+                    let let_go = self.picked.let_go_of_others(found);
+                    if !busy {
+                        self.picked.hold(app, ctx, "Holes");
+                    }
+                    let_go
+                }
+                POINTS_PICKED if !choosing => {
+                    if !busy {
+                        super::picking::clicked_spot(app, ctx);
+                    }
+                    false
+                }
+                _ if !choosing => {
+                    super::picking::faces_again(app);
+                    self.holes.hold(app, ctx, found, busy)
+                }
                 HOLES_PICKED => {
                     super::picking::faces_again(app);
                     let on_hole = |app: &SolveApp, point| manufacture_hole_at(&app.session, &setup, point).ok().flatten();
                     self.picked.take(app, ctx, "Holes", found, on_hole).is_some()
                 }
-                POINTS_PICKED => !self.heights.picking() && self.take_point(app, ctx),
+                POINTS_PICKED => !busy && self.take_point(app, ctx),
                 _ => {
                     super::picking::faces_again(app);
                     let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
@@ -2375,11 +2402,39 @@ impl DrillForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // A tap is wider than the hole it threads, and cuts with its own cycle at its pitch.
+        let wider =
+            kept_holes.is_none() && tap.is_none() && narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
+        // Points picked are drilled where they are, whatever is found.
+        let changed = self.editing.is_none() && self.geometry != POINTS_PICKED && self.found.changed;
+        let none_found = kept_holes.is_none() && self.geometry != POINTS_PICKED && group_labels.is_empty();
+        // Why no holes could be looked for, that there are none to drill from here, or that none are picked.
+        let to_pick = if none_found {
+            Some(self.found.trouble().filter(|why| !why.is_empty()).unwrap_or(tr("manufacture.drill_no_holes")).to_string())
+        } else {
+            nothing.then(|| tr("manufacture.drill_pick_missing").to_string())
+        };
+        // With nothing to work out yet, what the tool itself has to be checked for.
+        let warnings = match self.worked.get() {
+            Some((_, preview)) if !nothing => preview.warnings.clone(),
+            _ => {
+                let text = self.tools.get(self.tool).and_then(|tool| tool.drilling_warning.clone());
+                text.map(|text| Warning { about: About::Tool, text }).into_iter().collect()
+            }
+        };
+        let mut tabs = vec![(Tab::Tool, wider), (Tab::Geometry, changed || to_pick.is_some()), (Tab::Heights, false)];
+        if tap.is_none() {
+            tabs.push((Tab::Passes, false));
+        }
+        for (tab, look) in &mut tabs {
+            *look |= form_tabs::warned(&warnings, *tab);
+        }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_drill");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_drill"), "cam_drill", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -2391,115 +2446,129 @@ impl DrillForm {
                     }
                     return;
                 }
-                if let (Some(kept), Some(setup)) = (&kept_holes, setup_labels.first()) {
-                    // An operation stays in its setup and on its holes.
-                    ui_kit::value_row(ui, tr("manufacture.field_setup"), setup);
-                    ui_kit::value_row(ui, tr("manufacture.drill_geometry"), geometries.get(self.geometry).copied().unwrap_or_default());
-                    ui_kit::value_row(ui, holes_row, kept);
-                } else {
-                    ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_drill_setup", &mut self.setup, &setup_labels);
-                    ui_kit::choice_row(ui, tr("manufacture.drill_geometry"), "manufacture_drill_geometry", &mut self.geometry, &geometries);
-                }
-                if kept_holes.is_some() {
-                } else if self.geometry == POINTS_PICKED {
-                    // Points need no hole: a vertex, a centre or a place on a face.
-                    ui_kit::value_row(ui, holes_row, &points_said);
-                    ui_kit::text(ui, tr("manufacture.drill_points_hint"), ui_kit::Text::Note("manufacture_drill_points_hint"));
-                } else if group_labels.is_empty() {
-                    // Why no holes could be looked for, or that there are none to drill from here.
-                    match self.found.trouble().filter(|why| !why.is_empty()) {
-                        Some(why) => refusal(ui, Some(why)),
-                        None => {
-                            ui_kit::text(ui, tr("manufacture.drill_no_holes"), ui_kit::Text::Note("manufacture_drill_no_holes"));
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        let tool = self.tool;
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_drill_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        self.picked_tool |= self.tool != tool;
+                        if let Some(pitch) = tap {
+                            ui_kit::value_row(ui, tr("manufacture.tool_thread_pitch"), &format_length(pitch, units, decimals));
+                            // A tap's speed is typed; its feed follows, one pitch a turn.
+                            self.typed_rpm |= ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| {
+                                ui_kit::number_field(ui, &mut self.rpm, 0.0..=MAX_RPM, 10.0, " rpm")
+                            })
+                            .changed();
+                            let (_, unit) = unit_scale(units);
+                            let each = format!("{} {unit}/rev", length_number(pitch, units, decimals));
+                            ui_kit::value_row(ui, tr("manufacture.feed_per_rev"), &each);
+                            form_tabs::said(ui, tr("manufacture.drill_tap_feed"));
+                        } else {
+                            let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), None, units);
+                            self.typed_rpm |= rpm;
+                            self.typed_feed |= feed;
                         }
                     }
-                    return;
-                } else if self.geometry == HOLES_PICKED {
-                    ui_kit::value_row(ui, holes_row, &holes_said);
-                    ui_kit::text(ui, picked_hint, ui_kit::Text::Note("manufacture_drill_picked_hint"));
-                } else {
-                    ui_kit::choice_row(ui, tr("manufacture.drill_holes"), "manufacture_drill_holes", &mut self.group, &group_labels);
-                    if let Some(picking) = &picking {
-                        ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_drill_pick"));
+                    Tab::Geometry => {
+                        if let (Some(kept), Some(setup)) = (&kept_holes, setup_labels.first()) {
+                            // An operation stays in its setup and on its holes.
+                            helped(ui, "manufacture.help_setup", |ui| ui_kit::value_row(ui, tr("manufacture.field_setup"), setup));
+                            let geometry = geometries.get(self.geometry).copied().unwrap_or_default();
+                            helped(ui, "manufacture.help_drill_geometry", |ui| ui_kit::value_row(ui, tr("manufacture.drill_geometry"), geometry));
+                            ui_kit::value_row(ui, holes_row, kept);
+                            return;
+                        }
+                        helped(ui, "manufacture.help_setup", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_drill_setup", &mut self.setup, &setup_labels)
+                        });
+                        helped(ui, "manufacture.help_drill_geometry", |ui| {
+                            let label = tr("manufacture.drill_geometry");
+                            ui_kit::choice_row(ui, label, "manufacture_drill_geometry", &mut self.geometry, &geometries)
+                        });
+                        if self.geometry == POINTS_PICKED {
+                            // Points need no hole: a vertex, a centre or a place on a face.
+                            ui_kit::value_row(ui, holes_row, &points_said);
+                            form_tabs::said(ui, tr("manufacture.drill_points_hint"));
+                        } else if none_found {
+                            // Said below, with every tab.
+                        } else if self.geometry == HOLES_PICKED {
+                            ui_kit::value_row(ui, holes_row, &holes_said);
+                            form_tabs::said(ui, picked_hint);
+                        } else {
+                            helped(ui, "manufacture.help_drill_holes", |ui| {
+                                ui_kit::choice_row(ui, tr("manufacture.drill_holes"), "manufacture_drill_holes", &mut self.group, &group_labels)
+                            });
+                            if let Some(picking) = &picking {
+                                form_tabs::said(ui, picking);
+                            }
+                        }
                     }
-                }
-                let tool = self.tool;
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_drill_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                self.picked_tool |= self.tool != tool;
-                // Any tool may drill; one not made to says what to check.
-                let warning = self.tools.get(self.tool).and_then(|tool| tool.drilling_warning.clone());
-                if let Some(warning) = &warning {
-                    ui_kit::status_line(ui, warning, ui_kit::StatusTone::Warning);
-                }
-                // A tap is wider than the hole it threads, and cuts with its own cycle at its pitch.
-                let tap = self.tools.get(self.tool).and_then(|tool| tool.pitch);
-                let wider = narrowest.zip(tool_widths.get(self.tool)).is_some_and(|(hole, tool)| *tool > hole + 1e-6);
-                if kept_holes.is_none() && tap.is_none() && wider {
-                    ui_kit::status_line(ui, tr("manufacture.drill_tool_wider"), ui_kit::StatusTone::Warning);
-                }
-                if let Some(pitch) = tap {
-                    ui_kit::value_row(ui, tr("manufacture.tool_thread_pitch"), &format_length(pitch, units, decimals));
-                } else {
-                    let cycle = self.cycle;
-                    ui_kit::choice_row(ui, tr("manufacture.drill_cycle"), "manufacture_drill_cycle", &mut self.cycle, &cycles);
-                    self.picked_cycle |= self.cycle != cycle;
-                    if matches!(word(&CYCLES, self.cycle), "peck" | "chip_break") {
-                        self.typed_peck |=
-                            ui_kit::row(ui, tr("manufacture.drill_peck"), |ui| ui_kit::length_field(ui, &mut self.peck, units, decimals)).changed();
+                    Tab::Heights => {
+                        // Holes picked go each to its own bottom, or a depth typed below each one's top.
+                        let own_row = self.geometry == HOLES_PICKED;
+                        if own_row {
+                            let box_of = ui_kit::checkbox(ui, tr("manufacture.drill_own_bottoms"), &mut self.own_bottoms);
+                            if box_of.changed() && !self.own_bottoms && self.depth <= 0.0 {
+                                self.depth = tool_widths.get(self.tool).copied().unwrap_or(1.0);
+                            }
+                            ui_kit::BackingTooltipExt::backing_on_hover_text(box_of, tr("manufacture.help_drill_own_bottoms"));
+                        }
+                        if !(own_row && self.own_bottoms) {
+                            self.typed_depth |= helped(ui, "manufacture.help_drill_depth", |ui| {
+                                ui_kit::row(ui, tr("manufacture.drill_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
+                            })
+                            .changed();
+                        }
+                        if let Some(measured) = &measured {
+                            form_tabs::said(ui, measured);
+                        }
+                        if tap.is_none() {
+                            self.heights.rows(ui, units, decimals);
+                        }
                     }
-                }
-                // Holes picked go each to its own bottom, or a depth typed below each one's top.
-                let own_row = self.geometry == HOLES_PICKED;
-                if own_row
-                    && ui_kit::checkbox(ui, tr("manufacture.drill_own_bottoms"), &mut self.own_bottoms).changed()
-                    && !self.own_bottoms
-                    && self.depth <= 0.0
-                {
-                    self.depth = tool_widths.get(self.tool).copied().unwrap_or(1.0);
-                }
-                if !(own_row && self.own_bottoms) {
-                    self.typed_depth |=
-                        ui_kit::row(ui, tr("manufacture.drill_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals)).changed();
-                }
-                if let Some(measured) = &measured {
-                    ui_kit::text(ui, measured, ui_kit::Text::Note("manufacture_drill_measured"));
-                }
-                if tap.is_some() {
-                    // A tap's speed is typed; its feed follows, one pitch a turn.
-                    self.typed_rpm |= ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| {
-                        ui_kit::number_field(ui, &mut self.rpm, 0.0..=MAX_RPM, 10.0, " rpm")
-                    })
-                    .changed();
-                    let (_, unit) = unit_scale(units);
-                    let pitch = format!("{} {unit}/rev", length_number(tap.unwrap_or(0.0), units, decimals));
-                    ui_kit::value_row(ui, tr("manufacture.feed_per_rev"), &pitch);
-                    ui_kit::text(ui, tr("manufacture.drill_tap_feed"), ui_kit::Text::Note("manufacture_drill_tap_feed"));
-                    warned(ui, &self.worked);
-                } else {
-                    self.heights.show(ui, units, decimals);
-                    let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), None, units);
-                    self.typed_rpm |= rpm;
-                    self.typed_feed |= feed;
-                    warned(ui, &self.worked);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                let notes = self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default();
-                for note in notes.iter().filter(|note| Some(*note) != warning.as_ref()) {
-                    let note = in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_drill_engine_note"));
-                }
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
-                }
-                // Points picked are drilled where they are, whatever is found.
-                if self.geometry != POINTS_PICKED {
-                    found_changed(ui, &self.found);
-                }
-                refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
+                    Tab::Passes => {
+                        let cycle = self.cycle;
+                        helped(ui, "manufacture.help_drill_cycle", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.drill_cycle"), "manufacture_drill_cycle", &mut self.cycle, &cycles)
+                        });
+                        self.picked_cycle |= self.cycle != cycle;
+                        if matches!(word(&CYCLES, self.cycle), "peck" | "chip_break") {
+                            self.typed_peck |= helped(ui, "manufacture.help_drill_peck", |ui| {
+                                ui_kit::row(ui, tr("manufacture.drill_peck"), |ui| ui_kit::length_field(ui, &mut self.peck, units, decimals))
+                            })
+                            .changed();
+                        }
+                    }
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    if let Some(what) = &to_pick {
+                        let what = in_units(ui, what);
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
+                    }
+                    if wider {
+                        form_tabs::to_do(ui, &mut tab, Tab::Tool, tr("manufacture.drill_tool_wider"));
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = in_units(ui, note);
+                        form_tabs::said(ui, &note);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
+                    }
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(DRILL_TAB, tab);
         if new_tool {
             let kind = if word(&CYCLES, self.cycle) == "ream" { "reamer" } else { "drill" };
             new_tool_for(app, Dialog::Drill(self), kind);

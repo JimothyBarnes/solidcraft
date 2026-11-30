@@ -414,7 +414,7 @@ fn a_view_of_a_setup_has_its_placement_and_its_operations_as_drawn_pieces() {
     run(
         &mut s,
         "cam.op.drill",
-        json!({"setup": "setup-1", "tool": 3, "name": "Too deep", "drill": {"holes": [[0, 0]], "depth": 39.9, "depth_to": "full_diameter", "cycle": {"type": "drill", "dwell": 0}}}),
+        json!({"setup": "setup-1", "tool": 3, "name": "Too high", "drill": {"holes": [[0, 0]], "r_above": 40, "depth": 5, "depth_to": "full_diameter", "cycle": {"type": "drill", "dwell": 0}}}),
     );
     let undo = s.undo.len();
     let view = crate::cmd::manufacture_view(&s, None).unwrap().unwrap();
@@ -431,7 +431,7 @@ fn a_view_of_a_setup_has_its_placement_and_its_operations_as_drawn_pieces() {
     let drill = view.operations[1].pieces.as_ref().unwrap();
     assert_eq!((drill[0].1.x, drill[0].1.y, drill[0].1.z), (-43.0, -17.0, 25.0));
     assert_eq!((count(drill, Drawn::Plunge), count(drill, Drawn::Cut)), (18, 0));
-    assert!(view.operations[2].pieces.as_ref().unwrap_err().contains("flutes"), "{:?}", view.operations[2].pieces.as_ref().err());
+    assert!(view.operations[2].pieces.as_ref().unwrap_err().contains("above the clearance height"), "{:?}", view.operations[2].pieces.as_ref().err());
     // A setup that can't be placed says why, in plain words.
     run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "model_bodies": ["Gone"]}));
     let why = crate::cmd::manufacture_view(&s, Some("setup-1")).err().unwrap();
@@ -769,6 +769,23 @@ fn a_pocket_with_a_ball_and_rest_machining_after_one_are_warned_of_everywhere() 
         "{said:?}"
     );
     assert_eq!(everywhere, [1, 1, 1]);
+}
+
+#[test]
+fn holes_past_the_flutes_are_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 3 has 40 mm of flutes.
+    let mut s = drilling();
+    let drill = json!({"setup": "setup-1", "tool": 3, "drill": {"holes": [[0, 0]], "depth": 45, "cycle": {"type": "peck", "peck": 3}}});
+    let words = "the holes go 45 mm deep, past tool 3's 40 mm of flutes: chips can pack";
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.drill", &drill).unwrap();
+    assert!(preview.warnings.len() == 1 && preview.warnings[0].about == About::Depth, "{:?}", preview.warnings);
+    assert!(preview.warnings[0].text.contains(words) && !preview.notes.iter().any(|note| note.contains("flutes")));
+    let id = run(&mut s, "cam.op.drill", drill)["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    assert!(posted["text"].as_str().unwrap().contains("G83 X0. Y0. Z-46."), "{}", posted["text"]);
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{}", value["notes"]);
+    }
 }
 
 #[test]
