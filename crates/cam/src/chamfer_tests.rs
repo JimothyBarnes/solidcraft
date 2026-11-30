@@ -6,6 +6,7 @@ use crate::placement::Bounds;
 use crate::sim::Simulation;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
 use crate::toolpath::{ArcDirection, Plane};
+use crate::warning::testing::{KINDS, of_kind};
 use solidcore_record::Seg2;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
@@ -340,18 +341,14 @@ fn what_cannot_be_chamfered_is_refused_with_the_reason() {
     };
     let needle = {
         let mut t = chamfer10();
-        t.geometry.tip_angle = 0.1;
+        t.geometry.tip_angle = 1e-5;
         t
     };
-    let short = {
-        let mut t = chamfer10();
-        t.geometry.flute_length = 1.0;
-        t
-    };
+    let dovetail = of_kind(&mill, ToolKind::Dovetail);
     let cases: Vec<(ChamferOp, Tool, &str)> = vec![
         (ChamferOp::default(), mill, "does not cut a chamfer"),
-        (ChamferOp::default(), needle, "tip angle must be 20 to 160 degrees"),
-        (ChamferOp::default(), short, "past tool 7's 1 mm of flutes"),
+        (ChamferOp::default(), needle, "tip angle is too sharp for a chamfer 0.5 mm wide"),
+        (ChamferOp::default(), dovetail, "widest at its tip: it does not cut a chamfer"),
         // 4.5 wide with the tip 1 below: 2 x (1 + 4.5) = 11 mm across on a 10 mm tool.
         (ChamferOp { width: Some(4.5), ..ChamferOp::default() }, chamfer10(), "is cut 11 mm across on the tool, and tool 7 is 10 mm"),
         (ChamferOp { width: Some(0.0), ..ChamferOp::default() }, chamfer10(), "chamfer's width"),
@@ -374,6 +371,108 @@ fn what_cannot_be_chamfered_is_refused_with_the_reason() {
     let plain = Tool { cutting_data: vec![], ..chamfer10() };
     let e = ChamferOp::default().toolpath(None, &plain, &faced_block(), None, &[block_outline()]).unwrap_err().to_string();
     assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
+}
+
+#[test]
+fn any_tool_with_a_cone_cuts_the_same_chamfer_and_one_not_made_to_is_warned_of() {
+    // Every kind as a 10 mm tool, with a point of 90 degrees where it has one, at one speed and feed.
+    let op = ChamferOp { rpm: Some(3000.0), feed: Some(400.0), ..ChamferOp::default() };
+    let flat = {
+        let mut t = chamfer10();
+        (t.kind, t.geometry.tip_angle) = (ToolKind::FlatEndMill, 0.0);
+        t
+    };
+    let places = |d: &Chamfered| -> Vec<Vec3> {
+        let to = |m: &Move| match *m {
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } => Some(to),
+            _ => None,
+        };
+        d.toolpath.moves.iter().filter_map(to).collect()
+    };
+    let made = chamfered(&op, &chamfer10()).unwrap();
+    let removed = |d: &Chamfered, tool: &Tool| {
+        let cut = block_in_stock().cut_into(0, &d.toolpath, tool, d.leg).unwrap();
+        assert_eq!((cut.gouges, cut.rapid_hits, cut.body_hits), (0, 0, 0), "{:?}", tool.kind);
+        cut.removed
+    };
+    let usual = removed(&made, &chamfer10());
+    assert!(usual > 0.0);
+    let mut cuts = Vec::new();
+    for kind in KINDS {
+        let tool = of_kind(&flat, kind);
+        match chamfered(&op, &tool) {
+            Ok(d) => {
+                cuts.push(kind);
+                assert_eq!((places(&d), removed(&d, &tool)), (places(&made), usual), "{kind:?}");
+                let warned: Vec<About> = d.warnings.iter().map(|warning| warning.about).collect();
+                let expect = if CHAMFER_TOOLS.contains(&kind) { vec![] } else { vec![About::Tool] };
+                assert_eq!(warned, expect, "{kind:?}: {:?}", d.warnings);
+                assert!(d.warnings.iter().all(|warning| warning.text.contains("not made to cut a chamfer")), "{:?}", d.warnings);
+            }
+            Err(e) => assert!(e.to_string().contains("does not cut a chamfer"), "{kind:?}: {e}"),
+        }
+    }
+    assert_eq!(cuts, [ToolKind::ChamferMill, ToolKind::Engraving, ToolKind::Drill, ToolKind::SpotDrill]);
+}
+
+#[test]
+fn a_drills_point_cuts_the_chamfer_at_its_own_angle() {
+    // 118 degrees: tan 59 is 1.664279, so half a millimetre wide goes 0.300430 down the wall, and the
+    // axis is 1.664279 outside it with the tip 1 below that.
+    let mut drill = chamfer10();
+    (drill.kind, drill.geometry.tip_angle) = (ToolKind::Drill, 118_f64.to_radians());
+    let d = chamfered(&ChamferOp::default(), &drill).unwrap();
+    assert!((d.leg - 0.300430).abs() < 1e-6 && (d.offset - 1.664279).abs() < 1e-6 && (d.z + 1.300430).abs() < 1e-6, "{d:?}");
+    // In the simulation the stock rises from there to the top, half a millimetre in.
+    let mut sim = block_in_stock();
+    let cut = sim.cut_into(0, &d.toolpath, &drill, d.leg).unwrap();
+    assert_eq!((cut.gouges, cut.rapid_hits, cut.body_hits), (0, 0, 0));
+    let f = sim.stock.clone();
+    let height = |x: f64, y: f64| f.at(((x - f.x) / f.dx - 0.5).round() as usize, ((y - f.y) / f.dy - 0.5).round() as usize).unwrap();
+    for inside in [0.05, 0.15, 0.25, 0.35, 0.45] {
+        let want = (inside - 0.5) / 1.664279;
+        assert!((height(10.05, -20.0 + inside) - want).abs() < 1e-6, "{inside} in: {} and {want}", height(10.05, -20.0 + inside));
+    }
+    assert_eq!(height(10.05, -19.45), 0.0);
+}
+
+#[test]
+fn a_chamfer_past_the_flutes_or_at_an_unusual_angle_is_cut_and_warned_of() {
+    let with = |change: fn(&mut ToolGeometry)| {
+        let mut t = chamfer10();
+        change(&mut t.geometry);
+        t
+    };
+    let op = ChamferOp::default();
+    let usual = chamfered(&op, &chamfer10()).unwrap();
+    assert!(usual.warnings.is_empty());
+    // 0.5 down the wall and the tip 1 below that: 1.5 up the tool. With just that much flute there is
+    // nothing to say; with 1 mm it is the same path, and the simulation finds the tool above its
+    // flutes in the part.
+    let hits = |d: &Chamfered, tool: &Tool| block_in_stock().cut_into(0, &d.toolpath, tool, d.leg).unwrap().body_hits;
+    let (just, short) = (with(|g| g.flute_length = 1.5), with(|g| g.flute_length = 1.0));
+    assert!(chamfered(&op, &just).unwrap().warnings.is_empty());
+    let d = chamfered(&op, &short).unwrap();
+    assert_eq!(d.toolpath, usual.toolpath);
+    let [past] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(past.about == About::Passes && past.text.contains("up to 1.5 mm above the tip, past tool 7's 1 mm of flutes"), "{past:?}");
+    assert_eq!((hits(&usual, &chamfer10()), hits(&d, &short) > 0), (0, true));
+    // 0.1 radians: tan 0.05 is 0.0500417, so it goes 9.992 mm down, which is past the 10 mm of flutes
+    // with the tip 1 below that. 170 degrees with the tip on the chamfer's lower edge: 0.044 mm.
+    let sharp = chamfered(&op, &with(|g| g.tip_angle = 0.1)).unwrap();
+    let about: Vec<About> = sharp.warnings.iter().map(|warning| warning.about).collect();
+    assert_eq!(about, [About::Tool, About::Passes], "{:?}", sharp.warnings);
+    assert!(sharp.warnings[0].text.contains("is 5.7 degrees, so a chamfer 0.5 mm wide goes 9.992 mm down the wall"), "{:?}", sharp.warnings);
+    let on_the_edge = ChamferOp { tip_below: Some(0.0), ..ChamferOp::default() };
+    let blunt = chamfered(&on_the_edge, &with(|g| g.tip_angle = 170_f64.to_radians())).unwrap();
+    let [unusual] = blunt.warnings.as_slice() else { panic!("{:?}", blunt.warnings) };
+    assert!(unusual.text.contains("is 170.0 degrees, so a chamfer 0.5 mm wide goes 0.044 mm down the wall"), "{unusual:?}");
+    // 20 and 160 degrees are usual.
+    for angle in [CHAMFER_TIP_ANGLES.0, CHAMFER_TIP_ANGLES.1] {
+        let mut t = chamfer10();
+        t.geometry.tip_angle = angle;
+        assert!(chamfered(&on_the_edge, &t).unwrap().warnings.is_empty(), "{angle}");
+    }
 }
 
 #[test]

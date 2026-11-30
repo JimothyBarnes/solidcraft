@@ -1,0 +1,50 @@
+{
+  "en": {
+    "manufacture.chamfer_left_sharp": "{count} of the edges picked will be left sharp: the tool can't break them with these settings. Check how far its tip is below the chamfer, the chamfer's width and the heights.",
+    "manufacture.help_chamfer_edges": "The edges to break. Choose them here, or click them on the model.",
+    "manufacture.help_chamfer_tip_below": "How far the tool's tip goes below the chamfer. The very tip hardly cuts, so keep it below the edge.",
+    "manufacture.help_chamfer_width": "How wide the chamfer is, seen from above."
+  },
+  "ar": {
+    "manufacture.chamfer_left_sharp": "سيبقى {count} من الحواف المختارة حادًا: لا يمكن للأداة شطفها بهذه الإعدادات. تحقق من مقدار نزول رأسها تحت الشطفة ومن عرض الشطفة ومن الارتفاعات.",
+    "manufacture.help_chamfer_edges": "الحواف المراد شطفها. اخترها هنا أو انقر عليها في النموذج.",
+    "manufacture.help_chamfer_tip_below": "مقدار نزول رأس الأداة تحت الشطفة. الرأس نفسه لا يكاد يقطع، فأبقه تحت الحافة.",
+    "manufacture.help_chamfer_width": "عرض الشطفة كما تُرى من الأعلى."
+  },
+  "he": {
+    "manufacture.chamfer_left_sharp": "{count} מהקצוות שנבחרו יישארו חדים: הכלי לא יכול לשבור אותם בהגדרות האלה. בדקו כמה החוד מתחת לפאזה, את רוחב הפאזה ואת הגבהים.",
+    "manufacture.help_chamfer_edges": "הקצוות שיש לשבור. בחרו אותם כאן או לחצו עליהם במודל.",
+    "manufacture.help_chamfer_tip_below": "כמה חוד הכלי יורד מתחת לפאזה. החוד עצמו כמעט לא חותך, לכן השאירו אותו מתחת לקצה.",
+    "manufacture.help_chamfer_width": "רוחב הפאזה במבט מלמעלה."
+  },
+  "ja": {
+    "manufacture.chamfer_left_sharp": "選択したエッジのうち{count}個は面取りされずに残ります。この設定では工具で加工できません。面取りより下の先端量、面取り幅、高さを確認してください。",
+    "manufacture.help_chamfer_edges": "面取りするエッジです。ここで選ぶか、モデル上でクリックします。",
+    "manufacture.help_chamfer_tip_below": "工具の先端が面取りより下に出る量です。先端そのものはほとんど切れないため、エッジより下に出してください。",
+    "manufacture.help_chamfer_width": "上から見た面取りの幅です。"
+  },
+  "vi": {
+    "manufacture.chamfer_left_sharp": "{count} trong các cạnh đã chọn sẽ không được vát: dao không thể vát chúng với các thiết lập này. Hãy kiểm tra mũi dao dưới mép vát, chiều rộng mép vát và các độ cao.",
+    "manufacture.help_chamfer_edges": "Các cạnh cần vát. Chọn ở đây hoặc nhấp vào chúng trên mô hình.",
+    "manufacture.help_chamfer_tip_below": "Mũi dao đi xuống dưới mép vát bao nhiêu. Chính mũi dao hầu như không cắt, nên hãy để nó thấp hơn cạnh.",
+    "manufacture.help_chamfer_width": "Chiều rộng mép vát khi nhìn từ trên xuống."
+  },
+  "zh": {
+    "manufacture.chamfer_left_sharp": "所选边中有 {count} 条将不会倒角：使用这些设置时刀具无法加工它们。请检查刀尖低于倒角的距离、倒角宽度和各高度。",
+    "manufacture.help_chamfer_edges": "要倒角的边。在此选择，或在模型上点击它们。",
+    "manufacture.help_chamfer_tip_below": "刀尖低于倒角的距离。刀尖本身几乎不切削，因此应让它低于边。",
+    "manufacture.help_chamfer_width": "从上方看到的倒角宽度。"
+  },
+  "de": {
+    "manufacture.chamfer_left_sharp": "{count} der gewählten Kanten bleiben scharf: Mit diesen Einstellungen kann das Werkzeug sie nicht brechen. Spitze unter der Fase, Fasenbreite und Höhen prüfen.",
+    "manufacture.help_chamfer_edges": "Die zu brechenden Kanten. Hier auswählen oder am Modell anklicken.",
+    "manufacture.help_chamfer_tip_below": "Wie weit die Werkzeugspitze unter die Fase geht. Die Spitze selbst schneidet kaum, daher sollte sie unter der Kante liegen.",
+    "manufacture.help_chamfer_width": "Wie breit die Fase von oben gesehen ist."
+  },
+  "ko": {
+    "manufacture.chamfer_left_sharp": "선택한 모서리 중 {count}개는 모따기되지 않습니다. 이 설정으로는 공구가 가공할 수 없습니다. 모따기 아래 공구 끝, 모따기 너비, 높이를 확인하세요.",
+    "manufacture.help_chamfer_edges": "모따기할 모서리입니다. 여기서 선택하거나 모델에서 클릭합니다.",
+    "manufacture.help_chamfer_tip_below": "공구 끝이 모따기 아래로 내려가는 양입니다. 끝부분 자체는 거의 절삭하지 않으므로 모서리보다 아래에 두세요.",
+    "manufacture.help_chamfer_width": "위에서 본 모따기 너비입니다."
+  }
+}

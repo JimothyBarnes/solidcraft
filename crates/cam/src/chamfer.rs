@@ -22,6 +22,7 @@ use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, About, Warning};
 use crate::{Error, Result};
 
 /// How wide a chamfer is when the operation gives no width, mm: enough to break an edge.
@@ -31,7 +32,11 @@ pub const DEFAULT_CHAMFER_WIDTH: f64 = 0.5;
 pub const DEFAULT_CHAMFER_TIP_BELOW: f64 = 1.0;
 /// The narrowest chamfer, mm.
 pub const MIN_CHAMFER_WIDTH: f64 = 0.01;
-/// The sharpest and the bluntest tool that chamfers: its whole angle at the tip, radians.
+/// The kinds of tool made to cut a chamfer. Any other with a cone at its tip can, with a warning
+/// (decision 0052 of the CAM work).
+pub const CHAMFER_TOOLS: [ToolKind; 2] = [ToolKind::ChamferMill, ToolKind::SpotDrill];
+/// The sharpest and the bluntest tool usual for a chamfer: its whole angle at the tip, radians.
+/// Past them it is warned of: the angle may be a slip.
 pub const CHAMFER_TIP_ANGLES: (f64, f64) = (0.3490658503988659, 2.792526803190927);
 /// How much more than the chamfer's width the arcs on to the wall and off it are when none is
 /// given, mm: the tool goes down where the first begins, and its cone must be clear of the edge
@@ -127,6 +132,8 @@ pub struct Chamfered {
     pub entries: Vec<[f64; 2]>,
     /// The radius of the quarter turns on to each round and off it, mm: 0 where there are none.
     pub leads: Vec<f64>,
+    /// What to check before the program is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath.
     pub notes: Vec<String>,
 }
@@ -211,17 +218,17 @@ impl ChamferOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        if !matches!(tool.kind, ToolKind::ChamferMill | ToolKind::SpotDrill) {
-            return bad(format!("tool {} ({:?}) does not cut a chamfer: use a chamfer mill or a spot drill", tool.number, tool.kind));
-        }
+        // Any tool with a cone can: without one there is no chamfer to work out, and a dovetail
+        // cutter's angle is the other way up.
         let g = tool.geometry;
-        if !(CHAMFER_TIP_ANGLES.0..=CHAMFER_TIP_ANGLES.1).contains(&g.tip_angle) {
+        if tool.kind == ToolKind::Dovetail {
+            return bad(format!("tool {} is a dovetail cutter, widest at its tip: it does not cut a chamfer on an edge above it", tool.number));
+        }
+        if !(g.tip_angle > 0.0 && g.tip_angle < std::f64::consts::PI) {
             return bad(format!(
-                "tool {}'s tip angle must be {:.0} to {:.0} degrees to cut a chamfer, not {:.1}",
+                "tool {} is {}, with no cone at its tip: it does not cut a chamfer. Use a tool with a tip angle, such as a chamfer mill",
                 tool.number,
-                CHAMFER_TIP_ANGLES.0.to_degrees(),
-                CHAMFER_TIP_ANGLES.1.to_degrees(),
-                g.tip_angle.to_degrees()
+                warning::named(tool.kind)
             ));
         }
         // The tangent to twelve places: a 90 degree tool's is 1, not a hair under it, so that
@@ -229,7 +236,13 @@ impl ChamferOp {
         let slope = ((0.5 * g.tip_angle).tan() * 1e12).round() / 1e12;
         let (width, below) = (self.width.unwrap_or(DEFAULT_CHAMFER_WIDTH), self.tip_below.unwrap_or(DEFAULT_CHAMFER_TIP_BELOW));
         let (leg, offset) = (width / slope, 0.5 * g.tip_diameter + below * slope);
-        // The cone must reach the chamfer's upper edge, and its flutes that far up.
+        if !(leg <= MAX_LEAVE) {
+            return bad(format!(
+                "tool {}'s tip angle is too sharp for a chamfer {width} mm wide: it would go more than {MAX_LEAVE} mm down the wall",
+                tool.number
+            ));
+        }
+        // The cone must reach the chamfer's upper edge.
         let across = 2.0 * (offset + width);
         if !(across <= g.diameter + 1e-9) {
             return bad(format!(
@@ -237,10 +250,30 @@ impl ChamferOp {
                 tool.number, g.diameter
             ));
         }
-        if !(leg + below <= g.flute_length + 1e-9) {
-            return bad(format!("the chamfer is cut {} mm up the tool, past tool {}'s {} mm of flutes", leg + below, tool.number, g.flute_length));
-        }
         Ok(Shape { width, leg, below, offset })
+    }
+
+    /// What to check of a chamfer of `shape` cut with `tool`.
+    fn warnings(tool: &Tool, shape: &Shape) -> Vec<Warning> {
+        let (g, number) = (tool.geometry, tool.number);
+        let up = shape.leg + shape.below;
+        let past = (up > g.flute_length + 1e-9).then(|| Warning {
+            about: About::Passes,
+            text: format!(
+                "the chamfer is cut up to {up} mm above the tip, past tool {number}'s {} mm of flutes: above them it does not cut, and can rub on the part or break. Put the tip less far below the chamfer, use a longer tool, or check it in the simulation",
+                g.flute_length
+            ),
+        });
+        let unusual = (!(CHAMFER_TIP_ANGLES.0..=CHAMFER_TIP_ANGLES.1).contains(&g.tip_angle)).then(|| Warning {
+            about: About::Tool,
+            text: format!(
+                "tool {number}'s tip angle is {:.1} degrees, so a chamfer {} mm wide goes {:.3} mm down the wall: check the angle",
+                g.tip_angle.to_degrees(),
+                shape.width,
+                shape.leg
+            ),
+        });
+        warning::not_made(tool, &CHAMFER_TOOLS, "cut a chamfer").into_iter().chain(unusual).chain(past).collect()
     }
 
     /// How far below an edge it breaks the chamfer's lower edge is, and the tool's tip, mm.
@@ -540,6 +573,7 @@ impl ChamferOp {
             round: rounds.iter().map(|(r, _)| r.segs.iter().map(Seg2Geom::length).sum::<f64>()).sum(),
             entries: rounds.iter().map(|(r, _)| [r.entry.x, r.entry.y]).collect(),
             leads: rounds.iter().map(|(r, _)| r.lead()).collect(),
+            warnings: Self::warnings(tool, shape),
             notes,
         })
     }

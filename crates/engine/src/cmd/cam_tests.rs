@@ -789,6 +789,26 @@ fn holes_past_the_flutes_are_warned_of_everywhere_and_refused_nowhere() {
 }
 
 #[test]
+fn a_chamfer_with_a_drill_is_warned_of_everywhere_and_refused_nowhere() {
+    // Tool 3 is a drill; tool 6 a chamfer mill, which a form starts with.
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": chamfer10()}));
+    let offered = crate::cmd::manufacture_tools(&s.doc, "chamfer");
+    let starts: Vec<(u32, bool)> = offered.iter().filter(|tool| [3, 6].contains(&tool.number)).map(|tool| (tool.number, tool.starts)).collect();
+    assert_eq!(starts, [(3, false), (6, true)]);
+    let chamfer = json!({"setup": "setup-1", "tool": 3});
+    let words = "tool 3 is a drill, not made to cut a chamfer: it is made to cut going down, and can break cutting sideways";
+    let preview = crate::cmd::manufacture_preview(&s, "cam.op.chamfer", &chamfer).unwrap();
+    assert!(preview.warnings.len() == 1 && preview.warnings[0].about == About::Tool, "{:?}", preview.warnings);
+    assert!(preview.warnings[0].text.contains(words) && !preview.notes.iter().any(|note| note.contains(words)));
+    let id = run(&mut s, "cam.op.chamfer", chamfer)["id"].clone();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    for value in [run(&mut s, "cam.op.toolpath", json!({"id": id})), posted, run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))] {
+        assert_eq!(value["notes"].to_string().matches(words).count(), 1, "{}", value["notes"]);
+    }
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
@@ -2077,11 +2097,12 @@ fn a_chamfer_goes_round_the_parts_top_edge_and_the_simulation_takes_it_as_meant(
     assert!(ops.len() == 3 && ops.iter().all(|op| op["skipped"].is_null() && op["gouges"] == 0), "{ops:?}");
     let taken = ops[2]["removed"].as_f64().unwrap();
     assert!((taken - 25.0).abs() < 8.0, "{taken} mm3 by the chamfer");
-    // It posts with its tool, and Chamfer's form is offered that tool and no other.
+    // It posts with its tool. Chamfer's form starts with that tool and is offered the drill, whose
+    // point is a cone too (decision 0052 of the CAM work), and not the end mill.
     let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
     assert!(posted["text"].as_str().unwrap().contains("T6 M6"), "{posted}");
-    let offered: Vec<u32> = crate::cmd::manufacture_tools(&s.doc, "chamfer").iter().map(|t| t.number).collect();
-    assert_eq!(offered, vec![6]);
+    let offered: Vec<(u32, bool)> = crate::cmd::manufacture_tools(&s.doc, "chamfer").iter().map(|t| (t.number, t.starts)).collect();
+    assert_eq!(offered, vec![(3, false), (6, true)]);
     // The same toolpath made by hand has no such meaning: every move along the wall cuts into
     // the part.
     let by_hand = t["toolpath"].clone();
@@ -3284,6 +3305,60 @@ fn a_chamfer_breaks_the_edges_picked_and_a_point_on_the_model_says_which() {
         refused(&mut s, "cam.op.chamfer", json!({"setup": "setup-1", "tool": 6, "chamfer": {"edges": "all", "openings": [[0, 0]]}}))
             .contains("they go with edges: picked")
     );
+}
+
+#[test]
+fn a_hole_in_what_stands_in_a_pocket_is_an_opening_of_its_own_to_a_chamfer() {
+    use std::f64::consts::PI;
+    // A pocket 50 x 40, 8 deep, about (-15, 0) in the WCS, with a round post of 20 standing in its
+    // middle and a hole of 8 down the post: the pocket's wall goes round the hole as well. With the
+    // post a part of the plate the hole is listed first, and with it a body of its own the pocket is.
+    let mut first = Vec::new();
+    let mut wrong = Vec::new();
+    for joined in [true, false] {
+        let mut s = plate();
+        boxed(&mut s, [10.0, 20.0, 12.0], [50.0, 40.0, 8.0], "cut");
+        let post = json!({"diameter": 20, "height": 8, "base": [35, 40, 12], "axis": "Z"});
+        let with = |more: Value| {
+            let mut all = post.clone();
+            all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            all
+        };
+        let of = if joined { "Plate" } else { "Post" };
+        run(
+            &mut s,
+            "solid.cylinder",
+            with(if joined { json!({"operation": "join", "targets": ["Plate"]}) } else { json!({"operation": "new", "body_name": "Post"}) }),
+        );
+        run(&mut s, "solid.cylinder", with(json!({"diameter": 8, "operation": "cut", "targets": [of]})));
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer10()}));
+        let asked = json!({"setup": "setup-1", "tool": 6});
+        let rims = crate::cmd::manufacture_rims(&s, &asked).unwrap();
+        let in_hole = |at: &[f64; 2]| (at[0] + 15.0).hypot(at[1]) < 4.0;
+        let hole = rims.iter().position(in_hole).unwrap();
+        let pocket = 1 - hole;
+        assert!(rims.len() == 2 && !in_hole(&rims[pocket]), "{rims:?}");
+        first.push(if hole == 0 { "hole" } else { "pocket" });
+        // Each point says its own opening: 1 inside the pocket's wall (172) and a circle of radius 11
+        // round the post; a circle of radius 3 in the hole.
+        run(&mut s, "cam.op.chamfer", asked.clone());
+        for (what, k, round) in [("the pocket", pocket, 172.0 + 22.0 * PI), ("the hole", hole, 6.0 * PI)] {
+            run(&mut s, "cam.op.edit", json!({"id": "op-1", "chamfer": {"edges": "picked", "openings": [rims[k]]}}));
+            let got = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}))["numbers"]["round"].clone();
+            if !about(&got, round) {
+                wrong.push(format!("joined: {joined}, the point in {what}: round {got}, not {round}"));
+            }
+        }
+        // So do a click on the pocket's floor and one on the hole's, each away from every wall.
+        for (what, k, (x, y)) in [("the pocket", pocket, (15.0, 25.0)), ("the hole", hole, (35.0, 40.0))] {
+            let got = crate::cmd::manufacture_rim_at(&s, &asked, solidcore_record::Vec3 { x, y, z: 12.0 }).unwrap();
+            if got != Some(k + 1) {
+                wrong.push(format!("joined: {joined}, a click on the floor of {what}: {got:?}, not {:?}", k + 1));
+            }
+        }
+    }
+    assert_eq!(first, ["hole", "pocket"], "both orders are to be seen");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Tool 7: a 6 mm, 90 degree engraving tool with a tip of 0.2.

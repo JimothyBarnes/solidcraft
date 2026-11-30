@@ -230,8 +230,8 @@ pub use cam::{
     PlaybackOperation, ProgramPreview, SetupView, Simulated, SimulatedOperation, ToolAt, ToolChoice, ToolShape, Warning, manufacture_chain_at,
     manufacture_data, manufacture_hole_at, manufacture_holes, manufacture_machine, manufacture_measure, manufacture_opening_at, manufacture_openings,
     manufacture_playback, manufacture_pocket_at, manufacture_pockets, manufacture_preview, manufacture_program, manufacture_rim_at, manufacture_rims,
-    manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at, manufacture_slots, manufacture_tool_rows,
-    manufacture_tool_shape, manufacture_tools, manufacture_view,
+    manufacture_rims_with, manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at, manufacture_slots,
+    manufacture_tool_rows, manufacture_tool_shape, manufacture_tools, manufacture_view,
 };
 pub use cam_bodies::{SetupBody, manufacture_bodies, manufacture_bodies_note};
 pub use cam_drill::{MANUFACTURE_BREAKTHROUGH, manufacture_hole_depth};
