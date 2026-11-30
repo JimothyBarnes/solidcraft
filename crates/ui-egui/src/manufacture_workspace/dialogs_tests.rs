@@ -5299,6 +5299,40 @@ fn thread_mill_offers_the_holes_and_suggests_the_thread_they_are_drilled_for() {
 }
 
 #[test]
+fn thread_mill_suggests_the_unified_size_where_its_pitch_is_an_inch_threads() {
+    // The thread, its drilled hole, a thread mill that fits in it, the pitch and the major diameter, mm.
+    let inch = 25.4;
+    let cases = [
+        ("1/4-20", 0.201 * inch, 4.0, inch / 20.0, 0.25 * inch),
+        ("10-32", 0.159 * inch, 3.0, inch / 32.0, 0.19 * inch),
+        ("3/8-16", 0.3125 * inch, 6.0, inch / 16.0, 0.375 * inch),
+        ("1/2-13", 27.0 / 64.0 * inch, 8.0, inch / 13.0, 0.5 * inch),
+        ("M6 x 1", 5.0, 4.0, 1.0, 6.0),
+        ("M10 x 1.5", 8.5, 7.0, 1.5, 10.0),
+    ];
+    let mut wrong = Vec::new();
+    for (name, hole, width, pitch, major) in cases {
+        let mut h = harness();
+        block(&mut h);
+        h.app.run("solid.cylinder", json!({"diameter": hole, "height": 30, "base": [30, 20, -5], "operation": "cut"})).unwrap();
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+        let mut tool = ToolForm::new(&h.app);
+        tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+        (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (width, pitch, 22.0, 60.0);
+        (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+        assert!(tool.accept(&mut h.app).is_none(), "{name}: {:?}", h.app.status);
+        panel_menu(&mut h, "DRILLING", "cam.op.thread");
+        h.frames(3);
+        let form = thread_form(&mut h);
+        assert!(form.groups().len() == 1 && form.worked.trouble().is_none(), "{name}: {:?}", form.worked.trouble());
+        if (form.diameter - major).abs() > 1e-6 {
+            wrong.push(format!("{name}: {:.4} mm ({:.4} in), not {major:.4} mm ({:.4} in)", form.diameter, form.diameter / inch, major / inch));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn new_setup_takes_the_heights_the_tool_travels_and_lifts_at() {
     let mut h = harness();
     block(&mut h);
