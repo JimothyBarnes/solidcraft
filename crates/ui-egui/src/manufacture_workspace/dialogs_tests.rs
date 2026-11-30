@@ -3969,6 +3969,10 @@ fn slot_has_its_rows_in_tabs_and_takes_any_tool_with_warnings() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     panel_menu(&mut h, "MILLING", "cam.op.slot");
     assert_eq!(slot_form(&mut h).tool, 1);
+    // One slot, so that it has its own levels to show.
+    slot_form(&mut h).slot = 2;
+    h.frames(3);
+    assert_eq!(slot_form(&mut h).tool, 1);
     let rows = [
         ("tool", tr("manufacture.face_spindle_speed")),
         ("geometry", tr("manufacture.slot_note")),
@@ -4011,7 +4015,7 @@ fn slot_with_another_tab_open_picks_nothing_and_keeps_no_pick_of_another_list() 
         form_tab(&mut h, tab);
         click_model(&mut h, through);
         assert_eq!(slot_form(&mut h).params()["slot"]["slots"], wanted, "{tab}");
-        assert!(h.app.selection.is_empty(), "{tab}: {:?}", h.app.selection);
+        assert!(h.app.session.selection.is_empty(), "{tab}: {:?}", h.app.session.selection);
     }
     // Another slot is cut through the part, and comes before that one in the list. The place picked is
     // another slot's now, so it is let go of, as with Geometry open: all of them are chosen, and the form says to check.
@@ -4032,6 +4036,46 @@ fn slot_with_another_tab_open_picks_nothing_and_keeps_no_pick_of_another_list() 
     press(&mut h, tr("manufacture.found_changed"));
     assert!(h.widget(tr("manufacture.slot_note")).is_some());
     assert_eq!((slot_form(&mut h).slot, slot_form(&mut h).picked().len()), (0, 3));
+}
+
+#[test]
+fn a_slot_or_a_pocket_chosen_from_its_row_is_not_another_one_when_the_list_changes() {
+    // The slot 10 wide is the second of two, the row's choice 2. Another slot comes before it.
+    let mut h = slotted_plate();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    panel_menu(&mut h, "MILLING", "cam.op.slot");
+    slot_form(&mut h).slot = 2;
+    h.frames(3);
+    assert_eq!(slot_form(&mut h).picked()[0].width, 10.0);
+    for (command, params) in [
+        ("solid.box", json!({"length": 30, "width": 14, "height": 30, "corner": [25, 53, -5], "operation": "cut"})),
+        ("solid.cylinder", json!({"diameter": 14, "height": 30, "base": [25, 60, -5], "operation": "cut"})),
+        ("solid.cylinder", json!({"diameter": 14, "height": 30, "base": [55, 60, -5], "operation": "cut"})),
+    ] {
+        h.app.run(command, params).unwrap();
+    }
+    h.frames(3);
+    let form = slot_form(&mut h);
+    assert_eq!((form.slots().len(), form.slot, form.picked().len()), (3, 0, 3), "all of them, and not the second of the new list");
+    assert!(h.widget(tr("manufacture.found_changed")).is_some());
+    press(&mut h, "Cancel");
+    // Pocket, the same: its second pocket, and then another one is cut.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.pocket");
+    let before = pocket_form(&mut h).pockets().len();
+    assert!(before > 1);
+    pocket_form(&mut h).pocket = 2;
+    h.frames(3);
+    assert_eq!(pocket_form(&mut h).picked().len(), 1);
+    h.app.run("solid.box", json!({"length": 12, "width": 12, "height": 10, "corner": [2, 2, 17], "operation": "cut"})).unwrap();
+    h.frames(3);
+    let form = pocket_form(&mut h);
+    assert_eq!((form.pockets().len(), form.pocket, form.picked().len()), (before + 1, 0, before + 1));
+    assert!(h.widget(tr("manufacture.found_changed")).is_some());
 }
 
 #[test]

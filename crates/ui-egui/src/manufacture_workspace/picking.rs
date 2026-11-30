@@ -378,24 +378,10 @@ impl ListPicks {
         changed
     }
 
-    /// In place of [`ListPicks::take`] while another of the form's tabs is open: a click on the
-    /// model picks nothing, unless the viewport picks for something else (`busy`).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn hold(
-        &mut self,
-        app: &mut SolveApp,
-        ctx: &egui::Context,
-        label: &'static str,
-        found: Option<u64>,
-        busy: bool,
-        choice: &mut usize,
-        picks: &mut Vec<usize>,
-    ) -> bool {
-        let _ = (found, choice, picks);
-        if !busy {
-            self.clicked.hold(app, ctx, label);
-        }
-        false
+    /// In place of [`ListPicks::take`] while another of the form's tabs is open, unless the
+    /// viewport picks for something else: a click on the model picks nothing.
+    pub(crate) fn hold(&mut self, app: &mut SolveApp, ctx: &egui::Context, label: &'static str) {
+        self.clicked.hold(app, ctx, label);
     }
 
     /// What the form says of the picking under its row: that the things can be clicked

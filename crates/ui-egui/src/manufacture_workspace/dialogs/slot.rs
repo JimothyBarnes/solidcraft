@@ -239,7 +239,8 @@ impl SlotForm {
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
             if self.found.find(app, &json!({"id": setup}), || manufacture_slots(&app.session, &setup)) {
-                self.suited_to = None;
+                // Other slots: the first choice again. A choice and the picks are places in the list.
+                (self.slot, self.suited_to) = (0, None);
             }
             let choices = self.slots().len() + usize::from(self.offers_all()) + usize::from(!self.picks.is_empty());
             if self.found.get().is_some() {
@@ -351,13 +352,12 @@ impl SlotForm {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
             let count = self.slots().len();
             let on_slot = |app: &SolveApp, point| manufacture_slot_at(&app.session, &setup, point).ok().flatten();
-            let changed = if tab == Tab::Geometry {
-                self.clicked.take(app, ctx, PICKED, found, count, on_slot, &mut self.slot, &mut self.picks)
-            } else {
-                self.clicked.hold(app, ctx, PICKED, found, self.heights.picking(), &mut self.slot, &mut self.picks)
-            };
-            if changed {
-                self.refresh(app);
+            if tab == Tab::Geometry {
+                if self.clicked.take(app, ctx, PICKED, found, count, on_slot, &mut self.slot, &mut self.picks) {
+                    self.refresh(app);
+                }
+            } else if !self.heights.picking() {
+                self.clicked.hold(app, ctx, PICKED);
             }
         }
         let picking = picks.then(|| self.clicked.says("manufacture.slot_pick_hint", "manufacture.slot_pick_missed"));
