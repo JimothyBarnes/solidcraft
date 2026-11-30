@@ -2276,8 +2276,16 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
     let form = drill_form(&mut h);
     assert_eq!((form.params()["drill"]["cycle"].clone(), form.depth), (json!({"type": "tap", "pitch": 1.25}), 24.75));
     let warnings = form.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap();
-    assert!(warnings.len() == 1 && warnings[0].text.contains("is a drill, not saved as a tap"), "{warnings:?}");
-    assert_eq!(h.widgets(&solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text)).len(), 1);
+    // Its holes are as wide as the thread would be, which is said too.
+    assert!(
+        warnings.len() == 2
+            && warnings[0].text.contains("is a drill, not saved as a tap")
+            && warnings[1].text.contains("is 6 mm wide, not the size for a 6 mm thread at a pitch of 1.25 mm (3 holes"),
+        "{warnings:?}"
+    );
+    for warning in &warnings {
+        assert_eq!(h.widgets(&solidcraft_engine::cmd::manufacture_tidied(&warning.text)).len(), 1, "{warning:?}");
+    }
     // A pitch is for the tool it was typed for: another one is asked for its own.
     drill_form(&mut h).tool = 1;
     h.frames(3);
