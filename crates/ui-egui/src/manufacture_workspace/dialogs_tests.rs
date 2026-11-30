@@ -5083,6 +5083,41 @@ fn engrave_follows_a_sketch_and_keeps_only_what_is_typed() {
 }
 
 #[test]
+fn engrave_follows_the_sketch_chosen_when_its_own_is_no_longer_there() {
+    // Two sketches on the block's top, 50 and 20 mm long, and an engraving of one that is gone.
+    let mut h = Harness::new();
+    h.app.preferences.manufacture_units = "design".into();
+    h.app.home.open = false;
+    block(&mut h);
+    for points in [json!([[10, 10], [40, 10], [40, 30]]), json!([[5, 35], [25, 35]])] {
+        h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
+        h.app.run("sketch.line", json!({"points": points})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+    }
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_tool(&mut h, "chamfer_mill", 10.0);
+    panel_menu(&mut h, "MILLING", "cam.op.engrave");
+    let names: Vec<String> = engrave_form(&mut h).sketches().iter().map(|sketch| sketch.name.clone()).collect();
+    assert_eq!(names.len(), 2);
+    press(&mut h, "Create");
+    h.app.run("cam.op.edit", json!({"id": "op-1", "engrave": {"sketch": "Gone"}})).unwrap();
+    // Its form has that name first, then the two there are. Each row is the sketch it says.
+    let mut chosen = Vec::new();
+    for row in [1, 2] {
+        row_menu(&mut h, "Engrave 1 (T1)", "manufacture.edit");
+        h.frames(3);
+        assert_eq!((engrave_form(&mut h).sketch_name.as_str(), engrave_form(&mut h).sketch), ("Gone", 0));
+        engrave_form(&mut h).sketch = row;
+        h.frames(3);
+        chosen.push(engrave_form(&mut h).sketch_name.clone());
+        press(&mut h, "Cancel");
+    }
+    assert_eq!(chosen, names);
+}
+
+#[test]
 fn pocket_cuts_only_what_a_wider_tool_left_when_told_of_one() {
     let mut h = harness();
     // The plate's big pocket alone (60 x 40), with the 10 mm end mill (T1).

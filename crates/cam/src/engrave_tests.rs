@@ -250,6 +250,39 @@ fn what_cannot_be_engraved_is_refused_with_the_reason() {
     assert!(mark().toolpath(None, &flat, &placed(), Some("aluminium"), -1.0, &l).is_ok());
 }
 
+/// How wide the groove is in the simulation across the middle of an engraving along X from 0 to 10
+/// on a surface at Z -1, to within a cell of 0.02 mm on each side.
+fn simulated_width(tool: &Tool, d: &Engraved) -> f64 {
+    let stock = Bounds { min: p(-5.0, -5.0, -12.0), max: p(15.0, 5.0, -1.0) };
+    let mut sim = crate::sim::Simulation::new(stock, 0.02, 0.01).unwrap();
+    sim.cut(0, &d.toolpath, tool).unwrap();
+    let f = &sim.stock;
+    let i = ((5.0 - f.x) / f.dx) as usize;
+    (0..f.ny).filter(|&j| f.at(i, j).is_some_and(|z| z < -1.0 - 1e-6)).count() as f64 * f.dy
+}
+
+#[test]
+fn the_groove_is_as_wide_as_the_simulation_finds_it() {
+    // 0.2 deep: a flat end mill of 6 as wide as it is, a ball its chord, and a bull nose with a corner of 1
+    // 4 across its flat and 0.6 more on each side: 5.2.
+    let l = [line((0.0, 0.0), (10.0, 0.0))];
+    let mut wrong = Vec::new();
+    for (kind, corner, by_hand) in
+        [(ToolKind::FlatEndMill, 0.0, 6.0), (ToolKind::BallEndMill, 3.0, 2.0 * (0.2_f64 * 5.8).sqrt()), (ToolKind::BullNoseEndMill, 1.0, 5.2)]
+    {
+        let mut tool = engraver();
+        (tool.kind, tool.geometry.tip_angle, tool.geometry.tip_diameter, tool.geometry.corner_radius) = (kind, 0.0, 0.0, corner);
+        tool.validate().unwrap();
+        let d = mark().toolpath(None, &tool, &placed(), Some("aluminium"), -1.0, &l).unwrap();
+        let found = simulated_width(&tool, &d);
+        assert!((found - by_hand).abs() <= 0.05, "{kind:?}: {found} in the simulation, {by_hand} by hand");
+        if !close(d.width, by_hand) {
+            wrong.push(format!("{kind:?}: {}, not {by_hand}", d.width));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn hostile_numbers_never_panic_and_an_engraving_is_plain_json() {
     let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e300, 1e300, -1.0, 0.0, 1e-320, 5e-324, f64::MAX, f64::MIN];
