@@ -2512,6 +2512,49 @@ fn operations_whose_tools_share_a_number_each_cut_with_their_own() {
 }
 
 #[test]
+fn rest_machining_and_the_simulation_go_by_an_operations_own_tool_where_two_share_a_number() {
+    // A flat and a ball end mill 20 across, both tool 4, made in either order.
+    let mut ball = mill20();
+    (ball["kind"], ball["geometry"]["corner_radius"]) = (json!("ball_end_mill"), json!(10.0));
+    for (flat_first, with_flat) in [(true, true), (true, false), (false, true), (false, false)] {
+        let what = format!("flat made first: {flat_first}, cut with the flat one: {with_flat}");
+        let both = |s: &mut Session| {
+            for tool in if flat_first { [mill20(), ball.clone()] } else { [ball.clone(), mill20()] } {
+                run(s, "cam.tool.create", json!({"tool": tool}));
+            }
+            if flat_first == with_flat { 100_000 } else { 100_001 }
+        };
+        // Rest machining with the 10 mm tool 2 after one of them: the ball leaves up to 10 mm, which tool 2 would go
+        // down into, and that is to be said; the flat one leaves nothing.
+        let mut s = plate();
+        boxed(&mut s, [20.0, 20.0, 14.0], [60.0, 40.0, 6.0], "cut");
+        let tool = both(&mut s);
+        let pocket = |tool: u32, more: Value| {
+            let mut pocket = json!({"pockets": [[0, 0]], "rpm": 2000, "feed": 500});
+            pocket.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            json!({"setup": "setup-1", "tool": tool, "pocket": pocket})
+        };
+        run(&mut s, "cam.op.pocket", pocket(tool, json!({})));
+        let words = "takes tool 4 to have cleared its whole width, but its end is not flat: it can leave up to 10.000 mm";
+        let preview = crate::cmd::manufacture_preview(&s, "cam.op.pocket", &pocket(2, json!({"rest": 20}))).unwrap();
+        assert_eq!(preview.warnings.iter().filter(|w| w.text.contains(words)).count(), usize::from(!with_flat), "{what}: {:?}", preview.warnings);
+        assert!(preview.warnings.iter().all(|w| !w.text.contains("no operation before it")), "{what}: {:?}", preview.warnings);
+        let id = run(&mut s, "cam.op.pocket", pocket(2, json!({"rest": 20})))["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert_eq!(notes.matches(words).count(), usize::from(!with_flat), "{what}: {notes}");
+        }
+        // Straight down 10 into the stock: the flat one takes a cylinder, and the ball half a ball.
+        let mut s = drilling();
+        let tool = both(&mut s);
+        let drill = json!({"holes": [[0, 0]], "depth": 9, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 2000, "feed": 100});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "drill": drill}));
+        let removed = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}))["operations"][0]["removed"].as_f64().unwrap();
+        let expected = std::f64::consts::PI * if with_flat { 1000.0 } else { 2000.0 / 3.0 };
+        assert!((removed - expected).abs() < 0.03 * expected, "{what}: {removed}, by hand {expected}");
+    }
+}
+
+#[test]
 fn a_shared_number_names_no_tool_to_any_command_and_operations_follow_theirs() {
     let (mut s, chamfer, spot) = two_fives(true);
     let drill = json!({"holes": [[0, 0]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
