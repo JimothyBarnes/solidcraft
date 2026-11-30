@@ -36,16 +36,18 @@ use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
 
 use crate::contour::{
-    CutDirection, DEFAULT_CONTOUR_CLEAR, DEFAULT_LEAD_RADIUS, MAX_LEAVE, MIN_STEP, Round, SAME_HEIGHT, apart, bad, cut, moved_at_least, round_within,
-    way_is_clear,
+    CutDirection, DEFAULT_CONTOUR_CLEAR, DEFAULT_LEAD_RADIUS, MAX_LEAVE, MIN_STEP, Round, SAME_HEIGHT, WALL_TOOLS, apart, bad, cut, moved_at_least,
+    round_within, way_is_clear,
 };
 use crate::feeds::{OpFeeds, op_feeds};
+use crate::furthest::furthest_in;
 use crate::offset::JOINT_TOLERANCE;
 use crate::open_pocket::{self, OpenFloor};
 use crate::placement::Placement;
-use crate::tool::{Engagement, Tool, ToolKind};
+use crate::tool::{Engagement, Tool};
 use crate::toolpath::{Coolant, MAX_FEED, MAX_SPINDLE_RPM, Move, SpindleDirection, Toolpath};
 use crate::units::MAX_COORDINATE;
+use crate::warning::{self, Warning};
 use crate::{Error, Result};
 
 /// The most pockets one operation may cut.
@@ -222,6 +224,8 @@ pub struct Pocketed {
     pub rest: Vec<Vec<f64>>,
     /// Whether each pocket is open at a side: cut in passes along its walls, not in rings.
     pub open: Vec<bool>,
+    /// What to check before it is run.
+    pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath (a capped spindle speed).
     pub notes: Vec<String>,
 }
@@ -373,10 +377,7 @@ impl PocketOp {
         if !self.feed.is_none_or(|f| f > 0.0 && f <= MAX_FEED) {
             return bad(format!("feed must be above 0 and at most {MAX_FEED} mm/min"));
         }
-        match tool.kind {
-            ToolKind::FlatEndMill | ToolKind::BullNoseEndMill => Ok(()),
-            other => bad(format!("tool {} ({other:?}) does not cut a pocket: use a flat or bull-nose end mill", tool.number)),
-        }
+        Ok(())
     }
 
     /// The toolpath from `start` (where the tool is; `None` for above where it first goes down, at
@@ -442,7 +443,6 @@ impl PocketOp {
         // The quarter turns on to a finished wall and off it: as a contour's, and wide enough
         // to begin in air the rings cut.
         let lead = (DEFAULT_LEAD_RADIUS * g.diameter).max(2.0 * finish);
-        let reach = if g.shoulder_length > 0.0 { g.shoulder_length } else { g.flute_length };
         let angle = self.ramp_angle.unwrap_or(DEFAULT_RAMP_ANGLE);
 
         // Each pocket's levels and rings, and its finishing pass, before any move is written.
@@ -456,7 +456,9 @@ impl PocketOp {
         // cuts along the walls of an open one.
         let mut finishes: Vec<(Vec<f64>, Vec<Round>, Vec<Step>)> = Vec::with_capacity(shapes.len());
         let mut said: Vec<String> = Vec::new();
-        let mut deepest = 0.0_f64;
+        // The deepest level and the deepest pocket, and how far from its cuts a place in one is at most,
+        // where the tool's end is not flat as far as that can be.
+        let (mut deepest, mut deep, mut far) = (0.0_f64, 0.0_f64, 0.0_f64);
         for (shape, what) in shapes.iter().zip(names) {
             // Where the pocket is cut down to: its floor, as far above or below it as the operation
             // says (decision 0037: stock left on the floor, or a cut past it), or one Z for every
@@ -478,24 +480,13 @@ impl PocketOp {
             if !(depth > SAME_HEIGHT) {
                 return bad(format!("{what}: its bottom (Z {floor} mm) is not below the top (Z {top} mm)"));
             }
-            if !(depth <= reach + 1e-9) {
-                return bad(format!(
-                    "{what} is {depth} mm deep, more than the {reach} mm tool {} reaches down a wall: use a longer tool",
-                    tool.number
-                ));
-            }
+            deep = deep.max(depth);
             let count = (depth / stepdown - 1e-9).ceil().max(1.0);
             if !(count <= MAX_POCKET_LEVELS as f64) {
                 return bad(format!("{what}: {depth} mm in steps of {stepdown} mm takes more than {MAX_POCKET_LEVELS} levels"));
             }
             let count = count as usize;
             let per_level = depth / count as f64;
-            if !(per_level <= g.flute_length + 1e-9) {
-                return bad(format!(
-                    "{what}: each level is {per_level} mm deep, past tool {}'s {} mm of flutes: give the operation a smaller stepdown",
-                    tool.number, g.flute_length
-                ));
-            }
             deepest = deepest.max(per_level);
             let levels: Vec<f64> = (1..=count).map(|k| if k == count { floor } else { top - per_level * k as f64 }).collect();
             if let Some(open) = &shape.open {
@@ -522,6 +513,9 @@ impl PocketOp {
                         "{} pass(es) of {what} are cut the other way than asked: the tool gets to them only from their far end, beside the stock",
                         plan.against
                     ));
+                }
+                if tool.rise(radius) > warning::RIDGE {
+                    far = far.max(open_pocket::furthest_on(open, &plan.steps, offset));
                 }
                 // The finishing pass goes down the walls as a closed pocket's does, counted as
                 // a cut as wide as it is buried in a corner.
@@ -567,6 +561,11 @@ impl PocketOp {
                     "tool {} ({} mm across) does not fit in {what}{with}, which is about {widest:.2} mm across at its widest: use a narrower tool",
                     tool.number, g.diameter
                 ));
+            }
+            if tool.rise(stepover) > warning::RIDGE {
+                let centre = moved_at_least(std::slice::from_ref(&shape.region), offset).map_err(|e| Error::BadValue(format!("{what}: {e}")))?;
+                let cuts: Vec<&Seg2> = rings.iter().flat_map(|ring| &ring.segs).collect();
+                far = far.max(furthest_in(&centre, &cuts));
             }
             // The finishing pass goes down the walls in as few steps as three things allow.
             // The flutes: no step is deeper than they are long. The tool maker: none deeper
@@ -713,8 +712,20 @@ impl PocketOp {
         moves.push(Move::SpindleStop);
         let toolpath = Toolpath { start: start.unwrap_or(at(first, clearance)), moves };
         toolpath.validate()?;
+        // A quarter turn on to a wall begins between the rings; any other way down is where the tool has been.
+        let turns = finishes.iter().any(|(_, rounds, _)| rounds.iter().any(|r| r.leads.is_some()));
+        let warnings = [
+            warning::not_made(tool, &WALL_TOOLS, "cut a pocket"),
+            warning::tapping_feed(tool, self.feed),
+            warning::wall(tool, &WALL_TOOLS),
+            warning::past_flutes(tool, deepest),
+            warning::past_reach(tool, deep),
+            warning::ridges(tool, 2.0 * far, deep),
+            turns.then(|| warning::plunges_to_finish(tool, tool.rise(far).min(deep))).flatten(),
+        ];
         Ok(Pocketed {
             toolpath,
+            warnings: warnings.into_iter().flatten().collect(),
             rpm: f.rpm,
             feed: f.feed,
             plunge_feed: f.plunge_feed,

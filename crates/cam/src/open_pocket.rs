@@ -21,6 +21,7 @@ use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
 
 use crate::Result;
 use crate::contour::{CutDirection, DEFAULT_CONTOUR_CLEAR, apart, bad, moved_at_least};
+use crate::furthest;
 use crate::offset::JOINT_TOLERANCE;
 use crate::pocket::{Entry, MAX_POCKET_RINGS, Step, nearest, started_at};
 use crate::units::MAX_COORDINATE;
@@ -455,6 +456,19 @@ fn entered(run: &Run, before: &[Run], apart_most: f64, open: &OpenFloor, distanc
         return Some((cut(back, Entry::Air, None, length(off)), true));
     }
     Some((cut(run.core.clone(), Entry::ZigZag, None, 0.0), false))
+}
+
+/// How far from the cuts `steps` the furthest place is, of those on the floor that the centre of a
+/// tool keeping `offset` from the walls may be over: never less than it is.
+pub(crate) fn furthest_on(open: &OpenFloor, steps: &[Step], offset: f64) -> f64 {
+    let on_floor = |p: Vec2| open.floor.iter().any(|f| f.contains(p));
+    let near = |p: Vec2, most: f64| (on_floor(p) || from_outline(&open.floor, p) <= most) && away(&open.walls, p) + most >= offset;
+    furthest::furthest(
+        furthest::around(&open.floor),
+        |p| furthest::from_segs(steps.iter().flat_map(|step| &step.segs), p),
+        |p| on_floor(p) && away(&open.walls, p) >= offset,
+        near,
+    )
 }
 
 /// Whether the cuts `steps` reach every place on the floor that the centre of a tool keeping

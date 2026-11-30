@@ -22,6 +22,7 @@ mod drill;
 mod engrave;
 mod face;
 mod feeds;
+mod furthest;
 mod gcode_reader;
 mod heights;
 mod machine;

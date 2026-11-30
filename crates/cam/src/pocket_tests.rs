@@ -3,8 +3,10 @@ use std::f64::consts::PI;
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
-use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
+use crate::sim::Simulation;
+use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry, ToolKind};
 use crate::toolpath::{ArcDirection, Drawn};
+use crate::warning::testing;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -509,14 +511,7 @@ fn several_pockets_are_cut_one_after_another_each_to_its_own_floor() {
 fn what_cannot_be_pocketed_is_refused_with_the_reason() {
     let wall = rect(-30.0, -20.0, 30.0, 20.0);
     let shape = pocket(&wall, &[]);
-    let drill = {
-        let mut t = mill10();
-        t.kind = ToolKind::Drill;
-        t.geometry.tip_angle = 2.0;
-        t
-    };
     let cases: Vec<(PocketOp, Tool, &str)> = vec![
-        (one([0.0, 0.0]), drill, "does not cut a pocket"),
         (PocketOp::default(), mill10(), "cuts 1 to 1000 pockets"),
         (PocketOp { stepover: Some(5.1), ..one([0.0, 0.0]) }, mill10(), "half of tool 2's diameter"),
         (PocketOp { stepover: Some(0.0), ..one([0.0, 0.0]) }, mill10(), "stepover"),
@@ -552,10 +547,6 @@ fn what_cannot_be_pocketed_is_refused_with_the_reason() {
     let narrow = pocket(&rect(-30.0, -4.0, 30.0, 4.0), &[]);
     let e = pocketed(&one([0.0, 0.0]), &[narrow]).unwrap_err().to_string();
     assert!(e.contains("tool 2 (10 mm across) does not fit") && e.contains("about 8.0") && e.contains("X 0 mm Y 0 mm"), "{e}");
-    // A pocket deeper than the flutes reach.
-    let deep = PocketShape { floor: -23.0, ..pocket(&wall, &[]) };
-    let e = pocketed(&one([0.0, 0.0]), &[deep]).unwrap_err().to_string();
-    assert!(e.contains("more than the 22 mm tool 2 reaches"), "{e}");
     // A round pocket a hair wider than the tool: the ring to ramp down is too short to be one.
     let tight = PocketShape {
         floor: -7.0,
@@ -1401,6 +1392,112 @@ fn open_step() -> PocketShape {
     let floor = Region2 { outer: polygon(&rect(-50.0, -40.0, 50.0, -30.0)), holes: Vec::new() };
     let walls = vec![Region2 { outer: polygon(&rect(-50.0, -30.0, 50.0, 40.0)), holes: Vec::new() }];
     PocketShape { floor: -7.0, region: floor.clone(), open: Some(crate::OpenFloor { floor: vec![floor], walls }) }
+}
+
+/// The height that the warning of `d` with `words` in it gives, mm.
+fn up_to(d: &Pocketed, words: &str) -> Option<f64> {
+    let text = d.warnings.iter().map(|warning| &warning.text).find(|text| text.contains(words))?;
+    text.split("up to ").nth(1)?.split(" mm").next()?.parse().ok()
+}
+
+/// Whether `d` warns of something with `words` in it.
+fn says(d: &Pocketed, words: &str) -> bool {
+    d.warnings.iter().any(|warning| warning.text.contains(words))
+}
+
+#[test]
+fn any_tool_clears_a_pocket_as_a_flat_one_of_its_size_does_and_what_it_goes_straight_down_into_is_warned_of() {
+    // A pocket with an island, each with a finishing pass, and one open at a side.
+    let closed = pocket(&rect(-30.0, -20.0, 30.0, 20.0), &[rect(-5.0, -5.0, 5.0, 5.0)]);
+    let op = PocketOp { rpm: Some(2000.0), feed: Some(500.0), finish: Some(0.5), ..one([20.0, 0.0]) };
+    let cut = |tool: &Tool, shape: &PocketShape| op.toolpath(None, tool, &placed(), Some("aluminium"), std::slice::from_ref(shape)).unwrap();
+    let mut met = 0;
+    for (shape, turns) in [(closed, true), (open_step(), false)] {
+        let flat = cut(&mill10(), &shape);
+        assert_eq!(flat.warnings, vec![]);
+        for kind in testing::KINDS {
+            let tool = testing::of_kind(&mill10(), kind);
+            let d = cut(&tool, &shape);
+            assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+            assert_eq!(says(&d, "not made to cut a pocket"), !WALL_TOOLS.contains(&kind), "{kind:?}: {:?}", d.warnings);
+            let warned = up_to(&d, "to its finishing pass");
+            assert!(warned.is_none() || turns, "{kind:?}: {:?}", d.warnings);
+            if Simulation::cuts_with(&tool).is_err() {
+                continue;
+            }
+            // However thick what it goes straight down into is, it is warned of as at least that.
+            let downs = testing::thickest_down(placed().stock, &d.toolpath, &tool);
+            let thickest = downs.iter().map(|(.., thick)| *thick).fold(0.0, f64::max);
+            assert!(!downs.is_empty() && thickest <= warned.unwrap_or(0.0) + 1e-3, "{kind:?}: {thickest} {warned:?}");
+            met += usize::from(thickest > 0.01);
+        }
+    }
+    // It does go down into something with a round or pointed end: what is said is not for nothing.
+    assert!(met >= 3, "{met}");
+}
+
+#[test]
+fn the_ridges_a_pocket_is_left_with_are_warned_of_as_high_as_they_are() {
+    // 60 x 40 with a 10 mm ball, rings 4 apart from 5 off the walls: at 25 x 15 from the middle, 21 x 11, 17 x 7 and 13 x 3.
+    // Between corners a place is up to 4 / (1 + cos 45 degrees), 2.343, from a ring; the middle is 3 from the last one, where
+    // the ball has risen 5 - sqrt(5² - 3²) = 1.
+    let ball = testing::of_kind(&mill10(), ToolKind::BallEndMill);
+    let cut = |tool: &Tool, wall: &[(f64, f64)]| {
+        let d = one([0.0, 0.0]).toolpath(None, tool, &placed(), Some("aluminium"), &[pocket(wall, &[])]).unwrap();
+        // What stands highest over the floor, where the tool's centre may be.
+        let mut sim = Simulation::new(placed().stock, 0.2, 0.01).unwrap();
+        sim.cut(1, &d.toolpath, tool).unwrap();
+        let f = &sim.stock;
+        let mut high = 0.0_f64;
+        for j in 0..f.ny {
+            for i in 0..f.nx {
+                let c = f.centre(i, j);
+                if room(c, wall, &[]) >= 5.0 {
+                    high = high.max(f.at(i, j).unwrap() + 7.0);
+                }
+            }
+        }
+        (d, high)
+    };
+    let (d, measured) = cut(&ball, &rect(-30.0, -20.0, 30.0, 20.0));
+    let said = up_to(&d, "ridges up to").unwrap();
+    assert!((measured - 1.0).abs() < 0.1 && (1.0..1.01).contains(&said), "measured {measured}, said {said}");
+    // Pockets of other shapes, some with sharp corners: never less than what is there, and not much more.
+    for wall in [
+        rect(-30.0, -18.5, 30.0, 18.5),
+        rect(-30.0, -12.0, 30.0, 12.0),
+        vec![(-40.0, -20.0), (40.0, -20.0), (0.0, 25.0)],
+        vec![(-40.0, -25.0), (30.0, -10.0), (40.0, 30.0), (-10.0, 20.0)],
+    ] {
+        for kind in [ToolKind::BallEndMill, ToolKind::ChamferMill] {
+            let (d, measured) = cut(&testing::of_kind(&mill10(), kind), &wall);
+            let said = up_to(&d, "ridges up to").unwrap();
+            assert!(said >= measured - 1e-3 && said <= measured + 0.3, "{kind:?} {wall:?}: measured {measured}, said {said}");
+        }
+    }
+    // A flat end leaves none, and none is said.
+    let (d, measured) = cut(&mill10(), &rect(-30.0, -20.0, 30.0, 20.0));
+    assert!(measured < 1e-9 && d.warnings.is_empty(), "{measured} {:?}", d.warnings);
+}
+
+#[test]
+fn a_pocket_past_the_flutes_or_the_reach_is_warned_of() {
+    let shape = PocketShape { floor: -19.0, ..pocket(&rect(-30.0, -20.0, 30.0, 20.0), &[]) };
+    let cut = |op: &PocketOp, tool: &Tool| {
+        let d = op.toolpath(None, tool, &placed(), Some("aluminium"), std::slice::from_ref(&shape)).unwrap();
+        let mut sim = Simulation::new(placed().stock, 0.5, 0.01).unwrap();
+        sim.cut(1, &d.toolpath, tool).unwrap();
+        (says(&d, "of flutes"), says(&d, "reaches down a wall"), sim.body_hit_count > 0)
+    };
+    // 19 deep in levels of at most 5: four of 4.75.
+    let (mut short, mut necked) = (mill10(), mill10());
+    (short.geometry.flute_length, short.geometry.shoulder_length) = (4.0, 22.0);
+    (necked.geometry.flute_length, necked.geometry.shoulder_length, necked.geometry.shank_diameter) = (8.0, 8.0, 14.0);
+    let op = one([0.0, 0.0]);
+    assert_eq!(cut(&op, &mill10()), (false, false, false));
+    assert_eq!(cut(&op, &short), (true, false, true));
+    assert_eq!(cut(&PocketOp { stepdown: Some(3.8), ..op.clone() }, &short), (false, false, false));
+    assert_eq!(cut(&op, &necked), (false, true, true));
 }
 
 fn near3(a: Vec3, b: Vec3) -> bool {
