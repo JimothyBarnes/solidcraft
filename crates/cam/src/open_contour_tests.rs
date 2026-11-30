@@ -248,6 +248,21 @@ fn along_a_chain_any_tool_goes_where_a_flat_one_does_and_straight_down_into_noth
 }
 
 #[test]
+fn ridges_along_a_chain_are_warned_of_by_its_sharpest_corner() {
+    // Round the inside corner of the L, a right angle, and along a straight wall, with a ball end mill: 8 apart, the
+    // ridges are as between straight passes 8 / (1 + cos 45 degrees) out, and 4.
+    let ball = testing::of_kind(&mill20(), ToolKind::BallEndMill);
+    let op = ContourOp { passes: Some(2), stepover: Some(8.0), ..to_ledge() };
+    let round = vec![line((-30.0, 0.0), (20.0, 0.0)), line((20.0, 0.0), (20.0, -20.0))];
+    let straight = vec![line((-30.0, 0.0), (30.0, 0.0))];
+    for (walls, chain, out) in [(l_walls(), round, 8.0 / (1.0 + 0.5_f64.sqrt())), (step_walls(), straight, 4.0)] {
+        let d = op.toolpath_along(None, &ball, &block(), Some("aluminium"), &walls, &[chain]).unwrap();
+        let said = format!("ridges up to {:.3} mm high", 10.0 - (100.0 - out * out).sqrt());
+        assert!(d.warnings.iter().any(|warning| warning.text.contains(&said)), "{said}: {:?}", d.warnings);
+    }
+}
+
+#[test]
 fn a_contour_along_an_open_chain_takes_no_tabs_and_needs_something_beside_it() {
     let chain = vec![line((-30.0, 0.0), (30.0, 0.0))];
     let tabs = ContourOp { tabs: Some(Tabs { count: 2, width: None, height: None }), ..to_ledge() };

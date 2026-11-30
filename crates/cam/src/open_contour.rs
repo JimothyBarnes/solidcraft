@@ -21,7 +21,7 @@ use crate::contour::{ContourOp, Contoured, DEFAULT_CONTOUR_CLEAR, DEFAULT_CONTOU
 use crate::feeds::op_feeds;
 use crate::open_pocket::plan_along;
 use crate::placement::Placement;
-use crate::pocket::{DEFAULT_RAMP_ANGLE, Entry, MAX_RAMP_TURNS, Step, cut_step};
+use crate::pocket::{DEFAULT_RAMP_ANGLE, Entry, MAX_RAMP_TURNS, Step, cut_step, sharpest_turn};
 use crate::tool::{Engagement, Tool};
 use crate::toolpath::{Coolant, Move, SpindleDirection, Toolpath};
 use crate::warning;
@@ -118,8 +118,11 @@ impl ContourOp {
         toolpath.validate()?;
 
         let mut warnings = self.warnings(tool, top - bottom, per_level);
-        warnings.extend((passes > 1).then(|| warning::ridges(tool, stepover, top - bottom)).flatten());
         let steps: Vec<&Step> = plans.iter().flatten().collect();
+        if passes > 1 {
+            let turn = steps.iter().map(|step| sharpest_turn(&step.segs, step.closed)).fold(0.0, f64::max);
+            warnings.extend(warning::ridges(tool, warning::apart_at_corners(stepover, turn), top - bottom));
+        }
         let mut notes = f.notes;
         if against > 0 {
             notes.push(format!(
