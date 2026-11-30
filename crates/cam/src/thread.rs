@@ -215,14 +215,28 @@ impl ThreadOp {
     /// What to check of a thread of `pitch` with `tool` (decision 0052 of the CAM work).
     fn warnings(&self, tool: &Tool, pitch: f64) -> Vec<Warning> {
         let (g, number) = (tool.geometry, tool.number);
-        // Longer than a pitch, what cuts takes the thread beside it away again on every turn.
-        let long = (!Self::own_pitch(tool, pitch) && g.flute_length > pitch + 1e-9).then(|| Warning {
-            about: About::Tool,
-            text: format!(
-                "tool {number}'s {} mm of flutes are longer than the pitch, {pitch} mm: unless its teeth are that far apart, it cuts the thread away and can leave a plain hole {} mm across. Check its teeth, its flutes and the pitch",
-                g.flute_length, self.diameter
-            ),
-        });
+        // A thread mill's one row of teeth cuts any pitch up to its own, and several rows only their
+        // own. Of any other tool, what is longer than a pitch takes the thread beside it away again
+        // on every turn.
+        let rows = |pitch: f64| g.flute_length / pitch + 1e-9 >= 2.0;
+        let teeth = if Self::own_pitch(tool, pitch) {
+            None
+        } else if tool.kind == ToolKind::ThreadMill {
+            (rows(g.thread_pitch) || rows(pitch)).then(|| {
+                format!(
+                    "tool {number}'s teeth are {} mm apart along {} mm, and the thread's pitch is {pitch} mm: more than one row of them spoils the thread. Use a thread mill of that pitch or with one row of teeth, or check the tool's pitch",
+                    g.thread_pitch, g.flute_length
+                )
+            })
+        } else {
+            (g.flute_length > pitch + 1e-9).then(|| {
+                format!(
+                    "tool {number}'s {} mm of flutes are longer than the pitch, {pitch} mm: unless its teeth are that far apart, it cuts the thread away and can leave a plain hole {} mm across. Check its teeth, its flutes and the pitch",
+                    g.flute_length, self.diameter
+                )
+            })
+        };
+        let teeth = teeth.map(|text| Warning { about: About::Tool, text });
         // The tool goes a quarter of a pitch below the thread to come on to its circle. A thread
         // mill's neck is narrower than its teeth; any other tool's shank begins where its flutes end.
         let wide = g.shank_diameter > g.diameter + 1e-9;
@@ -242,7 +256,7 @@ impl ThreadOp {
             ),
         });
         let made = warning::not_made(tool, &[ToolKind::ThreadMill], "mill a thread");
-        [made, warning::tapping_feed(tool, self.feed), long, deep].into_iter().flatten().collect()
+        [made, warning::tapping_feed(tool, self.feed), teeth, deep].into_iter().flatten().collect()
     }
 
     /// The diameter the hole is drilled to for this thread with `tool`, mm: its minor diameter.

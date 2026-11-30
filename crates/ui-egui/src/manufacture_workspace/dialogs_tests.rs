@@ -5358,6 +5358,14 @@ fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
         (form.params()["tool"].clone(), form.pitch, form.params()["thread"].get("pitch").cloned())
     };
     assert_eq!(state(&mut h), (json!(2), 1.5, None));
+    // It sticks 11.5 out of its holder: there is something to say of a thread 20 deep, and not of one of 10.
+    let said = warnings(&mut h);
+    assert!(said.len() == 1 && said[0].contains("more than the 11.5 mm tool 2 reaches down a hole"), "{said:?}");
+    form_tab(&mut h, "tool");
+    press(&mut h, &said[0]);
+    assert!(h.widget(tr("manufacture.thread_depth")).is_some());
+    (thread_form(&mut h).depth, thread_form(&mut h).typed_depth) = (10.0, true);
+    h.frames(3);
     assert_eq!(warnings(&mut h), Vec::<String>::new());
     for (typed, kept) in [(2.0, Some(json!(2.0))), (0.0, None)] {
         let form = thread_form(&mut h);
@@ -5389,13 +5397,14 @@ fn thread_mill_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_anoth
         ("tool", tr("manufacture.face_spindle_speed")),
         ("geometry", tr("manufacture.thread_diameter")),
         ("heights", tr("manufacture.thread_depth")),
-        ("passes", tr("manufacture.thread_passes")),
     ];
-    for (tab, _) in rows {
+    for tab in ["tool", "geometry", "heights", "passes"] {
         form_tab(&mut h, tab);
         for (of, row) in rows {
             assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
         }
+        // The one row in Passes is called what its tab is.
+        assert_eq!(h.widgets(tr("manufacture.thread_passes")).len() > 1, tab == "passes", "{tab}");
         assert!(h.widget(tr("manufacture.face_time")).is_some() && h.widget(tr("manufacture.thread_drill")).is_some(), "{tab}");
     }
     let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;

@@ -3640,13 +3640,13 @@ fn a_thread_is_milled_round_drilled_holes_and_posts_as_helical_arcs() {
     assert!(t["numbers"]["passes"].as_array().is_some_and(|p| p.len() == 3) && near(&t["min"], [-21.5, -1.5, -7.375]), "{t}");
     let kept = run(&mut s, "cam.data", json!({}))["data"]["setups"][0]["operations"][0]["operation"].clone();
     assert_eq!((kept["kind"].clone(), kept["thread"]["hand"].clone(), kept["thread"]["passes"].clone()), (json!("thread"), json!("left"), json!(3)));
-    // Refused, with why: a tool that is no thread mill, a thread too small for the tool, no depth.
+    // Refused, with why: no pitch to go by, a thread too small for the tool, no depth.
     let why =
         |s: &mut Session, thread: Value, tool: u32| match s.execute("cam.op.thread", &json!({"setup": "setup-1", "tool": tool, "thread": thread})) {
             Err(e) => e.to_string(),
             Ok(made) => refused(s, "cam.op.toolpath", json!({"id": made["id"]})),
         };
-    assert!(why(&mut s, json!({"holes": [[0, 0]], "diameter": 10, "depth": 6}), 2).contains("does not mill a thread"));
+    assert!(why(&mut s, json!({"holes": [[0, 0]], "diameter": 16, "depth": 6}), 2).contains("tool 2 has no thread pitch"));
     assert!(
         why(&mut s, json!({"holes": [[0, 0]], "diameter": 8, "depth": 6, "pitch": 1.25}), 8)
             .contains("does not go into a hole drilled for this thread")

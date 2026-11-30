@@ -188,10 +188,12 @@ fn teeth_for_the_whole_thread_cut_it_in_one_turn_and_several_holes_one_after_ano
         rapids.len() == want.len() && rapids.iter().zip(want).all(|(at, w)| close(at.x, w.0) && close(at.y, w.1) && close(at.z, w.2)),
         "{rapids:?}"
     );
-    // Teeth 1.5 apart cut that pitch and no other; one row of teeth cuts any.
-    let e = threaded(&ThreadOp { pitch: Some(1.0), ..m10() }, &full).unwrap_err().to_string();
-    assert!(e.contains("tool 8 has teeth 1.5 mm apart along 6 mm: it cuts that pitch, not 1 mm"), "{e}");
+    // Teeth 1.5 apart cut that pitch and no other, which is warned of, and take a turn for each
+    // thread of it (decision 0052 of the CAM work); one row of teeth cuts any finer one.
+    let rows = threaded(&ThreadOp { pitch: Some(1.0), ..m10() }, &full).unwrap();
     let fine = threaded(&ThreadOp { pitch: Some(1.0), ..m10() }, &thread_mill()).unwrap();
+    assert_eq!((rows.warnings.len(), rows.turns, fine.warnings.len()), (1, 6, 0), "{:?} {:?}", rows.warnings, fine.warnings);
+    assert!(rows.warnings[0].text.contains("tool 8's teeth are 1.5 mm apart along 6 mm, and the thread's pitch is 1 mm"), "{:?}", rows.warnings);
     assert!(close(fine.minor, 10.0 - 2.0 * THREAD_DEPTH) && fine.turns == 6 && close(fine.pitch, 1.0), "{} {}", fine.minor, fine.turns);
     // Three passes: 57.7%, 81.6% and all of the depth.
     let three = threaded(&ThreadOp { passes: Some(3), ..m10() }, &full).unwrap();
@@ -315,8 +317,17 @@ fn teeth_at_another_pitch_and_a_thread_past_the_reach_are_warned_of() {
     let fine = ThreadOp { pitch: Some(1.0), ..typed() };
     let (d, by_one) = (threaded(&fine, &rows).unwrap(), threaded(&fine, &one).unwrap());
     assert!(by_one.warnings.is_empty() && cuts(&d.toolpath) == cuts(&by_one.toolpath));
-    let [long] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
-    assert!(long.text.contains("12 mm of flutes are longer than the pitch, 1 mm"), "{long:?}");
+    let [teeth] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(teeth.text.contains("teeth are 1.5 mm apart along 12 mm, and the thread's pitch is 1 mm"), "{teeth:?}");
+    // Three rows along 4.5 mm are three rows at a pitch of 5 as well, which is longer than they are.
+    let short = {
+        let mut t = thread_mill();
+        t.geometry.flute_length = 4.5;
+        t
+    };
+    let coarse = threaded(&ThreadOp { diameter: 16.0, pitch: Some(5.0), depth: 10.0, ..typed() }, &short).unwrap();
+    assert_eq!((coarse.warnings.len(), coarse.turns), (1, 2), "{:?}", coarse.warnings);
+    assert!(coarse.warnings[0].text.contains("teeth are 1.5 mm apart along 4.5 mm, and the thread's pitch is 5 mm"), "{:?}", coarse.warnings);
     // The neck reaches 20 mm: a thread 19.625 deep is the deepest there is nothing to say of. One of
     // 19.8 is cut as with a longer tool. The simulation leaves a thread mill out, which is said.
     let deep = ThreadOp { depth: 19.8, ..m10() };
