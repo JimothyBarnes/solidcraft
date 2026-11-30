@@ -143,8 +143,43 @@ pub(crate) fn plunges_after_tabs(tool: &Tool, depth: f64) -> Option<Warning> {
     })
 }
 
+/// Where `tool` goes straight down beside a wall to its finishing pass, in what is left between
+/// the rings: ridges up to `high`.
+pub(crate) fn plunges_to_finish(tool: &Tool, high: f64) -> Option<Warning> {
+    (high > RIDGE).then(|| Warning {
+        about: About::Tool,
+        text: format!(
+            "to its finishing pass tool {} goes straight down where ridges up to {high:.3} mm high are left: it must cut at its center. Check that it does, and that its feed down is slow enough",
+            tool.number
+        ),
+    })
+}
+
+/// How much the width of a tool as typed may be off and still be that tool's, mm: more than three
+/// places in inches are.
+const AS_WIDE: f64 = 0.02;
+
+/// What to check where rest machining with `tool` takes a tool `width` across to have cleared its
+/// whole width, and goes straight down there. `before` are the tools of the setup's operations
+/// before it. `None` when those as wide are all flat at their ends.
+pub fn rest_warning(tool: &Tool, width: f64, before: &[&Tool]) -> Option<Warning> {
+    let as_wide = before.iter().filter(|t| (t.geometry.diameter - width).abs() <= AS_WIDE);
+    let text = match as_wide.map(|t| (t.point_length(), t.number)).max_by(|a, b| a.0.total_cmp(&b.0)) {
+        Some((high, _)) if high <= RIDGE => return None,
+        Some((high, number)) => format!(
+            "rest machining takes tool {number} to have cleared its whole width, but its end is not flat: it can leave up to {high:.3} mm, which tool {} goes straight down into. It must cut at its center: check that it does, and that its feed down is slow enough",
+            tool.number
+        ),
+        None => format!(
+            "rest machining takes the {width} mm tool before it to have a flat end, and no operation before it in this setup has a tool that wide. After one with a round or pointed end tool {} goes straight down into what is left: check that end, or that tool {} cuts at its center",
+            tool.number, tool.number
+        ),
+    };
+    Some(Warning { about: About::Passes, text })
+}
+
 /// The lowest ridge that is warned of, and the least that is of going down into stock, mm.
-const RIDGE: f64 = 1e-3;
+pub(crate) const RIDGE: f64 = 1e-3;
 
 /// How far apart straight passes are that leave ridges as high as those between passes `stepover`
 /// from each other that turn by `turn` radians at most. At a corner a place between two passes is
@@ -213,13 +248,25 @@ pub(crate) mod testing {
     /// Where each move of `path` straight down at a feed ends, and the volume `tool` removes from
     /// `stock` in it, mm³.
     pub(crate) fn straight_down(stock: Bounds, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64)> {
-        let mut sim = Simulation::new(stock, 0.25, 0.01).unwrap();
+        thickest_down(stock, path, tool).into_iter().map(|(at, removed, _)| (at, removed)).collect()
+    }
+
+    /// [`straight_down`], and how thick what is removed is at most, mm.
+    pub(crate) fn thickest_down(stock: Bounds, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64, f64)> {
+        thickest_after(&mut Simulation::new(stock, 0.25, 0.01).unwrap(), path, tool)
+    }
+
+    /// [`thickest_down`] in what `sim` has left so far.
+    pub(crate) fn thickest_after(sim: &mut Simulation, path: &Toolpath, tool: &Tool) -> Vec<(Vec3, f64, f64)> {
         let (mut at, mut found) = (path.start, Vec::new());
         for m in &path.moves {
-            let (to, before) = (m.end(at), sim.removed);
+            let to = m.end(at);
+            let down = matches!(m, Move::Linear { .. }) && (at.x - to.x).hypot(at.y - to.y) < 1e-9 && to.z < at.z;
+            let (before, stood) = (sim.removed, if down { sim.stock.heights.clone() } else { Vec::new() });
             sim.cut(1, &Toolpath { start: at, moves: vec![*m] }, tool).unwrap();
-            if matches!(m, Move::Linear { .. }) && (at.x - to.x).hypot(at.y - to.y) < 1e-9 && to.z < at.z {
-                found.push((to, sim.removed - before));
+            if down {
+                let thickest = stood.iter().zip(&sim.stock.heights).map(|(was, is)| was - is).fold(0.0, f64::max);
+                found.push((to, sim.removed - before, thickest));
             }
             at = to;
         }

@@ -1987,7 +1987,14 @@ fn worked_out(
                 "finishing": done.finishing.iter().map(Vec::len).collect::<Vec<_>>(), "finish_leads": done.finish_leads,
                 "rest": done.rest.iter().map(Vec::len).collect::<Vec<_>>()
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
+            // Rest machining goes by the tools that cut in the setup before it.
+            let before = || {
+                let earlier = setup.operations.iter().take_while(|o| o.id != op.id).filter(|o| !o.suppressed);
+                earlier.filter_map(|o| d.tools.iter().find(|t| t.number == o.tool)).collect::<Vec<_>>()
+            };
+            let rest = pocket.rest.and_then(|width| solidcraft_cam::rest_warning(tool, width, &before()));
+            let warnings = done.warnings.into_iter().chain(rest).collect();
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Slot { slot } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2230,7 +2237,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             drills: t.kind == solidcraft_cam::ToolKind::Drill,
             starts: match operation {
                 "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
-                "contour" | "bore" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
+                "contour" | "bore" | "pocket" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }

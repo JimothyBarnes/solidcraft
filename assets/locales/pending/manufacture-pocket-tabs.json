@@ -1,0 +1,66 @@
+{
+  "en": {
+    "manufacture.help_pocket_chains": "The edges to cut inside. Click one on the model to add its chain, and again to take it out.",
+    "manufacture.help_pocket_choice": "The pockets to cut: all that were found, or the ones you pick here or on the model.",
+    "manufacture.help_pocket_finish": "Stock the rings leave on the walls for one last pass along them. Zero for no finishing pass.",
+    "manufacture.help_pocket_geometry": "What to cut: the pockets found on the model, or inside edges you pick on it.",
+    "manufacture.help_pocket_rest": "The diameter of a wider flat tool that cut the pocket before: only what it could not reach is cut. Zero cuts the whole pocket.",
+    "manufacture.help_pocket_stepover": "How far apart the rings are. More takes fewer rings, with more load on the tool. A round or pointed end leaves ridges between them."
+  },
+  "ar": {
+    "manufacture.help_pocket_chains": "الحواف التي يُقطع داخلها. انقر حافة على النموذج لإضافة سلسلتها، وانقرها مرة أخرى لإزالتها.",
+    "manufacture.help_pocket_choice": "الجيوب المراد قطعها: كل ما عُثر عليه، أو ما تختاره هنا أو على النموذج.",
+    "manufacture.help_pocket_finish": "الخامة التي تتركها الحلقات على الجدران لتمريرة أخيرة على طولها. صفر يعني بلا تمريرة تشطيب.",
+    "manufacture.help_pocket_geometry": "ما يُقطع: الجيوب التي عُثر عليها في النموذج، أو داخل حواف تختارها عليه.",
+    "manufacture.help_pocket_rest": "قطر أداة مسطحة أعرض قطعت الجيب من قبل: يُقطع فقط ما لم تستطع الوصول إليه. صفر يقطع الجيب كله.",
+    "manufacture.help_pocket_stepover": "المسافة بين الحلقات. زيادتها تقلل عدد الحلقات وتزيد الحمل على الأداة. الطرف المستدير أو المدبب يترك نتوءات بينها."
+  },
+  "he": {
+    "manufacture.help_pocket_chains": "הקצוות שבתוכם חותכים. לחצו על קצה במודל כדי להוסיף את השרשרת שלו, ולחצו שוב כדי להסיר אותה.",
+    "manufacture.help_pocket_choice": "הכיסים לחיתוך: כל מה שנמצא, או אלה שבוחרים כאן או על המודל.",
+    "manufacture.help_pocket_finish": "החומר שהטבעות משאירות על הדפנות למעבר אחרון לאורכן. אפס פירושו ללא מעבר גימור.",
+    "manufacture.help_pocket_geometry": "מה לחתוך: הכיסים שנמצאו במודל, או בתוך קצוות שבוחרים עליו.",
+    "manufacture.help_pocket_rest": "הקוטר של כלי שטוח רחב יותר שחתך את הכיס קודם: נחתך רק מה שהוא לא הצליח להגיע אליו. אפס חותך את כל הכיס.",
+    "manufacture.help_pocket_stepover": "המרחק בין הטבעות. ערך גדול יותר דורש פחות טבעות, אך מגדיל את העומס על הכלי. קצה עגול או מחודד משאיר רכסים ביניהן."
+  },
+  "ja": {
+    "manufacture.help_pocket_chains": "内側を加工するエッジです。モデル上でクリックするとそのチェーンを追加し、もう一度クリックすると外します。",
+    "manufacture.help_pocket_choice": "加工するポケットです。見つかったすべて、またはここかモデル上で選んだものです。",
+    "manufacture.help_pocket_finish": "最後に壁に沿って削るために、リングが壁に残す量です。0 にすると仕上げパスはありません。",
+    "manufacture.help_pocket_geometry": "加工する対象です。モデル上で見つかったポケット、またはモデル上で選んだエッジの内側です。",
+    "manufacture.help_pocket_rest": "先にポケットを加工した、より太いフラット工具の直径です。その工具が届かなかった所だけを加工します。0 にするとポケット全体を加工します。",
+    "manufacture.help_pocket_stepover": "リングの間隔です。大きくするとリング数は減りますが、工具の負荷が増えます。先端が丸い工具や尖った工具では、間に削り残しの山ができます。"
+  },
+  "vi": {
+    "manufacture.help_pocket_chains": "Các cạnh cần cắt bên trong. Nhấp vào một cạnh trên mô hình để thêm chuỗi của nó, nhấp lần nữa để bỏ ra.",
+    "manufacture.help_pocket_choice": "Các hốc cần cắt: mọi hốc tìm thấy, hoặc những hốc bạn chọn ở đây hay trên mô hình.",
+    "manufacture.help_pocket_finish": "Lượng dư các vòng để lại trên thành cho một lượt cắt cuối dọc theo thành. Bằng 0 thì không có lượt cắt tinh.",
+    "manufacture.help_pocket_geometry": "Đối tượng cần cắt: các hốc tìm thấy trên mô hình, hoặc bên trong các cạnh bạn chọn trên đó.",
+    "manufacture.help_pocket_rest": "Đường kính của dao đầu phẳng lớn hơn đã cắt hốc trước đó: chỉ cắt phần dao đó không tới được. Bằng 0 thì cắt toàn bộ hốc.",
+    "manufacture.help_pocket_stepover": "Khoảng cách giữa các vòng. Lớn hơn thì ít vòng hơn nhưng tăng tải lên dao. Đầu dao tròn hoặc nhọn để lại các gờ giữa các vòng."
+  },
+  "zh": {
+    "manufacture.help_pocket_chains": "在其内部切削的边。在模型上单击一条边可添加其链，再次单击可将其移除。",
+    "manufacture.help_pocket_choice": "要切削的型腔：找到的所有型腔，或在此处或模型上选择的型腔。",
+    "manufacture.help_pocket_finish": "各圈在壁上留下的余量，供最后沿壁走刀一次切除。为零时没有精加工走刀。",
+    "manufacture.help_pocket_geometry": "要切削的内容：在模型上找到的型腔，或在模型上所选边的内部。",
+    "manufacture.help_pocket_rest": "之前切削该型腔的较大平底刀具的直径：只切削它无法到达的部分。为零时切削整个型腔。",
+    "manufacture.help_pocket_stepover": "各圈之间的距离。数值越大，圈数越少，但刀具负荷越大。端部为圆形或尖形的刀具会在圈之间留下残脊。"
+  },
+  "de": {
+    "manufacture.help_pocket_chains": "Die Kanten, in denen gefräst wird. Ein Klick auf eine Kante am Modell fügt ihre Kette hinzu, ein weiterer nimmt sie heraus.",
+    "manufacture.help_pocket_choice": "Die zu fräsenden Taschen: alle gefundenen oder die hier oder am Modell ausgewählten.",
+    "manufacture.help_pocket_finish": "Aufmaß, das die Bahnen an den Wänden für einen letzten Durchgang entlang der Wände stehen lassen. Null heißt kein Schlichtgang.",
+    "manufacture.help_pocket_geometry": "Was gefräst wird: die am Modell gefundenen Taschen oder das Innere von Kanten, die dort ausgewählt werden.",
+    "manufacture.help_pocket_rest": "Der Durchmesser eines breiteren Werkzeugs mit flacher Stirn, das die Tasche zuvor gefräst hat: Nur was es nicht erreichen konnte, wird gefräst. Null fräst die ganze Tasche.",
+    "manufacture.help_pocket_stepover": "Wie weit die Bahnen auseinanderliegen. Mehr braucht weniger Bahnen, belastet das Werkzeug aber stärker. Eine runde oder spitze Stirn lässt dazwischen Grate stehen."
+  },
+  "ko": {
+    "manufacture.help_pocket_chains": "안쪽을 절삭할 모서리입니다. 모델에서 모서리를 클릭하면 그 체인이 추가되고, 다시 클릭하면 빠집니다.",
+    "manufacture.help_pocket_choice": "절삭할 포켓입니다. 찾은 모든 포켓이거나 여기 또는 모델에서 선택한 포켓입니다.",
+    "manufacture.help_pocket_finish": "마지막으로 벽을 따라 절삭하도록 링이 벽에 남기는 양입니다. 0이면 정삭 패스가 없습니다.",
+    "manufacture.help_pocket_geometry": "절삭할 대상입니다. 모델에서 찾은 포켓이거나 모델에서 선택한 모서리의 안쪽입니다.",
+    "manufacture.help_pocket_rest": "먼저 포켓을 절삭한 더 넓은 평엔드 공구의 지름입니다. 그 공구가 닿지 못한 부분만 절삭합니다. 0이면 포켓 전체를 절삭합니다.",
+    "manufacture.help_pocket_stepover": "링 사이의 간격입니다. 크면 링 수가 줄지만 공구 부하가 커집니다. 끝이 둥글거나 뾰족한 공구는 링 사이에 절삭되지 않은 융기를 남깁니다."
+  }
+}

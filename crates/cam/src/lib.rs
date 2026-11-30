@@ -22,6 +22,7 @@ mod drill;
 mod engrave;
 mod face;
 mod feeds;
+mod furthest;
 mod gcode_reader;
 mod heights;
 mod machine;
@@ -87,7 +88,7 @@ pub use toolpath::{
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, tidied, with_inches};
-pub use warning::{About, Warning};
+pub use warning::{About, Warning, rest_warning};
 
 /// Why a toolpath or a value was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

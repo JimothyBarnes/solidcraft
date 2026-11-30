@@ -713,6 +713,65 @@ fn a_contour_with_any_tool_and_one_that_cuts_the_part_free_are_warned_of_everywh
 }
 
 #[test]
+fn a_pocket_with_a_ball_and_rest_machining_after_one_are_warned_of_everywhere() {
+    // The plate with a pocket 60 x 40, 6 deep, and the 10 mm end mill (tool 2). Tool 4 is a flat end mill 20 across, tool 5 a ball
+    // end mill 20 across and tool 6 one of 10.
+    let mut s = plate();
+    boxed(&mut s, [20.0, 20.0, 14.0], [60.0, 40.0, 6.0], "cut");
+    run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
+    for (number, diameter) in [(5, 20.0), (6, 10.0)] {
+        let mut ball = mill20();
+        (ball["number"], ball["kind"]) = (json!(number), json!("ball_end_mill"));
+        (ball["geometry"]["diameter"], ball["geometry"]["corner_radius"]) = (json!(diameter), json!(0.5 * diameter));
+        run(&mut s, "cam.tool.create", json!({"tool": ball}));
+    }
+    let tools = crate::cmd::manufacture_tools(&s.doc, "pocket");
+    assert!(tools.len() == 4 && tools.iter().all(|tool| tool.starts == [2, 4].contains(&tool.number)), "{tools:?}");
+    let pocket = |tool: u32, more: Value| {
+        let mut pocket = json!({"pockets": [[0, 0]], "rpm": 2000, "feed": 500});
+        pocket.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        json!({"setup": "setup-1", "tool": tool, "pocket": pocket})
+    };
+    let places = |s: &mut Session, id: &Value, words: &str| {
+        let posted = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        [run(s, "cam.op.toolpath", json!({"id": id})), posted, run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))]
+            .map(|value| value["notes"].to_string().matches(words).count())
+    };
+    // The ball's own, with a finishing pass.
+    let id = run(&mut s, "cam.op.pocket", pocket(6, json!({"finish": 0.5})))["id"].clone();
+    for words in ["is a ball end mill, not made to cut a pocket", "it leaves ridges up to", "to its finishing pass tool 6 goes straight down"] {
+        assert_eq!(places(&mut s, &id, words), [1, 1, 1], "{words}");
+    }
+    run(&mut s, "cam.op.delete", json!({"id": id}));
+    // Rest machining with tool 2 after a tool of 20: with none before it, after the flat one, and after the ball.
+    let rest = |s: &mut Session, before: Option<u32>| {
+        let before = before.map(|tool| run(s, "cam.op.pocket", pocket(tool, json!({})))["id"].clone());
+        let preview = crate::cmd::manufacture_preview(s, "cam.op.pocket", &pocket(2, json!({"rest": 20}))).unwrap();
+        let id = run(s, "cam.op.pocket", pocket(2, json!({"rest": 20})))["id"].clone();
+        let said: Vec<(About, String)> =
+            preview.warnings.iter().filter(|w| w.text.starts_with("rest machining")).map(|w| (w.about, w.text.clone())).collect();
+        let everywhere = places(s, &id, "rest machining takes");
+        for id in before.iter().chain([&id]) {
+            run(s, "cam.op.delete", json!({"id": id}));
+        }
+        (said, everywhere)
+    };
+    let (said, everywhere) = rest(&mut s, None);
+    assert!(
+        said.len() == 1 && said[0].0 == About::Passes && said[0].1.contains("no operation before it in this setup has a tool that wide"),
+        "{said:?}"
+    );
+    assert_eq!(everywhere, [1, 1, 1]);
+    assert_eq!(rest(&mut s, Some(4)), (vec![], [0, 0, 0]));
+    let (said, everywhere) = rest(&mut s, Some(5));
+    assert!(
+        said.len() == 1 && said[0].1.contains("takes tool 5 to have cleared its whole width") && said[0].1.contains("up to 10.000 mm"),
+        "{said:?}"
+    );
+    assert_eq!(everywhere, [1, 1, 1]);
+}
+
+#[test]
 fn going_straight_down_into_stock_after_a_tab_is_warned_of_everywhere() {
     let mut s = drilling();
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
