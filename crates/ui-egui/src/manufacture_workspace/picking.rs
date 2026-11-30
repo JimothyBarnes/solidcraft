@@ -301,8 +301,12 @@ impl<K: Clone + PartialEq> Picks<K> {
     /// [`Picks::take`] does, in a frame that takes nothing: a pick is a place in its list.
     /// Whether anything was.
     pub(crate) fn let_go_of_others(&mut self, found: Option<u64>) -> bool {
-        let _ = found;
-        false
+        let others = found.is_some() && self.on != found && !self.faces.is_empty();
+        if others {
+            self.faces.clear();
+            self.missed = false;
+        }
+        others
     }
 
     /// Forgets the picks: the form's own row was used to choose.
