@@ -1930,10 +1930,12 @@ fn a_tap_cuts_its_holes_in_step_with_the_spindle_and_posts_as_g84() {
     // The setup sheet calls it what it is: a drilling operation that taps is a tap.
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
     assert!(sheet["html"].as_str().unwrap().contains("<td>Drill 1 <span class=\"note\">tap</span></td>"), "{}", sheet["html"]);
-    // Drill's form is offered the tap with its pitch, beside the drill; Contour's is not.
+    // Drill's form is offered the tap with its pitch, beside the drill. Contour's is offered both, and
+    // starts with neither by itself: they are not made for it.
     let offered: Vec<(u32, Option<f64>)> = crate::cmd::manufacture_tools(&s.doc, "drill").iter().map(|t| (t.number, t.pitch)).collect();
     assert_eq!(offered, vec![(3, None), (5, Some(1.0))]);
-    assert!(crate::cmd::manufacture_tools(&s.doc, "contour").is_empty());
+    let contour: Vec<(u32, bool)> = crate::cmd::manufacture_tools(&s.doc, "contour").iter().map(|t| (t.number, t.starts)).collect();
+    assert_eq!(contour, vec![(3, false), (5, false)]);
     // A tap cuts with the tap cycle at its own pitch and takes no feed; the tap cycle needs a tap.
     let edited = |s: &mut Session, drill: Value| refused(s, "cam.op.edit", json!({"id": "op-1", "drill": drill}));
     assert!(edited(&mut s, tapped(1.25)).contains("the cycle's pitch (1.25 mm) is not tool 5's (1 mm)"));
@@ -2056,11 +2058,11 @@ fn a_setup_sheet_lists_what_the_shop_sets_up_and_what_to_check() {
     // the 10 mm drill (T3).
     let mut s = milling();
     run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 4}));
-    run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 4}));
     // So far there is nothing to check: no notes, and no heading for them.
     let clean = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
-    assert_eq!((clean["notes"].clone(), clean["tools"].as_u64(), clean["operations"].as_u64()), (json!([]), Some(1), Some(2)));
+    assert_eq!((clean["notes"].clone(), clean["tools"].as_u64(), clean["operations"].as_u64()), (json!([]), Some(1), Some(1)));
     assert!(!clean["html"].as_str().unwrap().contains("To check"));
+    run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 4}));
     run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": three_holes()}));
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1", "date": "2026-11-22"}));
     assert_eq!(
@@ -2094,9 +2096,11 @@ fn a_setup_sheet_lists_what_the_shop_sets_up_and_what_to_check() {
     // From above: the three holes as the drill's own circles, and the cuts as lines.
     assert_eq!(html.matches("r=\"5.00\" stroke=\"#1f5fbf\"").count(), 3, "{html}");
     assert!(html.contains("<path d=\"M") && html.contains("<circle cx=\"0\" cy=\"0\""));
-    // The model has no holes where the drill goes, and the sheet says what the simulation found.
-    assert_eq!(sheet["notes"].as_array().map(Vec::len), Some(1), "{}", sheet["notes"]);
-    has("<h2>To check</h2>\n<ul>\n<li>The simulation found 3 move(s) that cut into the part, the deepest ");
+    // The contour cuts the part free. The model has no holes where the drill goes, and the sheet
+    // says what the simulation found.
+    assert_eq!(sheet["notes"].as_array().map(Vec::len), Some(2), "{}", sheet["notes"]);
+    has("<h2>To check</h2>\n<ul>\n<li>Contour 2: nothing holds a part that is cut all the way down");
+    has("<li>The simulation found 3 move(s) that cut into the part, the deepest ");
 
     // In inches when asked, or when the design is drawn in inches.
     let inch = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1", "units": "inch"}));
@@ -2866,7 +2870,9 @@ fn a_program_names_its_operations_and_its_tools_unless_asked_not_to() {
     assert!(text.contains("\nG90\n(FACE 1)\nT4 M6 (20 MM FLAT END MILL)\nS3183 M3\n"), "{text}");
     assert!(text.contains("\nG0 Z5.\nZ25.\n(OUTSIDE ROUGH 50)\nG0 X2. Y-33.\nZ5.\n"), "{text}");
     assert!(text.contains("\nG28 G91 Z0.\nG90\nM1\n(DRILL 3)\nT3 M6 (10 MM DRILL)\nS3183 M3\n"), "{text}");
-    assert!(haas["notes"].as_array().unwrap().is_empty(), "{haas}");
+    // All there is to say is that the contour cuts the part free.
+    let notes = haas["notes"].as_array().unwrap();
+    assert!(notes.len() == 1 && notes[0].as_str().unwrap().contains("nothing holds a part that is cut all the way down"), "{haas}");
     // The diameters are in the program's units.
     let inch = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "inch"}));
     let inch = inch["text"].as_str().unwrap();

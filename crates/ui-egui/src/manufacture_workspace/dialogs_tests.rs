@@ -2680,7 +2680,7 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
         contour_form(&mut h).side = side;
         h.frames(3);
         let form = contour_form(&mut h);
-        assert_eq!((form.tool, form.tools.len(), form.stepdown), (1, 2, 4.0), "side {side}");
+        assert_eq!((form.tool, form.stepdown), (1, 4.0), "side {side}");
         assert!(form.worked.get().is_some(), "{:?}", form.worked.trouble());
     }
     // Nothing holds the part round the outside: in the app's own words, and not the engine's as well.
@@ -2701,7 +2701,7 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].as_u64()), ("none", Some(1)), "{:?}", h.app.status);
     // Bore, the same.
     ribbon(&mut h, "cam.op.bore");
-    assert_eq!((bore_form(&mut h).tool, bore_form(&mut h).tools.len()), (1, 2));
+    assert_eq!(bore_form(&mut h).tool, 1);
     (bore_form(&mut h).tool, bore_form(&mut h).picked_tool) = (0, true);
     h.frames(3);
     let warnings = said(bore_form(&mut h).worked.get().map(|(_, preview)| preview));
