@@ -3,10 +3,13 @@
 //! the parameters of `cam.op.thread` (of `cam.op.edit` for a thread mill operation being
 //! changed) and shows what they would cut before OK, as the other operations' forms do.
 use serde_json::{Value, json};
-use solidcraft_engine::cmd::{HoleBottom, HoleGroup, OperationPreview, ToolChoice, manufacture_holes, manufacture_preview, manufacture_tools};
+use solidcraft_engine::cmd::{
+    HoleBottom, HoleGroup, OperationPreview, ToolChoice, manufacture_holes, manufacture_preview, manufacture_thread_size, manufacture_tools,
+};
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_ui_text::tr;
 
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     Edited, SetupChoice, Worked, group_label, kept_operation, labels, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed,
     window_words, word,
@@ -20,8 +23,8 @@ const HANDS: [(&str, &str); 2] = [("right", "manufacture.thread_hand_right"), ("
 /// How many passes the thread's depth is taken in until another number is picked: the engine's
 /// own default.
 const PASSES: u32 = 2;
-/// How much wider than its minor diameter an ISO metric thread's major diameter is, in pitches.
-const MAJOR_OVER_MINOR: f64 = 1.082_531_754_730_548;
+/// Its name among the forms whose open tab is kept.
+const TAB_OF: &str = "thread";
 
 /// Thread Mill: round holes found on the model, a group at a time.
 pub(crate) struct ThreadForm {
@@ -33,11 +36,14 @@ pub(crate) struct ThreadForm {
     pub group: usize,
     /// The holes of the group picked on the model, when they are not all of them.
     pub holes: picking::HolePicks,
-    /// The group and the tool the thread's size and depth were last suggested for.
+    /// The group and the tool the thread's pitch, size and depth were last suggested for.
     suited_to: Option<(usize, usize)>,
     pub tool: usize,
-    /// The thread's major diameter, mm: suggested from the holes' own and the tool's pitch (the
-    /// nearest half millimetre to the hole's diameter and 1.0825 pitches) until typed.
+    /// The thread's pitch, mm: the tool's own until typed, and 0 until then where it has none.
+    pub pitch: f64,
+    pub typed_pitch: bool,
+    /// The thread's major diameter, mm: the size the holes are drilled for at that pitch
+    /// ([`manufacture_thread_size`]) until typed.
     pub diameter: f64,
     pub typed_diameter: bool,
     /// How far down from the holes' top the thread goes, mm: all of a hole that goes through,
@@ -76,18 +82,23 @@ impl ThreadForm {
         }
     }
 
-    /// For the setup the viewport draws, its largest group of holes and the first thread mill.
+    /// For the setup the viewport draws, its largest group of holes and the first thread mill, if
+    /// there is one.
     pub fn new(app: &SolveApp) -> ThreadForm {
         let (setups, setup) = setups(app);
+        let tools = manufacture_tools(&app.session.doc, "thread");
+        let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
         ThreadForm {
             setups,
-            tools: manufacture_tools(&app.session.doc, "thread"),
+            tools,
             setup,
             found: Worked::new(),
             group: 0,
             holes: picking::HolePicks::new(),
             suited_to: None,
-            tool: 0,
+            tool,
+            pitch: 0.0,
+            typed_pitch: false,
             diameter: 0.0,
             typed_diameter: false,
             depth: 0.0,
@@ -119,6 +130,7 @@ impl ThreadForm {
         form.setups = vec![setup];
         form.setup = 0;
         form.tool = form.tools.iter().position(|t| t.number == tool).unwrap_or(0);
+        (form.pitch, form.typed_pitch) = number("pitch").map_or((0.0, false), |v| (v, true));
         (form.diameter, form.typed_diameter) = (number("diameter").unwrap_or(0.0), true);
         (form.depth, form.typed_depth) = (number("depth").unwrap_or(0.0), true);
         form.passes = base["passes"].as_u64().and_then(|passes| u32::try_from(passes).ok()).unwrap_or(PASSES);
@@ -150,8 +162,8 @@ impl ThreadForm {
         self.groups().get(self.group)
     }
 
-    /// The pitch of the tool picked, mm.
-    fn pitch(&self) -> Option<f64> {
+    /// The pitch of the tool picked, mm, where it has one.
+    fn own_pitch(&self) -> Option<f64> {
         self.tools.get(self.tool).and_then(|tool| tool.pitch)
     }
 
@@ -166,6 +178,7 @@ impl ThreadForm {
             thread["holes"] = json!(self.holes.of(group));
             thread["top"] = json!(group.top);
         }
+        set_or_clear(&mut thread, "pitch", self.typed_pitch.then_some(self.pitch));
         thread["diameter"] = json!(self.diameter);
         thread["depth"] = json!(self.depth);
         // Only what is other than usual is written: a whole number of passes, a left hand.
@@ -195,6 +208,8 @@ impl ThreadForm {
     /// and shows what was not typed as the holes and the tool give it.
     fn refresh(&mut self, app: &SolveApp) {
         (self.diameter, self.depth, self.passes) = (self.diameter.max(0.0), self.depth.max(0.0), self.passes.clamp(1, 20));
+        // No pitch typed is the tool's own.
+        self.typed_pitch &= self.pitch > 0.0;
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
             if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
@@ -206,11 +221,18 @@ impl ThreadForm {
             }
             if self.suited_to != Some((self.group, self.tool)) {
                 // Other holes or another tool: the thread they suggest, again.
-                (self.suited_to, self.typed_diameter, self.typed_depth) = (Some((self.group, self.tool)), false, false);
+                (self.suited_to, self.typed_pitch) = (Some((self.group, self.tool)), false);
+                (self.typed_diameter, self.typed_depth) = (false, false);
             }
-            if let (Some(group), Some(pitch)) = (self.picked().cloned(), self.pitch()) {
+        }
+        if !self.typed_pitch {
+            self.pitch = self.own_pitch().unwrap_or(0.0);
+        }
+        if self.editing.is_none() {
+            let pitch = self.pitch;
+            if let Some(group) = self.picked().cloned().filter(|_| pitch > 0.0) {
                 if !self.typed_diameter {
-                    self.diameter = (2.0 * (group.diameter + MAJOR_OVER_MINOR * pitch)).round() / 2.0;
+                    self.diameter = manufacture_thread_size(group.diameter, pitch);
                 }
                 if !self.typed_depth {
                     self.depth = match group.bottom {
@@ -265,10 +287,17 @@ impl ThreadForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ThreadForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is picked on the model is what is threaded (decision 0030 of the CAM work): a
-        // group chosen from the row's list forgets it, and a hole clicked is taken and worked out.
+        // With Geometry open, what is picked on the model is what is threaded (decision 0030 of the
+        // CAM work): a group chosen from the row's list forgets it, and a hole clicked is taken and
+        // worked out. With another tab open a click is taken, and nothing is done with it.
+        let (choosing, busy) = (tab == Tab::Geometry, self.heights.picking());
         let picks = self.editing.is_none();
         if picks {
             self.holes.follow_row(app, self.group);
@@ -276,9 +305,14 @@ impl ThreadForm {
         self.refresh(app);
         if picks {
             let found = self.found.get().map(|(key, _)| key);
-            let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
-            if self.holes.take(app, ctx, found, &setup, groups, &mut self.group) {
+            let changed = if choosing {
+                let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
+                let groups = self.found.get().map_or(&[][..], |(_, groups)| groups.as_slice());
+                self.holes.take(app, ctx, found, &setup, groups, &mut self.group)
+            } else {
+                self.holes.hold(app, ctx, None, busy)
+            };
+            if changed {
                 self.refresh(app);
             }
         }
@@ -292,7 +326,6 @@ impl ThreadForm {
         let missing = self.missing();
         let ready = missing.is_none() && (self.editing.is_some() || self.picked().is_some()) && self.worked.result.is_ok();
         let number = |key: &str| self.worked.get().and_then(|(_, preview)| preview.numbers.get(key)?.as_f64());
-        let pitch = number("pitch").or(self.pitch()).map(|v| format_length(v, units, decimals));
         let drill = number("minor").map(|v| format_length(v, units, decimals));
         let time = self.worked.get().map(|(_, preview)| minutes_seconds(preview.cut_minutes));
         // The holes of an operation being changed are the ones it has: how many.
@@ -307,11 +340,25 @@ impl ThreadForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // What there is to put right, said below the rows whichever tab is open, and the tabs it is in:
+        // why no holes could be looked for, or that there are none to thread from here; and that the
+        // tool has no pitch, and none is typed.
+        let none_found = (picks && group_labels.is_empty())
+            .then(|| self.found.trouble().filter(|why| !why.is_empty()).unwrap_or(tr("manufacture.drill_no_holes")).to_string());
+        let no_pitch = self.pitch <= 0.0;
+        let changed = picks && self.found.changed;
+        let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        let mut tabs =
+            [(Tab::Tool, false), (Tab::Geometry, none_found.is_some() || no_pitch || changed), (Tab::Heights, false), (Tab::Passes, false)];
+        for (tab, look) in &mut tabs {
+            *look |= form_tabs::warned(&warnings, *tab);
+        }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_thread");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_thread"), "cam_thread", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -323,66 +370,98 @@ impl ThreadForm {
                     }
                     return;
                 }
-                // An operation stays in its setup and keeps its holes: rows to read, not to choose.
-                match (&kept, setup_labels.first()) {
-                    (Some(kept), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
-                        ui_kit::value_row(ui, tr("manufacture.drill_holes"), kept);
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_thread_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    _ => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_thread_setup", &mut self.setup, &setup_labels);
-                        if group_labels.is_empty() {
-                            // Why no holes could be looked for, or that there are none from here.
-                            match self.found.trouble().filter(|why| !why.is_empty()) {
-                                Some(why) => refusal(ui, Some(why)),
-                                None => {
-                                    ui_kit::text(ui, tr("manufacture.drill_no_holes"), ui_kit::Text::Note("manufacture_thread_no_holes"));
+                    Tab::Geometry => {
+                        // An operation stays in its setup and keeps its holes: rows to read, not to choose.
+                        match (&kept, setup_labels.first()) {
+                            (Some(kept), Some(label)) => {
+                                helped(ui, "manufacture.help_setup", |ui| ui_kit::value_row(ui, tr("manufacture.field_setup"), label));
+                                ui_kit::value_row(ui, tr("manufacture.drill_holes"), kept);
+                            }
+                            _ => {
+                                helped(ui, "manufacture.help_setup", |ui| {
+                                    ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_thread_setup", &mut self.setup, &setup_labels)
+                                });
+                                // With none found, that is said below, with every tab.
+                                if !group_labels.is_empty() {
+                                    helped(ui, "manufacture.help_thread_holes", |ui| {
+                                        let label = tr("manufacture.drill_holes");
+                                        ui_kit::choice_row(ui, label, "manufacture_thread_holes", &mut self.group, &group_labels)
+                                    });
+                                    if let Some(picking) = &picking {
+                                        said(ui, picking);
+                                    }
                                 }
                             }
-                            return;
                         }
-                        ui_kit::choice_row(ui, tr("manufacture.drill_holes"), "manufacture_thread_holes", &mut self.group, &group_labels);
-                        if let Some(picking) = &picking {
-                            ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_thread_pick"));
-                        }
+                        self.typed_pitch |= helped(ui, "manufacture.help_thread_pitch", |ui| {
+                            ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals))
+                        })
+                        .changed();
+                        self.typed_diameter |= helped(ui, "manufacture.help_thread_diameter", |ui| {
+                            ui_kit::row(ui, tr("manufacture.thread_diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals))
+                        })
+                        .changed();
+                        helped(ui, "manufacture.help_thread_hand", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.thread_hand"), "manufacture_thread_hand", &mut self.hand, &hands)
+                        });
+                        said(ui, tr("manufacture.thread_note"));
                     }
-                }
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_thread_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                if ui_kit::row(ui, tr("manufacture.thread_diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals)).changed() {
-                    self.typed_diameter = true;
-                }
-                if let Some(pitch) = &pitch {
-                    ui_kit::value_row(ui, tr("manufacture.tool_thread_pitch"), pitch);
-                }
-                if ui_kit::row(ui, tr("manufacture.thread_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals)).changed() {
-                    self.typed_depth = true;
-                }
-                ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=20, ""));
-                ui_kit::choice_row(ui, tr("manufacture.thread_hand"), "manufacture_thread_hand", &mut self.hand, &hands);
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::warned(ui, &self.worked);
-                if let Some(drill) = &drill {
-                    ui_kit::value_row(ui, tr("manufacture.thread_drill"), drill);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_thread_engine_note"));
-                }
-                ui_kit::text(ui, tr("manufacture.thread_note"), ui_kit::Text::Note("manufacture_thread_note"));
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_thread_preview_note"));
-                }
-                super::found_changed(ui, &self.found);
-                refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                    Tab::Heights => {
+                        self.typed_depth |= helped(ui, "manufacture.help_thread_depth", |ui| {
+                            ui_kit::row(ui, tr("manufacture.thread_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
+                        })
+                        .changed();
+                        self.heights.rows(ui, units, decimals);
+                    }
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_thread_passes", |ui| {
+                            ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=20, ""))
+                        });
+                    }
+                    Tab::Linking => {}
+                });
+                form_tabs::below(ui, |ui| {
+                    if let Some(what) = &none_found {
+                        let what = super::in_units(ui, what);
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
+                    }
+                    if no_pitch {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.thread_pitch_missing"));
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    if let Some(drill) = &drill {
+                        ui_kit::value_row(ui, tr("manufacture.thread_drill"), drill);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        let note = super::in_units(ui, note);
+                        said(ui, &note);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_thread_preview_note"));
+                    }
+                    // With no holes or no pitch that is said above; the engine's refusal says it again.
+                    let said_above = none_found.is_some() || no_pitch;
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !said_above)));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "thread_mill";
             super::new_tool_for(app, super::Dialog::Thread(self), kind);

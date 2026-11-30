@@ -4607,6 +4607,7 @@ fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_
     assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
     from_the_corner(&mut h);
     panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    form_tab(&mut h, "geometry");
     check(&mut h, wall(45.0, 20.0, 8.4));
     assert!(lost.is_empty(), "{lost:#?}");
 }
@@ -5224,7 +5225,7 @@ fn thread_mill_offers_the_holes_and_suggests_the_thread_they_are_drilled_for() {
         h.app.run("solid.cylinder", json!({"diameter": 8.4, "height": 30, "base": [x, 20, -5], "operation": "cut"})).unwrap();
     }
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
-    // Thread Mill is in the Drilling panel's menu. No thread mill yet: the form says what to add.
+    // Thread Mill is in the Drilling panel's menu. No tool yet: the form says what to add.
     panel_menu(&mut h, "DRILLING", "cam.op.thread");
     h.frames(3);
     assert_eq!(open(&h), "thread");
@@ -5251,6 +5252,7 @@ fn thread_mill_offers_the_holes_and_suggests_the_thread_they_are_drilled_for() {
         (n["minor"].as_f64().unwrap() - 8.376).abs() < 1e-3 && n["turns"].as_u64() == Some(1) && n["passes"].as_array().map(Vec::len) == Some(2),
         "{n}"
     );
+    form_tab(&mut h, "geometry");
     assert!(h.widget(tr("manufacture.thread_drill")).is_some() && h.widget(tr("manufacture.thread_note")).is_some());
     let thread = thread_form(&mut h).params()["thread"].clone();
     assert_eq!(
@@ -5296,6 +5298,137 @@ fn thread_mill_offers_the_holes_and_suggests_the_thread_they_are_drilled_for() {
         (after["hand"].clone(), after["passes"].clone(), after["holes"].clone(), after["depth"].clone()),
         (json!("left"), json!(3), thread["holes"].clone(), json!(12.0))
     );
+}
+
+#[test]
+fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
+    // A block with a hole drilled for 1/2-13, and a 6 mm end mill (T1) with 40 mm of flutes.
+    let mut h = harness();
+    block(&mut h);
+    let drilled = 27.0 / 64.0 * 25.4;
+    h.app.run("solid.cylinder", json!({"diameter": drilled, "height": 30, "base": [30, 20, -5], "operation": "cut"})).unwrap();
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    let form = thread_form(&mut h);
+    assert_eq!((form.tool, form.pitch, form.diameter, form.worked.get().is_some()), (0, 0.0, 0.0, false));
+    // That a pitch is to be typed is said once, with any tab, and a click on it opens Geometry.
+    form_tab(&mut h, "passes");
+    press(&mut h, tr("manufacture.thread_pitch_missing"));
+    assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some());
+    let why = thread_form(&mut h).worked.trouble().unwrap().to_string();
+    assert!(why.contains("has no thread pitch") && h.widget(&why).is_none(), "{why}");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "thread");
+    // 13 an inch, as it is typed to four places: the size the hole is for, and what to check.
+    let form = thread_form(&mut h);
+    (form.pitch, form.typed_pitch) = (0.0769 * 25.4, true);
+    h.frames(3);
+    let form = thread_form(&mut h);
+    assert!((form.diameter - 12.7).abs() < 1e-9 && form.worked.trouble().is_none(), "{} {:?}", form.diameter, form.worked.trouble());
+    assert!(h.widget(tr("manufacture.thread_pitch_missing")).is_none());
+    let warnings = |h: &mut Harness| -> Vec<String> {
+        let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
+        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+    };
+    let said = warnings(&mut h);
+    assert!(said.len() == 2 && said[0].contains("not made to mill a thread") && said[1].contains("longer than the pitch"), "{said:?}");
+    assert!(said.iter().all(|text| h.widgets(text).len() == 1), "{said:?}");
+    press(&mut h, &said[1]);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let kept = data(&mut h)["setups"][0]["operations"][0].clone();
+    assert_eq!((kept["tool"].clone(), kept["operation"]["thread"]["pitch"].clone()), (json!(1), json!(0.0769 * 25.4)));
+    // Changed from its row it has the pitch that was typed.
+    row_menu(&mut h, "Thread Mill 1 (T1)", "manufacture.edit");
+    let form = thread_form(&mut h);
+    assert!(form.typed_pitch && (form.pitch - 0.0769 * 25.4).abs() < 1e-12 && (form.diameter - 12.7).abs() < 1e-9);
+    press(&mut h, "Cancel");
+    // With a thread mill as well (T2) it starts with that and its own pitch, which is not kept. One
+    // typed is, until it is taken out or another tool is picked.
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (8.0, 1.5, 1.5, 60.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    let state = |h: &mut Harness| {
+        let form = thread_form(h);
+        (form.params()["tool"].clone(), form.pitch, form.params()["thread"].get("pitch").cloned())
+    };
+    assert_eq!(state(&mut h), (json!(2), 1.5, None));
+    assert_eq!(warnings(&mut h), Vec::<String>::new());
+    for (typed, kept) in [(2.0, Some(json!(2.0))), (0.0, None)] {
+        let form = thread_form(&mut h);
+        (form.pitch, form.typed_pitch) = (typed, true);
+        h.frames(3);
+        assert_eq!(state(&mut h), (json!(2), if typed > 0.0 { typed } else { 1.5 }, kept));
+    }
+    (thread_form(&mut h).pitch, thread_form(&mut h).typed_pitch) = (2.0, true);
+    h.frames(3);
+    thread_form(&mut h).tool = 0;
+    h.frames(3);
+    assert_eq!(state(&mut h), (json!(1), 0.0, None));
+}
+
+#[test]
+fn thread_mill_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list() {
+    // The holes of 6 are the first group: at (20, -10), (-20, 10) and (20, 10) in the WCS, in that order.
+    let mut h = harness();
+    holed(&mut h);
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (4.0, 1.0, 1.0, 60.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    let rows = [
+        ("tool", tr("manufacture.face_spindle_speed")),
+        ("geometry", tr("manufacture.thread_diameter")),
+        ("heights", tr("manufacture.thread_depth")),
+        ("passes", tr("manufacture.thread_passes")),
+    ];
+    for (tab, _) in rows {
+        form_tab(&mut h, tab);
+        for (of, row) in rows {
+            assert_eq!(h.widget(row).is_some(), of == tab, "{row} with {tab} open");
+        }
+        assert!(h.widget(tr("manufacture.face_time")).is_some() && h.widget(tr("manufacture.thread_drill")).is_some(), "{tab}");
+    }
+    let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
+    let wall = |x: f64, y: f64| [x - across, y + across, 18.0];
+    let holes = |h: &mut Harness| thread_form(h).params()["thread"]["holes"].clone();
+    // One of them is clicked. With another tab open a click on the next is neither the form's pick nor the app's own.
+    form_tab(&mut h, "geometry");
+    click_model(&mut h, wall(50.0, 30.0));
+    assert_eq!((thread_form(&mut h).holes.picks.clone(), holes(&mut h)), (vec![2], json!([[20.0, 10.0]])));
+    for tab in ["passes", "heights", "tool"] {
+        form_tab(&mut h, tab);
+        click_model(&mut h, wall(50.0, 10.0));
+        assert_eq!(holes(&mut h), json!([[20.0, 10.0]]), "{tab}");
+        assert!(h.app.session.selection.is_empty(), "{tab}: {:?}", h.app.session.selection);
+    }
+    // A hole of 6 is cut that comes first in the group, so the third is another one now: all four are threaded, and
+    // the form says to check.
+    h.app.run("solid.cylinder", json!({"diameter": 6, "height": 30, "base": [20, 4, -5], "operation": "cut"})).unwrap();
+    h.frames(3);
+    let group = thread_form(&mut h).groups()[0].holes.clone();
+    assert!(group.len() == 4 && group[2] != [20.0, 10.0], "the one picked is at another place: {group:?}");
+    assert_eq!((thread_form(&mut h).holes.picks.clone(), holes(&mut h)), (vec![], json!(group)));
+    press(&mut h, tr("manufacture.found_changed"));
+    assert!(h.widget(tr("manufacture.hole_pick_hint")).is_some());
+    // That there are no holes is said with any tab as well.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "flat_end_mill", 4.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    form_tab(&mut h, "passes");
+    press(&mut h, tr("manufacture.drill_no_holes"));
+    assert!(h.widget(tr("manufacture.field_setup")).is_some() && h.widget(tr("manufacture.drill_holes")).is_none());
 }
 
 #[test]

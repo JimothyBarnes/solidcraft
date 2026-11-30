@@ -96,7 +96,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("setup: id, name?, tool: any (one that is no engraving tool, chamfer mill, spot drill or end mill is warned of), engrave: {sketch: the sketch's name, depth?: mm below the surface (default 0.2), top?: Z of the surface (default the sketch's own plane), rpm?, feed?} → id of the new operation: the tool's centre along every drawn curve of the sketch, its text too (read from the sketch when the toolpath is worked out), curves that meet cut in one go; the sketch's plane has to face the tool"),
     CommandSpec::new("cam.op.thread", "Thread Mill", crate::checked!("cam.op.thread", op_thread)).icon("cam_thread").doc_only()
         .contract(&TypedContract::<crate::schema::cam::CamOpThreadParams>::new()).output(output_schema_for::<CamOpWritten>)
-        .params("setup: id, name?, tool: a thread mill narrower than the drilled holes, thread: {holes: [[x, y]] the middle of each hole, diameter: the thread's major diameter, depth: mm of thread from the top, pitch?: mm (default the tool's), top?: Z, hand?: right | left, passes?: (default 2), rpm?, feed?: at the cutting edge} → id of the new operation: in each hole the tool goes down its middle, on to a circle round it by a half turn, round counter-clockwise rising a pitch a turn (a right-hand thread from the bottom up, a left-hand one from the top down), and off by a half turn; the holes have to be drilled to the thread's minor diameter first, a quarter of a pitch deeper than the thread"),
+        .params("setup: id, name?, tool: one narrower than the drilled holes (one that is no thread mill is warned of, and needs a pitch if it has none), thread: {holes: [[x, y]] the middle of each hole, diameter: the thread's major diameter, depth: mm of thread from the top, pitch?: mm (default the tool's), top?: Z, hand?: right | left, passes?: (default 2), rpm?, feed?: at the cutting edge} → id of the new operation: in each hole the tool goes down its middle, on to a circle round it by a half turn, round counter-clockwise rising a pitch a turn (a right-hand thread from the bottom up, a left-hand one from the top down), and off by a half turn; the holes have to be drilled to the thread's minor diameter first, a quarter of a pitch deeper than the thread"),
     CommandSpec::new("cam.op.chamfer", "Chamfer", crate::checked!("cam.op.chamfer", op_chamfer)).icon("cam_chamfer").doc_only()
         .contract(&TypedContract::<CamOpChamferParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: one with a cone at its tip (one that is no chamfer mill or spot drill is warned of), chamfer?: {width?: mm seen from above (default 0.5), tip_below?: mm the tool's tip is below the chamfer (default 1), top?: Z of the edge (default the model's top), edges?: outside | all | picked (with outside?: true and openings?: [[x, y]] a point in each opening), direction?: climb | conventional, lead?, rpm?, feed?} → id of the new operation: once round the part's wall (read from the model at the chamfer's lower edge when the toolpath is worked out), the tool's cone cutting the top outside edge; with edges all, round the inside of every opening in the part's top and round what stands in it as well, but for an opening too narrow for the tool or not open as far down as its point, which is left sharp and said; with edges picked, the outside edge only when asked and the rims of the openings named"),
@@ -2057,7 +2057,7 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "centre_feed": done.centre_feed, "plunge_feed": done.plunge_feed, "top": done.top,
                 "bottom": done.bottom, "pitch": done.pitch, "minor": done.minor, "passes": done.passes, "turns": done.turns
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2140,7 +2140,7 @@ fn worked_out(
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
     About, BUILTIN_MACHINES, BodyPart, Drawn, GENERIC_MILL, Machine, Placement, ToolShape, Warning, machine as manufacture_machine,
-    measure as manufacture_measure,
+    measure as manufacture_measure, thread_size as manufacture_thread_size,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
@@ -2228,7 +2228,6 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
-        "thread" => tool.kind == solidcraft_cam::ToolKind::ThreadMill,
         _ => true,
     };
     data.tools
@@ -2250,6 +2249,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
                 "contour" | "bore" | "pocket" | "slot" => solidcraft_cam::WALL_TOOLS.contains(&t.kind),
                 "chamfer" => solidcraft_cam::CHAMFER_TOOLS.contains(&t.kind),
                 "engrave" => solidcraft_cam::ENGRAVING_TOOLS.contains(&t.kind),
+                "thread" => t.kind == solidcraft_cam::ToolKind::ThreadMill,
                 "drill" => {
                     matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
                 }

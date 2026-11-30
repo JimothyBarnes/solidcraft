@@ -5,6 +5,7 @@ use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, Set
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
 use crate::toolpath::ArcDirection;
+use crate::warning::testing::{KINDS, of_kind};
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -207,7 +208,7 @@ fn what_cannot_be_thread_milled_is_refused_with_the_reason() {
         t
     };
     let cases: Vec<(ThreadOp, Tool, &str)> = vec![
-        (m10(), mill, "does not mill a thread"),
+        (m10(), mill, "tool 8 has no thread pitch: give the thread's"),
         (ThreadOp { holes: vec![], ..m10() }, thread_mill(), "cuts 1 to 1000 holes"),
         (ThreadOp { holes: vec![[f64::NAN, 0.0]], ..m10() }, thread_mill(), "the holes' places"),
         // M8 x 1.25 is drilled to 6.647: the 7 mm tool does not go in.
@@ -216,7 +217,6 @@ fn what_cannot_be_thread_milled_is_refused_with_the_reason() {
         (ThreadOp { pitch: Some(0.0), ..m10() }, thread_mill(), "the thread's pitch must be"),
         (ThreadOp { pitch: Some(f64::NAN), ..m10() }, thread_mill(), "the thread's pitch must be"),
         (ThreadOp { depth: 0.0, ..m10() }, thread_mill(), "the thread's depth must be above 0"),
-        (ThreadOp { depth: 19.8, ..m10() }, thread_mill(), "more than the 20 mm tool 8 reaches down a hole"),
         (ThreadOp { passes: Some(0), ..m10() }, thread_mill(), "1 to 20 passes"),
         (ThreadOp { passes: Some(21), ..m10() }, thread_mill(), "1 to 20 passes"),
         (ThreadOp { top: Some(5.0), ..m10() }, thread_mill(), "the retract height (5 mm) must be above the holes' top (5 mm)"),
@@ -227,8 +227,203 @@ fn what_cannot_be_thread_milled_is_refused_with_the_reason() {
         let e = threaded(&op, &tool).unwrap_err().to_string();
         assert!(e.contains(why), "{op:?}: {e}");
     }
-    // The thread's bottom a quarter of a pitch short of the tool's reach is the deepest it goes.
-    assert!(threaded(&ThreadOp { depth: 19.625, ..m10() }, &thread_mill()).is_ok());
+}
+
+/// M10 x 1.5 with its pitch given, at one speed and feed, for tools that have neither.
+fn typed() -> ThreadOp {
+    ThreadOp { pitch: Some(1.5), rpm: Some(3000.0), feed: Some(300.0), ..m10() }
+}
+
+#[test]
+fn any_tool_that_fits_takes_a_turn_for_every_pitch_and_is_warned_of() {
+    // The thread mill has one row of teeth. Every other kind as a 7 mm tool with 20 mm of flutes
+    // goes the same way: how far apart its teeth are is not known.
+    let row = cuts(&threaded(&typed(), &thread_mill()).unwrap().toolpath);
+    let flat = {
+        let mut t = thread_mill();
+        (t.kind, t.geometry.thread_pitch, t.geometry.flute_length) = (ToolKind::FlatEndMill, 0.0, 20.0);
+        (t.geometry.shank_diameter, t.geometry.shoulder_length) = (7.0, 0.0);
+        t
+    };
+    for kind in KINDS.into_iter().filter(|kind| *kind != ToolKind::ThreadMill) {
+        let tool = of_kind(&flat, kind);
+        let d = threaded(&typed(), &tool).unwrap();
+        assert_eq!((d.turns, cuts(&d.toolpath).len()), (4, row.len()), "{kind:?}");
+        assert!(cuts(&d.toolpath).iter().zip(&row).all(|(a, b)| a.0 == b.0 && a.1 == b.1), "{kind:?}");
+        let texts: Vec<&str> = d.warnings.iter().map(|warning| warning.text.as_str()).collect();
+        assert!(texts.len() == 2 && texts[0].contains("not made to mill a thread"), "{kind:?}: {texts:?}");
+        assert!(
+            texts[1].contains("20 mm of flutes are longer than the pitch, 1.5 mm") && texts[1].contains("a plain hole 10 mm across"),
+            "{texts:?}"
+        );
+        assert!(d.warnings.iter().all(|warning| warning.about == About::Tool));
+        // No longer than the pitch, it cuts one thread alone.
+        let mut narrow = tool.clone();
+        narrow.geometry.flute_length = 1.5;
+        assert_eq!(threaded(&typed(), &narrow).unwrap().warnings.len(), 1, "{kind:?}");
+        // A tap's feed is its pitch's unless one is given. The others have no pitch to go by.
+        let without = threaded(&ThreadOp { pitch: None, feed: None, ..typed() }, &tool);
+        if kind == ToolKind::Tap {
+            assert!(without.unwrap().warnings.iter().any(|warning| warning.text.contains("give the operation a feed")));
+        } else {
+            assert!(without.unwrap_err().to_string().contains("has no thread pitch"), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn an_end_mill_for_a_thread_mill_leaves_a_plain_hole_which_the_simulation_finds() {
+    // 7 mm across with 20 mm of flutes round a hole of 8.376: it takes the wall away to 10 across,
+    // where the part's is, as it is warned it can. The model has the drilled hole.
+    let tool = {
+        let mut t = thread_mill();
+        (t.kind, t.geometry.thread_pitch, t.geometry.flute_length) = (ToolKind::FlatEndMill, 0.0, 20.0);
+        t
+    };
+    let d = threaded(&typed(), &tool).unwrap();
+    let hole = typed().holes[0];
+    let stock = Bounds { min: p(hole[0] - 10.0, hole[1] - 10.0, -21.0), max: p(hole[0] + 10.0, hole[1] + 10.0, -1.0) };
+    let blank = crate::sim::Simulation::new(stock, 0.1, 0.01).unwrap();
+    let f = blank.stock.clone();
+    let out = |k: usize| {
+        let c = f.centre(k % f.nx, k / f.nx);
+        (c.x - hole[0]).hypot(c.y - hole[1])
+    };
+    let part = (0..f.nx * f.ny).map(|k| if out(k) < 0.5 * d.minor { -22.0 } else { -1.0 }).collect();
+    let mut sim = blank.with_part(part).unwrap();
+    assert!(sim.cut(0, &d.toolpath, &tool).unwrap().gouges > 0);
+    let cut = |k: &usize| sim.stock.heights[*k] < -1.0 - 1e-6;
+    let widest = (0..f.nx * f.ny).filter(cut).map(out).fold(0.0, f64::max);
+    assert!((widest - 5.0).abs() < 0.15, "{widest}");
+}
+
+#[test]
+fn teeth_at_another_pitch_and_a_thread_past_the_reach_are_warned_of() {
+    // Teeth 1.5 apart along 12 mm cut eight threads in a turn. At 1 mm they take a turn for each, as
+    // a tool with one row does, and are warned of.
+    let rows = {
+        let mut t = thread_mill();
+        t.geometry.flute_length = 12.0;
+        t
+    };
+    let one = {
+        let mut t = thread_mill();
+        (t.geometry.flute_length, t.geometry.thread_pitch) = (1.0, 1.0);
+        t
+    };
+    assert!(threaded(&m10(), &rows).unwrap().warnings.is_empty());
+    let fine = ThreadOp { pitch: Some(1.0), ..typed() };
+    let (d, by_one) = (threaded(&fine, &rows).unwrap(), threaded(&fine, &one).unwrap());
+    assert!(by_one.warnings.is_empty() && cuts(&d.toolpath) == cuts(&by_one.toolpath));
+    let [long] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(long.text.contains("12 mm of flutes are longer than the pitch, 1 mm"), "{long:?}");
+    // The neck reaches 20 mm: a thread 19.625 deep is the deepest there is nothing to say of. One of
+    // 19.8 is cut as with a longer tool. The simulation leaves a thread mill out, which is said.
+    let deep = ThreadOp { depth: 19.8, ..m10() };
+    assert!(threaded(&ThreadOp { depth: 19.625, ..m10() }, &thread_mill()).unwrap().warnings.is_empty());
+    let longer = {
+        let mut t = thread_mill();
+        t.geometry.shoulder_length = 25.0;
+        t
+    };
+    let d = threaded(&deep, &thread_mill()).unwrap();
+    assert_eq!(d.toolpath, threaded(&deep, &longer).unwrap().toolpath);
+    let [past] = d.warnings.as_slice() else { panic!("{:?}", d.warnings) };
+    assert!(past.about == About::Depth && past.text.contains("more than the 20 mm tool 8 reaches down a hole"), "{past:?}");
+    assert!(past.text.contains("The simulation can't show what it cuts") && !past.text.contains("check it in the simulation"), "{past:?}");
+    // With no shoulder given, the wider shank of a tool that is no thread mill begins at its flutes'
+    // end. As wide as the tool it goes down the hole with it.
+    for (shank, warned) in [(8.0, 1), (7.0, 0)] {
+        let mut t = thread_mill();
+        (t.kind, t.geometry.thread_pitch) = (ToolKind::SlotCutter, 0.0);
+        (t.geometry.shoulder_length, t.geometry.shank_diameter) = (0.0, shank);
+        let d = threaded(&typed(), &t).unwrap();
+        assert_eq!(d.warnings.iter().filter(|warning| warning.about == About::Depth).count(), warned, "{shank}: {:?}", d.warnings);
+    }
+}
+
+#[test]
+fn a_drilled_hole_and_a_pitch_say_which_thread_it_is() {
+    // Every size up to an inch that the source lists a tap drill for: the major diameter in inches,
+    // and the threads an inch and the drill of each of its series.
+    let unified: [(f64, &[(f64, f64)]); 20] = [
+        (0.060, &[(80.0, 0.047)]),
+        (0.073, &[(64.0, 0.060), (72.0, 0.060)]),
+        (0.086, &[(56.0, 0.070), (64.0, 0.070)]),
+        (0.099, &[(48.0, 0.079), (56.0, 0.082)]),
+        (0.112, &[(40.0, 0.089), (48.0, 0.094)]),
+        (0.125, &[(40.0, 0.102), (44.0, 0.104)]),
+        (0.138, &[(32.0, 0.107), (40.0, 0.113)]),
+        (0.164, &[(32.0, 0.136), (36.0, 0.136)]),
+        (0.190, &[(24.0, 0.150), (32.0, 0.159)]),
+        (0.216, &[(24.0, 0.177), (28.0, 0.182), (32.0, 0.188)]),
+        (0.250, &[(20.0, 0.201), (28.0, 0.213), (32.0, 0.219)]),
+        (0.3125, &[(18.0, 0.257), (24.0, 0.272), (32.0, 0.281)]),
+        (0.375, &[(16.0, 0.313), (24.0, 0.332), (32.0, 0.344)]),
+        (0.4375, &[(14.0, 0.368), (20.0, 0.391), (28.0, 0.404)]),
+        (0.5, &[(13.0, 0.422), (20.0, 0.453), (28.0, 0.469)]),
+        (0.5625, &[(12.0, 0.484), (18.0, 0.500), (24.0, 0.516)]),
+        (0.625, &[(11.0, 0.531), (18.0, 0.563), (24.0, 0.578)]),
+        (0.75, &[(10.0, 0.656), (16.0, 0.688), (20.0, 0.703)]),
+        (0.875, &[(9.0, 0.766), (14.0, 0.797), (20.0, 0.828)]),
+        (1.0, &[(8.0, 0.875), (12.0, 0.922), (20.0, 0.953)]),
+    ];
+    let mut wrong = Vec::new();
+    for (major, series) in unified {
+        for &(per_inch, drill) in series {
+            // The pitch as it is, and as it is typed in inches to four places.
+            for pitch in [25.4 / per_inch, 25.4 * (1e4 / per_inch).round() / 1e4] {
+                for hole in [25.4 * drill, 25.4 * major - 2.0 * THREAD_DEPTH * 25.4 / per_inch] {
+                    let got = thread_size(hole, pitch) / 25.4;
+                    if (got - major).abs() > 1e-9 {
+                        wrong.push(format!("{major}-{per_inch} ({pitch} mm), a hole of {hole}: {got}"));
+                    }
+                }
+            }
+        }
+    }
+    // Bigger ones, two with four and a half threads an inch, in a hole as wide as the minor diameter.
+    for (major, per_inch) in [(1.125, 7.0), (1.375, 6.0), (1.5, 12.0), (1.75, 5.0), (2.0, 4.5), (2.25, 4.5), (3.75, 4.0)] {
+        let got = thread_size(25.4 * major - 2.0 * THREAD_DEPTH * 25.4 / per_inch, 25.4 / per_inch) / 25.4;
+        if (got - major).abs() > 1e-9 {
+            wrong.push(format!("{major}-{per_inch}: {got}"));
+        }
+    }
+    // ISO metric, coarse and fine, in a hole one pitch narrower and in one as wide as the minor diameter.
+    let metric = [
+        (1.6, 0.35),
+        (1.6, 0.2),
+        (2.0, 0.4),
+        (2.5, 0.45),
+        (3.0, 0.5),
+        (4.0, 0.7),
+        (5.0, 0.8),
+        (6.0, 1.0),
+        (8.0, 1.25),
+        (8.0, 1.0),
+        (10.0, 1.5),
+        (12.0, 1.75),
+        (16.0, 2.0),
+        (16.0, 1.5),
+        (20.0, 2.5),
+        (24.0, 3.0),
+        (30.0, 3.5),
+        (36.0, 4.0),
+        (48.0, 5.0),
+        (64.0, 6.0),
+    ];
+    for (major, pitch) in metric {
+        for hole in [major - pitch, major - 2.0 * THREAD_DEPTH * pitch] {
+            let got = thread_size(hole, pitch);
+            if (got - major).abs() > 1e-9 {
+                wrong.push(format!("M{major} x {pitch}, a hole of {hole}: {got}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for v in [f64::NAN, f64::INFINITY, -1.0, 0.0, 5e-324, 1e300] {
+        let _ = (thread_size(v, 1.5), thread_size(8.5, v), thread_size(v, v), thread_size(v, 25.4));
+    }
 }
 
 #[test]
