@@ -330,6 +330,14 @@ fn tools_that_share_a_number_each_have_their_own_operations_on_the_sheet() {
         let of = |name: &str| tools.lines().find(|l| l.contains(name)).unwrap().to_string();
         assert_eq!((of("Face mill").contains("-21"), of("Long &lt;mill&gt;").contains("-21")), (short_goes_deep, !short_goes_deep), "{tools}");
     }
+    // A hole is drawn as wide as its own tool: 50 and 20 across.
+    for (tool, radius) in [(100_000, 25.0), (100_001, 10.0)] {
+        let mut hole = d.clone();
+        hole.operations = vec![SheetOperation { cuts: vec![[3.0, 4.0, 3.0, 4.0]], ..operation("Hole", tool, "drill", -5.0, 0.1) }];
+        let html = hole.html().unwrap();
+        let of = |r: f64| html.contains(&format!("r=\"{r:.2}\""));
+        assert_eq!((of(radius), of(35.0 - radius)), (true, false), "{tool}: {html}");
+    }
     // Alone with its number a tool is said by that, whatever calls it.
     d.tools.remove(0);
     d.operations.remove(1);
