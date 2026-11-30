@@ -40,6 +40,7 @@ mod thread;
 mod tool;
 mod toolpath;
 mod units;
+mod warning;
 
 pub use chamfer::{
     CHAMFER_TIP_ANGLES, ChamferChain, ChamferEdges, ChamferOp, ChamferWall, Chamfered, DEFAULT_CHAMFER_TIP_BELOW, DEFAULT_CHAMFER_WIDTH,
@@ -52,7 +53,7 @@ pub use contour::{
 pub use cycle::{CycleMotion, DrillCycle, G98Rule, MAX_CYCLE_DISTANCE, MAX_PECKS, MIN_HOLE_DEPTH, MIN_PECK, PeckRetract};
 pub use drill::{Between, DepthTo, DrillOp, Drilled, HoleAt, HoleOrder, MAX_HOLES, drilling_warning};
 pub use engrave::{DEFAULT_ENGRAVE_DEPTH, EngraveOp, Engraved, MAX_ENGRAVE_PIECES, MIN_ENGRAVE_DEPTH};
-pub use face::{DEFAULT_FACE_CLEAR, DEFAULT_FACE_STEPOVER, FaceOp, FacePattern, Faced, MAX_FACE_LEVELS, MAX_FACE_PASSES};
+pub use face::{DEFAULT_FACE_CLEAR, DEFAULT_FACE_STEPOVER, FACING_TOOLS, FaceOp, FacePattern, Faced, MAX_FACE_LEVELS, MAX_FACE_PASSES};
 pub use feeds::GENERIC_MAX_RPM;
 pub use gcode_reader::{MAX_LINE_CHARS, MAX_LINES, ReadBack, ReadSettings, read as read_gcode};
 pub use heights::{HeightFrom, HeightRef, Heights};
@@ -86,6 +87,7 @@ pub use toolpath::{
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, tidied, with_inches};
+pub use warning::{About, Warning};
 
 /// Why a toolpath or a value was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

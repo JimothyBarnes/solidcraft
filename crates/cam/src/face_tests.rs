@@ -3,7 +3,9 @@ use std::f64::consts::PI;
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
+use crate::sim::Simulation;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
+use crate::warning::About;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -190,19 +192,11 @@ fn stepover_and_clearance_given_are_used_and_a_wide_tool_takes_one_pass() {
 
 #[test]
 fn what_cannot_be_faced_is_refused_with_the_reason() {
-    let drill = {
-        let mut t = mill20();
-        t.kind = ToolKind::Drill;
-        t.geometry.tip_angle = 2.0;
-        t
-    };
     let cases: Vec<(FaceOp, Tool, &str)> = vec![
-        (FaceOp::default(), drill, "does not face"),
         (FaceOp { stepover: Some(25.0), ..FaceOp::default() }, mill20(), "at most the tool's diameter"),
         (FaceOp { stepover: Some(0.0), ..FaceOp::default() }, mill20(), "stepover"),
         (FaceOp { stepover: Some(0.001), ..FaceOp::default() }, mill20(), "more than 10000 passes"),
         (FaceOp { clear: Some(-1.0), ..FaceOp::default() }, mill20(), "clearance past the stock"),
-        (FaceOp { bottom: Some(-40.0), ..FaceOp::default() }, mill20(), "past tool 4's 30 mm of flutes"),
         (FaceOp { bottom: Some(-3.0), stepdown: Some(0.001), ..FaceOp::default() }, mill20(), "more than 1000 levels"),
         (FaceOp { stepdown: Some(0.0), ..FaceOp::default() }, mill20(), "stepdown"),
         (FaceOp { top: Some(10.0), ..FaceOp::default() }, mill20(), "retract height"),
@@ -215,8 +209,6 @@ fn what_cannot_be_faced_is_refused_with_the_reason() {
         let e = faced(&op, &tool).unwrap_err().to_string();
         assert!(e.contains(expect), "{op:?}: {e:?} does not mention {expect:?}");
     }
-    // A deep face is fine once it has a stepdown its flutes can take.
-    assert_eq!(faced(&FaceOp { bottom: Some(-40.0), stepdown: Some(10.0), ..FaceOp::default() }, &mill20()).unwrap().levels.len(), 4);
     // No stock on top of the part: there is nothing to face, said so rather than an empty program.
     let e = FaceOp::default().toolpath(None, &mill20(), &placed(0.0), Some("aluminium")).unwrap_err().to_string();
     assert!(e.contains("nothing to face"), "{e}");
@@ -225,6 +217,157 @@ fn what_cannot_be_faced_is_refused_with_the_reason() {
     let plain = Tool { cutting_data: vec![], ..mill20() };
     let e = FaceOp::default().toolpath(None, &plain, &placed(1.0), Some("aluminium")).unwrap_err().to_string();
     assert!(e.contains("give the tool its speed and feed per tooth") && e.contains("rpm and feed"), "{e}");
+}
+
+/// Tool 4 as a tool of `kind`, with what its kind needs.
+fn of_kind(kind: ToolKind) -> Tool {
+    let mut t = mill20();
+    t.kind = kind;
+    let g = &mut t.geometry;
+    match kind {
+        ToolKind::BallEndMill | ToolKind::Lollipop => g.corner_radius = 10.0,
+        ToolKind::BullNoseEndMill => g.corner_radius = 2.0,
+        ToolKind::ChamferMill | ToolKind::Engraving | ToolKind::SpotDrill | ToolKind::Drill | ToolKind::Dovetail => g.tip_angle = 0.5 * PI,
+        ToolKind::Tap | ToolKind::ThreadMill => g.thread_pitch = 1.5,
+        ToolKind::FlatEndMill | ToolKind::FaceMill | ToolKind::Reamer | ToolKind::SlotCutter => {}
+    }
+    t.validate().unwrap();
+    t
+}
+
+/// What `d` warns of about `about`.
+fn warned(d: &Faced, about: About) -> Vec<&str> {
+    d.warnings.iter().filter(|warning| warning.about == about).map(|warning| warning.text.as_str()).collect()
+}
+
+#[test]
+fn any_tool_faces_as_a_flat_one_of_its_size_does_and_one_not_made_to_is_warned_of() {
+    let op = FaceOp { rpm: Some(2000.0), feed: Some(500.0), ..FaceOp::default() };
+    let flat = faced(&op, &mill20()).unwrap();
+    assert_eq!(flat.warnings, vec![]);
+    let sideways = "can break cutting sideways";
+    for (kind, name, seen) in [
+        (ToolKind::FaceMill, "", true),
+        (ToolKind::BullNoseEndMill, "", true),
+        (ToolKind::BallEndMill, "a ball end mill", true),
+        (ToolKind::ChamferMill, "a chamfer mill", true),
+        (ToolKind::Engraving, "an engraving tool", true),
+        (ToolKind::Drill, "a drill", true),
+        (ToolKind::SpotDrill, "a spot drill", true),
+        (ToolKind::Reamer, "a reamer", true),
+        (ToolKind::Tap, "a tap", false),
+        (ToolKind::ThreadMill, "a thread mill", false),
+        (ToolKind::SlotCutter, "a slot cutter", false),
+        (ToolKind::Dovetail, "a dovetail cutter", false),
+        (ToolKind::Lollipop, "a lollipop cutter", false),
+    ] {
+        let tool = of_kind(kind);
+        let d = faced(&op, &tool).unwrap();
+        // It goes nowhere that the flat one doesn't.
+        assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
+        let about = warned(&d, About::Tool);
+        assert_eq!(about.len(), usize::from(!name.is_empty()), "{kind:?}: {about:?}");
+        for text in about {
+            assert!(text.starts_with(&format!("tool 4 is {name}, not made to face: ")), "{text}");
+            assert_eq!((text.contains(sideways), text.contains("can't show")), (kind.is_axial(), !seen), "{text}");
+        }
+        // What is said of the simulation is so.
+        assert_eq!(Simulation::cuts_with(&tool).is_ok(), seen, "{kind:?}");
+    }
+    // A tap's own feed is its pitch times its speed: 1.5 mm a turn. That is said unless a feed is given.
+    let tapped = faced(&FaceOp { rpm: Some(2000.0), ..FaceOp::default() }, &of_kind(ToolKind::Tap)).unwrap();
+    assert!(close(tapped.feed, 3000.0) && warned(&tapped, About::Tool).iter().any(|text| text.contains("give the operation a feed")));
+}
+
+/// The stock of `placed(1.0)` after `d`, and the highest and the lowest of what is left of its top.
+fn simulated(d: &Faced, tool: &Tool) -> (Simulation, f64, f64) {
+    let mut sim = Simulation::new(placed(1.0).stock, 0.1, 0.01).unwrap();
+    sim.cut(1, &d.toolpath, tool).unwrap();
+    let (low, high) = sim.stock.heights.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &z| (low.min(z), high.max(z)));
+    (sim, high, low)
+}
+
+#[test]
+fn the_ridges_a_tool_leaves_between_its_passes_are_warned_of_as_high_as_they_are() {
+    let sized = |kind: ToolKind, diameter: f64, corner_radius: f64| {
+        let mut t = of_kind(kind);
+        (t.geometry.diameter, t.geometry.shank_diameter, t.geometry.corner_radius) = (diameter, diameter, corner_radius);
+        t.validate().unwrap();
+        t
+    };
+    let op = |stepover: f64| FaceOp { stepover: Some(stepover), bottom: Some(-3.0), ..FaceOp::default() };
+    // The stock is 42 wide and the passes go from a radius less a stepover past one side to as far
+    // past the other. (tool, operation, distance between passes, height of the ridges)
+    let cases = [
+        // From 23 to -23 in 6 steps, so 23 / 6 out from each: 10 - sqrt(10² - (23 / 6)²).
+        (of_kind(ToolKind::BallEndMill), op(8.0), 46.0 / 6.0, 10.0 - (100.0 - 529.0_f64 / 36.0).sqrt()),
+        // From 27 to -27 in 14, with a point that rises as fast as it widens: half the distance.
+        (of_kind(ToolKind::ChamferMill), op(4.0), 54.0 / 14.0, 27.0 / 14.0),
+        // From 17 to -17 in 4, 4.25 out, with a corner of 3 that begins 3 out: 3 - sqrt(3² - 1.25²).
+        (sized(ToolKind::BullNoseEndMill, 12.0, 3.0), op(10.0), 8.5, 3.0 - (9.0_f64 - 1.5625).sqrt()),
+        // The default stepover, 14: from 17 to -17 in 3. The point would rise 5.667 in half of that, and the cut is 1 deep.
+        (of_kind(ToolKind::ChamferMill), FaceOp::default(), 34.0 / 3.0, 1.0),
+    ];
+    for (tool, op, apart, high) in cases {
+        let d = faced(&op, &tool).unwrap();
+        let bottom = op.bottom.unwrap_or(-1.0);
+        assert!(close(d.passes[0] - d.passes[1], apart), "{:?}", d.passes);
+        let said = warned(&d, About::Passes);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(&format!("it leaves ridges up to {high:.3} mm high")), "{said:?}");
+        // In the simulation they are as high, to what a cell of 0.1 mm can tell on a slope of 1 or less, and nothing is cut below the bottom.
+        let (sim, highest, lowest) = simulated(&d, &tool);
+        assert!(highest - bottom <= high + 1e-6 && highest - bottom >= high - 0.06, "{highest} {high}");
+        assert!((-1e-9..0.06).contains(&(lowest - bottom)), "{lowest}");
+        assert_eq!((sim.rapid_hit_count, sim.body_hit_count), (0, 0));
+    }
+    // A flat end as far out as the passes meet leaves none, whatever its corner, and none is said.
+    for tool in [mill20(), of_kind(ToolKind::BullNoseEndMill), of_kind(ToolKind::Reamer)] {
+        let d = faced(&FaceOp::default(), &tool).unwrap();
+        assert_eq!(warned(&d, About::Passes), Vec::<&str>::new(), "{:?}", tool.kind);
+        let (_, highest, lowest) = simulated(&d, &tool);
+        assert_eq!((highest, lowest), (-1.0, -1.0), "{:?}", tool.kind);
+    }
+}
+
+#[test]
+fn a_level_past_the_flutes_is_warned_of_and_the_simulation_shows_the_shank_in_it() {
+    let mut short = mill20();
+    short.geometry.flute_length = 5.0;
+    let op = FaceOp { bottom: Some(-9.0), ..FaceOp::default() };
+    let d = faced(&op, &short).unwrap();
+    assert_eq!(d.levels, vec![-9.0]);
+    let said = warned(&d, About::Passes);
+    assert!(said.len() == 1 && said[0].starts_with("each level is 9 mm deep, past tool 4's 5 mm of flutes"), "{said:?}");
+    assert!(said[0].ends_with("check it in the simulation"), "{said:?}");
+    // 4 mm of stock is beside the shank, which does not cut.
+    let (sim, _, lowest) = simulated(&d, &short);
+    assert!(sim.body_hit_count > 0 && close(sim.body_hits[0].depth, 4.0) && lowest == -9.0, "{:?}", sim.body_hits);
+    // In levels of just its flutes (-5, then -10) there is nothing to say and nothing hits.
+    let d = faced(&FaceOp { bottom: Some(-10.0), stepdown: Some(5.0), ..op }, &short).unwrap();
+    assert_eq!((d.levels.as_slice(), d.warnings.len()), ([-5.0, -10.0].as_slice(), 0));
+    assert_eq!(simulated(&d, &short).0.body_hit_count, 0);
+}
+
+#[test]
+fn how_far_a_tools_end_rises_is_worked_out_for_any_numbers() {
+    // Flat to 3 and a corner of 3 from there; a point from a flat tip of 2 across; a dovetail, widest at its tip.
+    let mut bull = of_kind(ToolKind::BullNoseEndMill);
+    (bull.geometry.diameter, bull.geometry.corner_radius) = (12.0, 3.0);
+    assert!(bull.rise(3.0) == 0.0 && close(bull.rise(6.0), 3.0) && close(bull.rise(60.0), 3.0));
+    assert!(close(bull.rise(4.8), 3.0 - (9.0_f64 - 3.24).sqrt()));
+    let mut point = of_kind(ToolKind::ChamferMill);
+    point.geometry.tip_diameter = 2.0;
+    assert!(point.rise(1.0) == 0.0 && close(point.rise(4.0), 3.0) && close(point.rise(10.0), 9.0));
+    assert_eq!(of_kind(ToolKind::Dovetail).rise(9.0), 0.0);
+    for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0, 1e300] {
+        for kind in [ToolKind::BallEndMill, ToolKind::Drill] {
+            let mut odd = of_kind(kind);
+            (odd.geometry.diameter, odd.geometry.corner_radius, odd.geometry.tip_angle, odd.geometry.tip_diameter) = (v, v, v, v);
+            let _ = (odd.rise(v), odd.rise(3.0), of_kind(kind).rise(v));
+            let _ = faced(&FaceOp { rpm: Some(1000.0), feed: Some(100.0), stepover: Some(5.0), ..FaceOp::default() }, &odd);
+        }
+    }
 }
 
 #[test]

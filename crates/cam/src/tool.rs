@@ -296,6 +296,21 @@ impl Tool {
         }
     }
 
+    /// How far above its tip the tool's end is at `out` from its axis (its radius at most), mm: 0
+    /// where the end is flat. At half the distance between two passes it is how high a ridge they
+    /// leave between them.
+    pub fn rise(&self, out: f64) -> f64 {
+        let (g, radius) = (self.geometry, 0.5 * self.geometry.diameter);
+        let out = out.clamp(0.0, radius.max(0.0));
+        if g.tip_angle > 0.0 && self.kind != ToolKind::Dovetail {
+            (out - 0.5 * g.tip_diameter).max(0.0) / (0.5 * g.tip_angle).tan()
+        } else {
+            let corner = g.corner_radius.clamp(0.0, radius.max(0.0));
+            let into = (out - (radius - corner)).max(0.0);
+            corner - (corner * corner - into * into).max(0.0).sqrt()
+        }
+    }
+
     /// The numbers the tool cuts `material` with: its data for it, else its first. A tool with one
     /// set of settings has them for everything (decision 0046 of the CAM work).
     pub fn data_for(&self, material: &str) -> Option<&CuttingData> {

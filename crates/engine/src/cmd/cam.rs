@@ -1755,14 +1755,22 @@ fn of(op: &Operation, trouble: impl std::fmt::Display) -> String {
     if op.id.is_empty() { trouble.to_string() } else { format!("operation {} ({}): {trouble}", op.id, op.name) }
 }
 
-/// One operation's toolpath, the numbers its strategy worked out, and its notes.
+/// One operation's toolpath, the numbers its strategy worked out, what to check and its notes.
 struct Worked {
     toolpath: Toolpath,
     numbers: Value,
+    warnings: Vec<Warning>,
     notes: Vec<String>,
     /// How far the toolpath is meant to cut into the part as the model has it, mm: a chamfer's
     /// depth on an edge the model may leave sharp. The simulation does not call that a gouge.
     into_part: f64,
+}
+
+impl Worked {
+    /// In words, what to check and then the notes.
+    fn said(&self) -> Vec<String> {
+        self.warnings.iter().map(|warning| &warning.text).chain(&self.notes).cloned().collect()
+    }
 }
 
 /// The tool and the setup's placement a strategy works from. The placement is measured on the
@@ -1825,8 +1833,8 @@ fn work(
     placed: &mut Option<Placement>,
 ) -> Result<Worked> {
     let mut worked = worked_out(s, cmd, d, setup, op, start, placed)?;
-    if let Some(warning) = too_fast(setup, &worked.toolpath) {
-        worked.notes.insert(0, warning);
+    if let Some(text) = too_fast(setup, &worked.toolpath) {
+        worked.warnings.insert(0, Warning { about: About::Tool, text });
     }
     Ok(worked)
 }
@@ -1845,9 +1853,13 @@ fn worked_out(
     let failed = |e: solidcraft_cam::Error| bad(cmd, of(op, e));
     let material = setup.material.as_deref();
     match &op.operation {
-        OperationKind::Manual { toolpath } => {
-            Ok(Worked { toolpath: toolpath.clone(), numbers: Value::Object(Default::default()), notes: Vec::new(), into_part: 0.0 })
-        }
+        OperationKind::Manual { toolpath } => Ok(Worked {
+            toolpath: toolpath.clone(),
+            numbers: Value::Object(Default::default()),
+            warnings: Vec::new(),
+            notes: Vec::new(),
+            into_part: 0.0,
+        }),
         OperationKind::Drill { drill } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             drill.validate(tool).map_err(failed)?;
@@ -1865,7 +1877,7 @@ fn worked_out(
             let done = drill.toolpath_of(&each, start, tool, &placement, material).map_err(failed)?;
             let numbers = serde_json::json!({"rpm": done.rpm, "feed": done.feed, "bottom": done.bottom, "r": done.r, "clearance": done.clearance});
             let into_part = super::cam_drill::into_part(drill, &each, tool);
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part })
         }
         OperationKind::Face { face } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1881,7 +1893,7 @@ fn worked_out(
             let numbers = serde_json::json!({
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "levels": done.levels, "passes": done.passes, "stepover": done.stepover
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Contour { contour } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1943,7 +1955,7 @@ fn worked_out(
                 "stepdown": done.stepdown, "offset": done.offset, "passes": done.passes, "stepover": done.stepover, "round": done.round,
                 "entries": done.entries, "leads": done.leads, "tabs": done.tabs, "tab_top": done.tab_top, "along": along
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Pocket { pocket } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1975,7 +1987,7 @@ fn worked_out(
                 "finishing": done.finishing.iter().map(Vec::len).collect::<Vec<_>>(), "finish_leads": done.finish_leads,
                 "rest": done.rest.iter().map(Vec::len).collect::<Vec<_>>()
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Slot { slot } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1996,7 +2008,7 @@ fn worked_out(
                 "levels": done.levels, "stepdown": done.stepdown, "widths": done.widths, "lengths": done.lengths, "legs": done.legs,
                 "left": done.left
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Engrave { engrave } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2015,7 +2027,7 @@ fn worked_out(
                 "width": done.width, "runs": done.runs.len(), "length": done.runs.iter().sum::<f64>()
             });
             // The model has no groove: a cut this deep along the curves is the engraving.
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: done.depth })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: done.depth })
         }
         OperationKind::Thread { thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2027,7 +2039,7 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "centre_feed": done.centre_feed, "plunge_feed": done.plunge_feed, "top": done.top,
                 "bottom": done.bottom, "pitch": done.pitch, "minor": done.minor, "passes": done.passes, "turns": done.turns
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: 0.0 })
         }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2102,14 +2114,15 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "top": done.top, "z": done.z, "heights": done.heights, "width": done.width,
                 "leg": done.leg, "offset": done.offset, "round": done.round, "entries": done.entries, "leads": done.leads
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, notes: done.notes, into_part: done.leg })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: Vec::new(), notes: done.notes, into_part: done.leg })
         }
     }
 }
 
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
-    BUILTIN_MACHINES, BodyPart, Drawn, GENERIC_MILL, Machine, Placement, ToolShape, machine as manufacture_machine, measure as manufacture_measure,
+    About, BUILTIN_MACHINES, BodyPart, Drawn, GENERIC_MILL, Machine, Placement, ToolShape, Warning, machine as manufacture_machine,
+    measure as manufacture_measure,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
@@ -2160,9 +2173,9 @@ pub struct ToolChoice {
     pub fed: bool,
     /// Whether it is a drill, and not another tool that can make a hole.
     pub drills: bool,
-    /// Whether Drill may start with it by itself (a drill, a spot drill or a flat end mill); any
-    /// other is there to be picked.
-    pub starts_holes: bool,
+    /// Whether the operation's form may start with it by itself, as a tool made for the work (for
+    /// Drill a drill, a spot drill or a flat end mill); any other is there to be picked.
+    pub starts: bool,
     /// What to check before it goes straight down, when it is not made to.
     pub drilling_warning: Option<String>,
 }
@@ -2216,10 +2229,13 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             rpm: t.overrides.rpm,
             fed: !t.cutting_data.is_empty() || t.overrides.feed.is_some() || t.kind == solidcraft_cam::ToolKind::Tap,
             drills: t.kind == solidcraft_cam::ToolKind::Drill,
-            starts_holes: matches!(
-                t.kind,
-                solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill
-            ),
+            starts: match operation {
+                "face" => solidcraft_cam::FACING_TOOLS.contains(&t.kind),
+                "drill" => {
+                    matches!(t.kind, solidcraft_cam::ToolKind::Drill | solidcraft_cam::ToolKind::SpotDrill | solidcraft_cam::ToolKind::FlatEndMill)
+                }
+                _ => true,
+            },
             drilling_warning: solidcraft_cam::drilling_warning(t),
         })
         .collect()
@@ -2305,8 +2321,8 @@ pub struct OperationPreview {
     pub numbers: Value,
     /// Things worth showing beside the numbers (a capped spindle speed, a thin chip).
     pub notes: Vec<String>,
-    /// What to check where it turns or cuts faster than the setup's machine can (not in `notes`).
-    pub too_fast: Option<String>,
+    /// What to check before it is run (not in `notes`).
+    pub warnings: Vec<Warning>,
 }
 
 /// What `command` (`cam.op.face`, `cam.op.drill`, `cam.op.contour`, `cam.op.pocket` or `cam.op.chamfer`) would make from `params`,
@@ -2326,7 +2342,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
     let placement = placed.ok_or_else(|| "the setup was not placed on the model".to_string())?;
     let stats = worked.toolpath.stats().map_err(|e| e.to_string())?;
     let number = |key: &str| worked.numbers.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let too_fast = too_fast(setup, &worked.toolpath);
+    let bodies = super::cam_bodies::note(s, setup).map(|text| Warning { about: About::Setup, text });
     Ok(OperationPreview {
         placement,
         pieces: worked.toolpath.drawn(VIEW_ARC_TOLERANCE).map_err(|e| e.to_string())?,
@@ -2334,8 +2350,8 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
         feed: number("feed"),
         cut_minutes: stats.feed_minutes + stats.dwell_minutes,
         numbers: worked.numbers,
-        notes: worked.notes.into_iter().filter(|note| Some(note) != too_fast.as_ref()).chain(super::cam_bodies::note(s, setup)).collect(),
-        too_fast,
+        notes: worked.notes,
+        warnings: worked.warnings.into_iter().chain(bodies).collect(),
     })
 }
 
@@ -2628,8 +2644,8 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
         .iter()
         .find_map(|x| x.operations.iter().find(|o| o.id == p.id).map(|o| (x, o)))
         .ok_or_else(|| bad(CMD, format!("the design has no operation '{}'", p.id)))?;
-    let mut worked = work(s, CMD, &d, setup, op, None, &mut None)?;
-    worked.notes.extend(super::cam_bodies::note(s, setup));
+    let worked = work(s, CMD, &d, setup, op, None, &mut None)?;
+    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).collect();
     let stats = worked.toolpath.stats().map_err(|e| bad(CMD, e.to_string()))?;
     reply(
         CMD,
@@ -2643,7 +2659,7 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
             min: [stats.min.x, stats.min.y, stats.min.z],
             max: [stats.max.x, stats.max.y, stats.max.z],
             numbers: worked.numbers,
-            notes: worked.notes,
+            notes,
         },
     )
 }
@@ -2891,7 +2907,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
         operations.push(match listed {
             Ok((worked, stats, pieces)) => {
                 at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
-                notes.extend(worked.notes.iter().map(|note| format!("{}: {note}", op.name)));
+                notes.extend(worked.said().iter().map(|note| format!("{}: {note}", op.name)));
                 let number = |key: &str| worked.numbers.get(key).and_then(Value::as_f64);
                 solidcraft_cam::SheetOperation {
                     rpm: number("rpm"),
@@ -3097,7 +3113,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
         let start = program.as_ref().map(|all| all.moves.iter().fold(all.start, |at, m| m.end(at)));
         let worked = work(s, cmd, &d, setup, op, start, &mut placed)?;
-        notes.extend(worked.notes.into_iter().map(|n| format!("operation {} ({}): {n}", op.id, op.name)));
+        notes.extend(worked.said().into_iter().map(|n| format!("operation {} ({}): {n}", op.id, op.name)));
         let toolpath = &worked.toolpath;
         starts.push((program.as_ref().map_or(0, |all| all.moves.len()), op.name.clone()));
         match &mut program {
