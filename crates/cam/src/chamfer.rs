@@ -573,7 +573,7 @@ impl ChamferOp {
             round: rounds.iter().map(|(r, _)| r.segs.iter().map(Seg2Geom::length).sum::<f64>()).sum(),
             entries: rounds.iter().map(|(r, _)| [r.entry.x, r.entry.y]).collect(),
             leads: rounds.iter().map(|(r, _)| r.lead()).collect(),
-            warnings: Self::warnings(tool, &shape),
+            warnings: Self::warnings(tool, shape),
             notes,
         })
     }
