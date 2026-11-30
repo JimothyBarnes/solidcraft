@@ -108,6 +108,9 @@ pub struct State {
     /// The window that comes back when the open form closes: the tool library, while a form it
     /// opened (Add Tool, a tool's own) is open.
     pub(crate) resume: Option<Box<dialogs::Dialog>>,
+    /// The tab each kind of operation's form had open last, by its name (`"contour"`), until the
+    /// app is closed.
+    pub(crate) form_tabs: std::collections::BTreeMap<&'static str, dialogs::Tab>,
     /// The number of the tool Add Tool just made, for the operation's form it was opened from.
     pub(crate) made_tool: Option<u32>,
     /// A post folder other than SolidCraft's own, for Post Process to list and add to (a test's).

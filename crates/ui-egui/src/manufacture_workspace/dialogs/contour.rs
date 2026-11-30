@@ -10,6 +10,7 @@ use solidcraft_engine::cmd::{
 use solidcraft_engine::doc::display_units::{format_length, length_number};
 use solidcraft_ui_text::tr;
 
+use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
     Edited, SetupChoice, Worked, kept_operation, labels, minutes_seconds, preview_note, refusal, set_or_clear, setups, speed_and_feed, window_words,
     word,
@@ -91,6 +92,9 @@ const MOST_PASSES: u32 = 100;
 const LEAD_SHARE: f64 = 0.1;
 const TAB_WIDTH: f64 = 6.0;
 const TAB_HEIGHT: f64 = 2.0;
+
+/// Its name among the forms whose open tab is kept.
+const TAB_OF: &str = "contour";
 
 /// Contour: round the outside of the part, or round the inside of its openings.
 pub(crate) struct ContourForm {
@@ -589,8 +593,17 @@ impl ContourForm {
     }
 
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ContourForm> {
+        let mut tab = app.manufacture_workspace.form_tabs.get(TAB_OF).copied().unwrap_or_default();
+        // A height waits for its point while its tab is open.
+        if tab != Tab::Heights {
+            self.heights.let_go();
+        }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
+        // What is cut is picked while Geometry is open. With another tab open a click on the model
+        // is taken all the same and nothing is done with it: what was picked is kept, and the
+        // app selects nothing (which Delete would then delete).
+        let choosing = tab == Tab::Geometry;
         // Inside, what is picked on the model is what is cut round (decision 0030 of the CAM
         // work): a choice from the row's list forgets it, and an opening clicked is taken and
         // worked out.
@@ -598,7 +611,11 @@ impl ContourForm {
         // Round edges picked: each edge clicked names its chain, and a chain picked again is
         // taken out.
         if self.editing.is_none() && self.geometry == EDGES_PICKED && !self.heights.picking() {
-            self.take_edge(app, ctx);
+            if choosing {
+                self.take_edge(app, ctx);
+            } else {
+                picking::clicked_edge(app, ctx);
+            }
         }
         if picks {
             picking::faces_again(app);
@@ -608,8 +625,12 @@ impl ContourForm {
             self.picks.clear();
         }
         self.refresh(app);
-        if picks && self.take_picks(app, ctx) {
-            self.refresh(app);
+        if picks && choosing {
+            if self.take_picks(app, ctx) {
+                self.refresh(app);
+            }
+        } else if picks && !self.heights.picking() {
+            self.clicked.hold(app, ctx, PICKED);
         }
         let picking = picks.then(|| tr(if self.clicked.missed { "manufacture.opening_pick_missed" } else { "manufacture.opening_pick_hint" }));
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
@@ -642,14 +663,38 @@ impl ContourForm {
             app.manufacture_workspace.active_setup = Some(picked.id.clone());
             self.drawn_setup = Some(self.setup);
         }
+        // What there is to put right, said below the rows whichever tab is open, and the tabs it is in.
+        let to_pick = match self.editing {
+            Some(_) => None,
+            None if edges => self.chains.is_empty().then(|| tr("manufacture.contour_chains_missing").to_string()),
+            // Why no openings could be looked for, or that the part has none.
+            None if inside && choice_labels.is_empty() => {
+                Some(self.found.trouble().filter(|why| !why.is_empty()).unwrap_or(tr("manufacture.contour_no_openings")).to_string())
+            }
+            None => None,
+        };
+        let fast = self.worked.get().and_then(|(_, preview)| preview.too_fast.clone());
+        // Nothing holds a part that is cut round all the way down without tabs. Down to a
+        // shoulder's floor the part stands where it was.
+        let tabbed = !inside && !along && self.passes <= 1;
         // By the lowest level worked out: a bottom height is cut to in place of `bottom`.
         let lowest = self.lowest().unwrap_or(self.bottom);
         let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| lowest <= placement.model.min.z + 1e-6);
+        let loose = !inside && !along && all_the_way && !(tabbed && self.tabs > 0);
+        // Round the outside, or round edges picked, nothing found is cut.
+        let changed = inside && !edges && self.found.changed;
+        let mut tabs =
+            vec![(Tab::Tool, fast.is_some()), (Tab::Geometry, to_pick.is_some() || loose || changed), (Tab::Heights, false), (Tab::Passes, false)];
+        // Along an open chain there are no arcs in and out, and nothing else in Linking.
+        if !along {
+            tabs.push((Tab::Linking, false));
+        }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_contour");
         let mut new_tool = false;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_contour"), "cam_contour", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
@@ -661,169 +706,185 @@ impl ContourForm {
                     }
                     return;
                 }
-                // An operation stays in its setup: the row is a choice only for a new one.
-                match (&self.editing, setup_labels.first()) {
-                    (Some(_), Some(label)) => {
-                        ui_kit::value_row(ui, tr("manufacture.field_setup"), label);
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    Tab::Tool => {
+                        let tool = self.tool;
+                        helped(ui, "manufacture.help_tool", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_contour_tool", &mut self.tool, &tool_labels)
+                        });
+                        new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
+                        self.picked_tool |= self.tool != tool;
+                        let flutes = Some(super::flutes(&self.tools, self.tool));
+                        let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
+                        self.typed_rpm |= rpm;
+                        self.typed_feed |= feed;
                     }
-                    _ => {
-                        ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_contour_setup", &mut self.setup, &setup_labels);
-                    }
-                }
-                // What it goes round: found on the model, or chains of edges picked on it.
-                match &kept_openings {
-                    Some(_) => {
-                        ui_kit::value_row(ui, tr("manufacture.contour_geometry"), geometries.get(geometry).copied().unwrap_or_default());
-                    }
-                    None => {
-                        ui_kit::choice_row(ui, tr("manufacture.contour_geometry"), "manufacture_contour_geometry", &mut self.geometry, &geometries);
-                    }
-                }
-                // Its side, and inside, its openings: a contour being changed stays on both.
-                match &kept_openings {
-                    Some(kept) => {
+                    Tab::Geometry => {
+                        // An operation stays in its setup: the row is a choice only for a new one.
+                        match (&self.editing, setup_labels.first()) {
+                            (Some(_), Some(label)) => {
+                                helped(ui, "manufacture.help_setup", |ui| ui_kit::value_row(ui, tr("manufacture.field_setup"), label));
+                            }
+                            _ => {
+                                helped(ui, "manufacture.help_setup", |ui| {
+                                    ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_contour_setup", &mut self.setup, &setup_labels)
+                                });
+                            }
+                        }
+                        // What it goes round: found on the model, or chains of edges picked on it.
+                        // A contour being changed stays on it, on its side and on its openings.
+                        helped(ui, "manufacture.help_contour_geometry", |ui| match &kept_openings {
+                            Some(_) => {
+                                ui_kit::value_row(ui, tr("manufacture.contour_geometry"), geometries.get(geometry).copied().unwrap_or_default())
+                            }
+                            None => {
+                                let label = tr("manufacture.contour_geometry");
+                                ui_kit::choice_row(ui, label, "manufacture_contour_geometry", &mut self.geometry, &geometries)
+                            }
+                        });
                         if !along {
-                            ui_kit::value_row(ui, tr("manufacture.contour_side"), sides.get(self.side).copied().unwrap_or_default());
+                            helped(ui, "manufacture.help_contour_side", |ui| match &kept_openings {
+                                Some(_) => ui_kit::value_row(ui, tr("manufacture.contour_side"), sides.get(self.side).copied().unwrap_or_default()),
+                                None => ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides),
+                            });
                         }
-                        if edges {
-                            let count = self.editing.as_ref().and_then(|e| e.base["edges"].as_array().map(Vec::len)).unwrap_or(0).to_string();
-                            ui_kit::value_row(
-                                ui,
-                                tr("manufacture.contour_chains"),
-                                &solidcraft_ui_text::format("manufacture.pocket_kept", &[("count", &count)]),
-                            );
-                        } else if inside {
-                            ui_kit::value_row(ui, tr("manufacture.contour_opening"), kept);
-                        }
-                    }
-                    None if edges => {
-                        if !along {
-                            ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides);
-                        }
-                        ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said);
-                        ui_kit::text(ui, tr("manufacture.contour_chains_hint"), ui_kit::Text::Note("manufacture_contour_chains_hint"));
-                        if self.chains.iter().any(|(_, chain)| !chain.closed) {
-                            ui_kit::text(ui, tr("manufacture.contour_open_chains_note"), ui_kit::Text::Note("manufacture_contour_open_chains_note"));
-                        }
-                        if let Some(why) = &self.chain_trouble {
-                            ui_kit::text(ui, why, ui_kit::Text::Note("manufacture_contour_chain_trouble"));
-                        }
-                    }
-                    None => {
-                        ui_kit::choice_row(ui, tr("manufacture.contour_side"), "manufacture_contour_side", &mut self.side, &sides);
-                        if inside && choice_labels.is_empty() {
-                            // Why no openings could be looked for, or that the part has none.
-                            match self.found.trouble().filter(|why| !why.is_empty()) {
-                                Some(why) => refusal(ui, Some(why)),
-                                None => {
-                                    ui_kit::text(ui, tr("manufacture.contour_no_openings"), ui_kit::Text::Note("manufacture_contour_no_openings"));
+                        match &kept_openings {
+                            Some(_) if edges => {
+                                let count = self.editing.as_ref().and_then(|e| e.base["edges"].as_array().map(Vec::len)).unwrap_or(0).to_string();
+                                let kept = solidcraft_ui_text::format("manufacture.pocket_kept", &[("count", &count)]);
+                                ui_kit::value_row(ui, tr("manufacture.contour_chains"), &kept);
+                            }
+                            Some(kept) if inside => {
+                                ui_kit::value_row(ui, tr("manufacture.contour_opening"), kept);
+                            }
+                            None if edges => {
+                                helped(ui, "manufacture.help_contour_chains", |ui| {
+                                    ui_kit::value_row(ui, tr("manufacture.contour_chains"), &chains_said)
+                                });
+                                said(ui, tr("manufacture.contour_chains_hint"));
+                                if let Some(why) = &self.chain_trouble {
+                                    let why = super::in_units(ui, why);
+                                    ui_kit::status_line(ui, &why, ui_kit::StatusTone::Warning);
                                 }
                             }
-                            return;
-                        }
-                        if inside {
-                            ui_kit::choice_row(
-                                ui,
-                                tr("manufacture.contour_opening"),
-                                "manufacture_contour_opening",
-                                &mut self.opening,
-                                &choice_labels,
-                            );
-                            if let Some(picking) = picking {
-                                ui_kit::text(ui, picking, ui_kit::Text::Note("manufacture_contour_pick"));
+                            None if inside && !choice_labels.is_empty() => {
+                                helped(ui, "manufacture.help_contour_opening", |ui| {
+                                    let label = tr("manufacture.contour_opening");
+                                    ui_kit::choice_row(ui, label, "manufacture_contour_opening", &mut self.opening, &choice_labels)
+                                });
+                                if let Some(picking) = picking {
+                                    said(ui, picking);
+                                }
                             }
+                            _ => {}
+                        }
+                        // Tabs hold a part cut round its outside in one pass: there are none inside, and
+                        // none with passes, which cut away the stock a tab would hold on to.
+                        if tabbed {
+                            helped(ui, "manufacture.help_contour_tabs", |ui| {
+                                ui_kit::row(ui, tr("manufacture.contour_tabs"), |ui| ui_kit::whole_number_field(ui, &mut self.tabs, 0..=1000, ""))
+                            });
+                        }
+                        if self.tabs > 0 && tabbed {
+                            self.typed_tab_width |= helped(ui, "manufacture.help_contour_tab_width", |ui| {
+                                let label = tr("manufacture.contour_tab_width");
+                                ui_kit::row(ui, label, |ui| ui_kit::length_field(ui, &mut self.tab_width, units, decimals))
+                            })
+                            .changed();
+                            self.typed_tab_height |= helped(ui, "manufacture.help_contour_tab_height", |ui| {
+                                let label = tr("manufacture.contour_tab_height");
+                                ui_kit::row(ui, label, |ui| ui_kit::length_field(ui, &mut self.tab_height, units, decimals))
+                            })
+                            .changed();
+                            said(ui, tr("manufacture.contour_tabs_note"));
+                        }
+                        if along || (edges && self.chains.iter().any(|(_, chain)| !chain.closed)) {
+                            said(ui, tr("manufacture.contour_open_chains_note"));
+                        } else if inside {
+                            said(ui, tr("manufacture.contour_inside_note"));
+                        } else {
+                            said(ui, tr("manufacture.contour_note"));
                         }
                     }
-                }
-                let tool = self.tool;
-                ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_contour_tool", &mut self.tool, &tool_labels);
-                new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
-                self.picked_tool |= self.tool != tool;
-                ui_kit::choice_row(ui, tr("manufacture.contour_direction"), "manufacture_contour_direction", &mut self.direction, &directions);
-                if ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals)).changed() {
-                    self.typed_bottom = true;
-                }
-                if ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals)).changed() {
-                    self.typed_stepdown = true;
-                }
-                ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals));
-                if !along && ui_kit::row(ui, tr("manufacture.contour_lead"), |ui| ui_kit::length_field(ui, &mut self.lead, units, decimals)).changed()
-                {
-                    self.typed_lead = true;
-                }
-                // Passes sideways, from the outside in to the wall: the outside's.
-                if !inside {
-                    ui_kit::row(ui, tr("manufacture.contour_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=MOST_PASSES, ""));
-                    if self.passes > 1
-                        && ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
-                            .changed()
-                    {
-                        self.typed_stepover = true;
+                    Tab::Heights => {
+                        if self.heights.replaces_bottom() {
+                            said(ui, tr("manufacture.contour_bottom_replaced"));
+                        } else {
+                            self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
+                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
+                            })
+                            .changed();
+                        }
+                        self.heights.rows(ui, units, decimals);
                     }
-                }
-                // Tabs hold a part cut round its outside in one pass: there are none inside, and
-                // none with passes, which cut away the stock a tab would hold on to.
-                let tabbed = !inside && !along && self.passes <= 1;
-                if tabbed {
-                    ui_kit::row(ui, tr("manufacture.contour_tabs"), |ui| ui_kit::whole_number_field(ui, &mut self.tabs, 0..=1000, ""));
-                }
-                if self.tabs > 0 && tabbed {
-                    if ui_kit::row(ui, tr("manufacture.contour_tab_width"), |ui| ui_kit::length_field(ui, &mut self.tab_width, units, decimals))
-                        .changed()
-                    {
-                        self.typed_tab_width = true;
+                    Tab::Passes => {
+                        helped(ui, "manufacture.help_direction", |ui| {
+                            let label = tr("manufacture.contour_direction");
+                            ui_kit::choice_row(ui, label, "manufacture_contour_direction", &mut self.direction, &directions)
+                        });
+                        self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
+                            ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
+                        })
+                        .changed();
+                        helped(ui, "manufacture.help_contour_leave", |ui| {
+                            ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals))
+                        });
+                        // Passes sideways, from the outside in to the wall: the outside's.
+                        if !inside {
+                            helped(ui, "manufacture.help_contour_passes", |ui| {
+                                let label = tr("manufacture.contour_passes");
+                                ui_kit::row(ui, label, |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=MOST_PASSES, ""))
+                            });
+                        }
+                        if !inside && self.passes > 1 {
+                            self.typed_stepover |= helped(ui, "manufacture.help_contour_stepover", |ui| {
+                                ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
+                            })
+                            .changed();
+                            said(ui, tr("manufacture.contour_passes_note"));
+                        }
                     }
-                    if ui_kit::row(ui, tr("manufacture.contour_tab_height"), |ui| ui_kit::length_field(ui, &mut self.tab_height, units, decimals))
-                        .changed()
-                    {
-                        self.typed_tab_height = true;
+                    Tab::Linking => {
+                        self.typed_lead |= helped(ui, "manufacture.help_contour_lead", |ui| {
+                            ui_kit::row(ui, tr("manufacture.contour_lead"), |ui| ui_kit::length_field(ui, &mut self.lead, units, decimals))
+                        })
+                        .changed();
                     }
-                }
-                self.heights.show(ui, units, decimals);
-                let (rpm, feed) =
-                    speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), Some(super::flutes(&self.tools, self.tool)), units);
-                self.typed_rpm |= rpm;
-                self.typed_feed |= feed;
-                super::too_fast(ui, &self.worked);
-                if let Some(levels) = &levels {
-                    ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
-                }
-                if let Some(time) = &time {
-                    ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                }
-                for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
-                    let note = super::in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_contour_engine_note"));
-                }
-                if along {
-                    // Said under the chains picked; a contour being changed shows none.
-                    if self.editing.is_some() {
-                        ui_kit::text(ui, tr("manufacture.contour_open_chains_note"), ui_kit::Text::Note("manufacture_contour_note"));
+                });
+                form_tabs::below(ui, |ui| {
+                    if let Some(what) = &to_pick {
+                        let what = super::in_units(ui, what);
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
                     }
-                } else if inside {
-                    ui_kit::text(ui, tr("manufacture.contour_inside_note"), ui_kit::Text::Note("manufacture_contour_note"));
-                } else {
-                    ui_kit::text(ui, tr("manufacture.contour_note"), ui_kit::Text::Note("manufacture_contour_note"));
-                    if self.passes > 1 {
-                        ui_kit::text(ui, tr("manufacture.contour_passes_note"), ui_kit::Text::Note("manufacture_contour_passes_note"));
+                    if let Some(what) = &fast {
+                        form_tabs::to_do(ui, &mut tab, Tab::Tool, what);
                     }
-                    // What holds a part that is cut all the way down: its tabs, or a word that
-                    // nothing does. Down to a shoulder's floor the part stands where it was.
-                    if self.tabs > 0 && self.passes <= 1 {
-                        ui_kit::text(ui, tr("manufacture.contour_tabs_note"), ui_kit::Text::Note("manufacture_contour_loose"));
-                    } else if all_the_way {
-                        ui_kit::text(ui, tr("manufacture.contour_loose"), ui_kit::Text::Note("manufacture_contour_loose"));
+                    if loose {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.contour_loose"));
                     }
-                }
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_contour_preview_note"));
-                }
-                // Round the outside, or round edges picked, nothing found is cut.
-                if inside && !edges {
-                    super::found_changed(ui, &self.found);
-                }
-                refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
+                    }
+                    for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
+                        // Said above, as something to put right.
+                        if fast.as_deref() != Some(note.as_str()) {
+                            let note = super::in_units(ui, note);
+                            said(ui, &note);
+                        }
+                    }
+                    if let Some(levels) = &levels {
+                        ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
+                    }
+                    if let Some(time) = &time {
+                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
+                    }
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_contour_preview_note"));
+                    }
+                    refusal(ui, self.error.as_deref().or(self.worked.trouble()));
+                });
             });
+        app.manufacture_workspace.form_tabs.insert(TAB_OF, tab);
         if new_tool {
             let kind = "flat_end_mill";
             super::new_tool_for(app, super::Dialog::Contour(self), kind);

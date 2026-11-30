@@ -284,6 +284,19 @@ impl<K: Clone + PartialEq> Picks<K> {
         }
     }
 
+    /// Goes on as [`Picks::take`] does and takes nothing, while another of the form's tabs is
+    /// open: a click on the model goes to the picking, where it is put back as it was, and not to
+    /// the app's own selection. What is picked stays picked, and lit.
+    pub(crate) fn hold(&mut self, app: &mut SolveApp, ctx: &egui::Context, label: &'static str) {
+        self.wake(app, ctx);
+        if self.awake {
+            start(app, label);
+        }
+        if let Some(shown) = shown(app) {
+            *shown = self.faces.iter().map(|(sel, _)| sel.clone()).collect();
+        }
+    }
+
     /// Forgets the picks: the form's own row was used to choose.
     pub(crate) fn forget(&mut self, app: &mut SolveApp) {
         if let Some(shown) = shown(app) {
