@@ -18,6 +18,7 @@ fn close(a: f64, b: f64) -> bool {
 /// tooth. Its speed is 100 000 / (10 π) rev/min, its feed 0.1 x 2 a revolution.
 fn drill10() -> Tool {
     Tool {
+        id: None,
         number: 3,
         name: "10 mm drill".into(),
         kind: ToolKind::Drill,

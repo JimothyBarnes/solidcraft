@@ -26,6 +26,7 @@ fn line(a: (f64, f64), b: (f64, f64)) -> Seg2 {
 /// flutes, and data for aluminium (150 m/min, 0.02 mm a tooth, plunging at half).
 fn engraver() -> Tool {
     Tool {
+        id: None,
         number: 7,
         name: "6 mm 90 degree engraver".into(),
         kind: ToolKind::Engraving,

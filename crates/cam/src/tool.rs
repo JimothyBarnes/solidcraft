@@ -128,6 +128,10 @@ pub struct Overrides {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
+    /// Its own id, where its number is or has been shared in its design, which gives it
+    /// ([`crate::ManufactureData::add_tool`]): none in a library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
     /// The tool number (pocket) on the machine.
     pub number: u32,
     pub name: String,

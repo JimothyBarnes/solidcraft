@@ -25,6 +25,7 @@ fn close(a: f64, b: f64) -> bool {
 /// for aluminium: 100 m/min and 0.05 mm a tooth, plunging at half.
 fn chamfer10() -> Tool {
     Tool {
+        id: None,
         number: 7,
         name: "10 mm 90 degree chamfer mill".into(),
         kind: ToolKind::ChamferMill,

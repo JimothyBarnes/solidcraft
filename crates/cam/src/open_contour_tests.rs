@@ -24,6 +24,7 @@ fn near(a: f64, b: f64) -> bool {
 /// Tool 4: a 20 mm, 4-flute flat end mill with 30 mm of flutes and data for aluminium.
 fn mill20() -> Tool {
     Tool {
+        id: None,
         number: 4,
         name: "20 mm flat end mill".into(),
         kind: ToolKind::FlatEndMill,

@@ -9,6 +9,7 @@ fn close(a: f64, b: f64, tol: f64) -> bool {
 /// A 6 mm, 3-flute carbide flat end mill with data for aluminium: 200 m/min, 0.04 mm/tooth.
 fn flat6() -> Tool {
     Tool {
+        id: None,
         number: 1,
         name: "6 mm flat end mill".into(),
         kind: ToolKind::FlatEndMill,

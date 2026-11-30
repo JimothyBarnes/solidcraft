@@ -25,6 +25,7 @@ fn close(a: f64, b: f64) -> bool {
 /// (150 m/min, 0.05 mm a tooth, plunging and ramping at half): 0.15 mm a revolution.
 fn mill(diameter: f64) -> Tool {
     Tool {
+        id: None,
         number: 2,
         name: format!("{diameter} mm flat end mill"),
         kind: ToolKind::FlatEndMill,
