@@ -689,6 +689,145 @@ fn the_sheet_says_the_length_offset_the_program_calls() {
     assert_eq!(warned(&sheet["notes"]), 1, "{}", sheet["notes"]);
 }
 
+/// The plate of 100 x 80 x 20 and, 10 beside it, a block 40 high (a vise's jaw, say): faced and
+/// cut round in setup-1 with an end mill whose flutes reach past both.
+fn plate_and_jaw() -> Session {
+    let mut s = plate();
+    run(&mut s, "solid.box", json!({"length": 20, "width": 80, "height": 40, "corner": [110, 0, 0], "operation": "new", "body_name": "Jaw"}));
+    let mut long = mill10();
+    (long["number"], long["geometry"]["flute_length"], long["geometry"]["overall_length"]) = (json!(3), json!(50.0), json!(100.0));
+    long["holder"]["stick_out"] = json!(60.0);
+    run(&mut s, "cam.tool.create", json!({"tool": long}));
+    run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 3, "face": {"rpm": 5000, "feed": 500}}));
+    run(&mut s, "cam.op.contour", json!({"setup": "setup-1", "tool": 3, "contour": {"rpm": 5000, "feed": 500}}));
+    s
+}
+
+/// Where the zero of setup-1 is in the model, its bodies and its posted program.
+fn zero_and_program(s: &mut Session) -> (Value, Value, String) {
+    let m = run(s, "cam.setup.measure", json!({"id": "setup-1"}));
+    let text = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["text"].as_str().unwrap().to_string();
+    (m["placement"]["origin"].clone(), m["bodies"].clone(), text)
+}
+
+fn show(s: &mut Session, body: &str, visible: bool) {
+    run(s, "browser.visibility", json!({"items": [body], "visible": visible}));
+}
+
+#[test]
+fn a_setup_that_lists_its_bodies_is_the_same_whatever_is_shown() {
+    // Decision 0055. With 1 mm of stock on the sides and the top, the zero is over the middle.
+    let mut s = plate_and_jaw();
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "model_bodies": ["Plate"]}));
+    let was = zero_and_program(&mut s);
+    assert!(near(&was.0, [50.0, 40.0, 21.0]) && was.1 == json!(["Plate"]), "{was:?}");
+    for (body, visible) in [("Jaw", false), ("Jaw", true), ("Plate", false), ("Plate", true)] {
+        show(&mut s, body, visible);
+        assert_eq!(zero_and_program(&mut s), was, "{body} shown: {visible}");
+    }
+}
+
+#[test]
+fn a_setup_that_lists_no_bodies_says_which_it_machines_once_in_each_place() {
+    let mut s = plate_and_jaw();
+    // How often each place says it: the toolpaths, a form's preview, the simulation, the sheet
+    // and the post.
+    let said = |s: &mut Session, shown: &str| -> Vec<(String, usize)> {
+        let warning = format!("machines every body that is shown ({shown})");
+        let count = |v: &Value| v.to_string().matches(&warning).count();
+        let mut all = Vec::new();
+        for op in ["op-1", "op-2"] {
+            all.push((op.to_string(), count(&run(s, "cam.op.toolpath", json!({"id": op}))["notes"])));
+        }
+        let face = json!({"setup": "setup-1", "tool": 3, "face": {"rpm": 5000, "feed": 500}});
+        all.push(("preview".into(), count(&json!(crate::cmd::manufacture_preview(s, "cam.op.face", &face).unwrap().notes))));
+        all.push(("simulation".into(), count(&run(s, "cam.simulate", json!({"setup": "setup-1"}))["notes"])));
+        all.push(("sheet".into(), count(&run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"])));
+        all.push(("post".into(), count(&run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["notes"])));
+        all
+    };
+    let times = |n: usize| -> Vec<(String, usize)> {
+        ["op-1", "op-2", "preview", "simulation", "sheet", "post"].iter().map(|place| (place.to_string(), n)).collect()
+    };
+    // Both are machined, as before: X from -1 to 131, the top at 41, and all the way down.
+    let (zero, bodies, text) = zero_and_program(&mut s);
+    assert!(near(&zero, [65.0, 40.0, 41.0]) && bodies == json!(["Plate", "Jaw"]), "{zero} {bodies}");
+    assert!(text.contains("Z-41."), "{text}");
+    assert_eq!(said(&mut s, "Plate, Jaw"), times(1));
+    // With the jaw hidden it is another setup and another program, and that is still said.
+    show(&mut s, "Jaw", false);
+    let (zero, bodies, text) = zero_and_program(&mut s);
+    assert!(near(&zero, [50.0, 40.0, 21.0]) && bodies == json!(["Plate"]), "{zero} {bodies}");
+    assert!(text.contains("Z-21.") && !text.contains("Z-41."), "{text}");
+    assert_eq!(said(&mut s, "Plate"), times(1));
+    // There is nothing to say of a setup that lists its bodies, nor in a design of one body.
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "model_bodies": ["Plate"]}));
+    assert_eq!(said(&mut s, "Plate"), times(0));
+    let mut s = plate();
+    run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 2, "face": {"rpm": 5000, "feed": 500}}));
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
+    assert!(!posted["notes"].to_string().contains("every body"), "{posted}");
+}
+
+#[test]
+fn a_renamed_body_stays_in_its_setups_through_undo_and_redo() {
+    let mut s = plate_and_jaw();
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "model_bodies": ["Plate"], "fixture_bodies": ["Jaw"]}));
+    run(&mut s, "cam.setup.create", json!({"model_bodies": ["Jaw", "Plate"]}));
+    let lists = |s: &mut Session| {
+        let setups = run(s, "cam.data", json!({}))["data"]["setups"].clone();
+        json!([setups[0]["model_bodies"], setups[0]["fixture_bodies"], setups[1]["model_bodies"]])
+    };
+    let names = |s: &Session| s.model.state().bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    let (zero, _, program) = zero_and_program(&mut s);
+    let before = lists(&mut s);
+    assert_eq!(before, json!([["Plate"], ["Jaw"], ["Jaw", "Plate"]]));
+
+    // One body: each list that has it has its new name, and the setup is where it was.
+    run(&mut s, "body.rename", json!({"body": "Plate", "name": "Part"}));
+    let after = json!([["Part"], ["Jaw"], ["Jaw", "Part"]]);
+    assert_eq!((lists(&mut s), names(&s)), (after.clone(), vec!["Part".to_string(), "Jaw".to_string()]));
+    let now = zero_and_program(&mut s);
+    assert_eq!((now.0, now.2), (zero.clone(), program.clone()));
+    // One undo puts back the body's name and the lists', and one redo does both again.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!((lists(&mut s), names(&s)), (before.clone(), vec!["Plate".to_string(), "Jaw".to_string()]));
+    assert_eq!(zero_and_program(&mut s).0, zero);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!((lists(&mut s), names(&s)), (after, vec!["Part".to_string(), "Jaw".to_string()]));
+    run(&mut s, "edit.undo", json!({}));
+
+    // A body that is hidden and locked is both under its new name.
+    show(&mut s, "Jaw", false);
+    s.visibility.locked_bodies.push("Jaw".into());
+    run(&mut s, "body.rename", json!({"body": "Jaw", "name": "Vise"}));
+    assert_eq!(lists(&mut s), json!([["Plate"], ["Vise"], ["Vise", "Plate"]]));
+    assert!(!s.body_visible("Vise") && s.body_visible("Plate"));
+    assert_eq!(s.visibility.locked_bodies, vec!["Vise".to_string()]);
+
+    // Several in one step, and back in one.
+    run(&mut s, "body.rename", json!({"bodies": ["Plate", "Vise"], "name": "Thing"}));
+    assert_eq!(lists(&mut s), json!([["Thing"], ["Thing (2)"], ["Thing (2)", "Thing"]]));
+    assert_eq!(names(&s), vec!["Thing".to_string(), "Thing (2)".to_string()]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(lists(&mut s), json!([["Plate"], ["Vise"], ["Vise", "Plate"]]));
+    assert_eq!(zero_and_program(&mut s).0, zero);
+}
+
+#[test]
+fn a_body_is_renamed_where_there_is_no_manufacture_data_or_none_that_can_be_read() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "body.rename", json!({"body": "Block", "name": "Part"}));
+    assert!(s.doc.plugin_data.is_empty(), "none is made");
+    // Data of a later version, say: the body is renamed and the data is left as it is.
+    let unread: &[u8] = b"not to be read";
+    s.doc_mut().plugin_data.insert("solidcraft-cam/data.json".into(), unread.into());
+    let kept = s.doc.plugin_data.clone();
+    run(&mut s, "body.rename", json!({"body": "Part", "name": "Block"}));
+    assert_eq!((s.model.state().bodies[0].name.as_str(), s.doc.plugin_data == kept), ("Block", true));
+}
+
 #[test]
 fn commands_that_measure_the_model_bring_it_up_to_date_first() {
     // A setup is placed on the bodies' exact boxes, so measuring it, working out a toolpath and

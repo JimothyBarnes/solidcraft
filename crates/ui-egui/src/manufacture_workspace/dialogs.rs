@@ -17,9 +17,9 @@ use std::hash::{Hash, Hasher};
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
     CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
-    OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, Simulated, ToolAt, ToolChoice, manufacture_click_origin,
-    manufacture_data, manufacture_hole_at, manufacture_hole_depth, manufacture_holes, manufacture_library, manufacture_measure,
-    manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview, manufacture_program,
+    OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, SetupBody, Simulated, ToolAt, ToolChoice, manufacture_bodies,
+    manufacture_click_origin, manufacture_data, manufacture_hole_at, manufacture_hole_depth, manufacture_holes, manufacture_library,
+    manufacture_measure, manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview, manufacture_program,
     manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number, unit_scale};
@@ -497,7 +497,17 @@ fn in_units(ui: &egui::Ui, said: &str) -> String {
 
 /// What a form's parameters would make, worked out again when they or the design change.
 struct Worked<T> {
+    /// What it was last worked out for.
     key: Option<u64>,
+    /// The design and the parameters of that, without the design's revision.
+    asked: Option<u64>,
+    /// [`Worked::get`]'s number: the key it last came out different for.
+    number: u64,
+    /// [`Worked::find`]'s list as it last was, while there is none (the bodies are hidden, say).
+    last: Option<T>,
+    /// Whether that list changed with nothing else asked for: what is picked in it may be
+    /// something else now.
+    changed: bool,
     result: Result<T, String>,
     /// The number of the tool it was last worked out with, for an operation's form.
     tool: Option<u64>,
@@ -505,21 +515,17 @@ struct Worked<T> {
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, result: Err(String::new()), tool: None }
+        Worked { key: None, asked: None, number: 0, last: None, changed: false, result: Err(String::new()), tool: None }
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
     /// it did.
     fn refresh(&mut self, app: &SolveApp, params: &Value, make: impl FnOnce() -> Result<T, String>) -> bool {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        app.session.uid.hash(&mut h);
-        app.session.revision.hash(&mut h);
-        params.to_string().hash(&mut h);
-        let key = h.finish();
+        let (asked, key) = Self::keys(app, params);
         if self.key == Some(key) {
             return false;
         }
-        self.key = Some(key);
+        (self.key, self.asked, self.number) = (Some(key), Some(asked), key);
         self.result = make();
         if self.result.is_ok() {
             self.tool = params.get("tool").and_then(Value::as_u64);
@@ -527,13 +533,67 @@ impl<T> Worked<T> {
         true
     }
 
+    /// [`Worked::refresh`] for a list of things found on the model, which what is picked in a form
+    /// are places in. The design's revision also goes up when only the selection or what is shown
+    /// changes (`Session::refresh_display`): the same list, found for the same design and
+    /// parameters, is the list there was, also when for a while there was none. Its number stays,
+    /// and so does what is picked in it. Whether there is another list.
+    fn find(&mut self, app: &SolveApp, params: &Value, make: impl FnOnce() -> Result<T, String>) -> bool
+    where
+        T: PartialEq,
+    {
+        let (asked, key) = Self::keys(app, params);
+        if self.key == Some(key) {
+            return false;
+        }
+        self.key = Some(key);
+        let found = make();
+        if self.asked != Some(asked) {
+            (self.asked, self.number, self.last, self.changed) = (Some(asked), key, None, false);
+            self.result = found;
+            return true;
+        }
+        let before = std::mem::replace(&mut self.result, found).ok().or_else(|| self.last.take());
+        match &self.result {
+            Err(_) => {
+                self.last = before;
+                false
+            }
+            Ok(list) if before.as_ref() == Some(list) => false,
+            Ok(_) => {
+                self.changed |= before.is_some();
+                self.number = key;
+                true
+            }
+        }
+    }
+
+    /// `params` of the open design as a number, and with the design's revision as another.
+    fn keys(app: &SolveApp, params: &Value) -> (u64, u64) {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.session.uid.hash(&mut h);
+        params.to_string().hash(&mut h);
+        let asked = h.finish();
+        app.session.revision.hash(&mut h);
+        (asked, h.finish())
+    }
+
     /// What was worked out, with a number that changes when it does.
     fn get(&self) -> Option<(u64, &T)> {
-        Some((self.key?, self.result.as_ref().ok()?))
+        self.key?;
+        Some((self.number, self.result.as_ref().ok()?))
     }
 
     fn trouble(&self) -> Option<&str> {
         self.result.as_ref().err().map(String::as_str)
+    }
+}
+
+/// Says that what is `found` on the model changed under the open form, which may have let go of
+/// what was picked, or have something else picked in its place.
+fn found_changed<T>(ui: &mut egui::Ui, found: &Worked<T>) {
+    if found.changed {
+        ui_kit::status_line(ui, tr("manufacture.found_changed"), ui_kit::StatusTone::Warning);
     }
 }
 
@@ -1148,6 +1208,15 @@ pub(crate) struct SetupForm {
     pub work_offset: usize,
     /// The name the command gives the setup when none is typed.
     usual_name: String,
+    /// The design's bodies, each with whether the setup machines it; also a body the setup lists
+    /// that is gone from the design.
+    pub bodies: Vec<(SetupBody, bool)>,
+    /// Whether the setup keeps the bodies ticked, by their names: a new one does. One that lists
+    /// none machines every body that is shown, until a body is ticked or unticked or it is told
+    /// to keep the ones it has (decision 0055 of the CAM work).
+    pub list_bodies: bool,
+    /// The design's bodies as they were found.
+    found: Worked<Vec<SetupBody>>,
     /// Where the setup would sit on the model.
     placed: Worked<Placement>,
     /// The setup being changed, when the form changes one.
@@ -1205,7 +1274,7 @@ impl SetupForm {
         let data = manufacture_data(&app.session.doc).unwrap_or_default();
         let inch = imperial(&super::units(app));
         let over = if inch { 1.016 } else { 1.0 };
-        SetupForm {
+        let mut form = SetupForm {
             name: String::new(),
             side: over,
             top: over,
@@ -1220,10 +1289,15 @@ impl SetupForm {
             not_taken: None,
             work_offset: 0,
             usual_name: format!("Setup {}", data.setups.len() + 1),
+            bodies: Vec::new(),
+            list_bodies: true,
+            found: Worked::new(),
             placed: Worked::new(),
             editing: None,
             error: None,
-        }
+        };
+        form.find_bodies(app);
+        form
     }
 
     /// The form for changing the setup `id`; why not, when the design has no such setup or its
@@ -1248,7 +1322,7 @@ impl SetupForm {
         };
         let shown = base["stock"]["kind"] == "relative_box" && even && base["wcs"]["orientation"]["kind"] == "model";
         let Some(origin) = origin.filter(|_| shown) else { return Err(other()) };
-        Ok(SetupForm {
+        let mut form = SetupForm {
             name: setup.name.clone(),
             side,
             top,
@@ -1262,14 +1336,53 @@ impl SetupForm {
             not_taken: None,
             work_offset: usize::from(setup.work_offset.clamp(1, 6)) - 1,
             usual_name: setup.name.clone(),
+            bodies: setup.model_bodies.iter().map(|name| (SetupBody { name: name.clone(), shown: false }, true)).collect(),
+            list_bodies: !setup.model_bodies.is_empty(),
+            found: Worked::new(),
             placed: Worked::new(),
             editing: Some(Edited { id: json!(id), title: setup.name.clone(), base: Value::Null }),
             error: None,
-        })
+        };
+        form.find_bodies(app);
+        Ok(form)
     }
 
-    /// The `cam.setup.create` parameters, or `cam.setup.edit`'s for the setup being changed (its
-    /// bodies are not given, so they stay as they are).
+    /// Brings the bodies up to date with the design, each ticked as it was. A body that was not
+    /// there before is ticked for a new setup if it is shown, as all of them are at first. While
+    /// the setup lists none, the ones shown are ticked: those are what it machines.
+    fn find_bodies(&mut self, app: &SolveApp) {
+        if !self.found.find(app, &Value::Null, || Ok(manufacture_bodies(&app.session))) {
+            return;
+        }
+        let found = self.found.get().map(|(_, found)| found.clone()).unwrap_or_default();
+        let (list, new) = (self.list_bodies, self.editing.is_none());
+        let before = std::mem::take(&mut self.bodies);
+        let was = |name: &str| before.iter().find(|(body, _)| body.name == name).map(|(_, on)| *on);
+        // One the setup lists that is gone: shown so that it can be taken out.
+        let gone = before.iter().filter(|(body, on)| *on && list && !new && !found.iter().any(|b| b.name == body.name)).cloned();
+        let bodies = found.iter().map(|body| (body.clone(), if list { was(&body.name).unwrap_or(new && body.shown) } else { body.shown }));
+        self.bodies = bodies.chain(gone).collect();
+    }
+
+    /// Whether the setup would keep a list with no body in it, which is no list: it would machine
+    /// every body that is shown.
+    fn no_body_ticked(&self) -> bool {
+        self.list_bodies && !self.bodies.is_empty() && !self.bodies.iter().any(|(_, on)| *on)
+    }
+
+    /// The bodies as the form names them: which are hidden, and which are gone.
+    fn body_labels(&self) -> Vec<String> {
+        let found = self.found.get().map_or(&[][..], |(_, found)| found.as_slice());
+        let label = |body: &SetupBody| match found.iter().any(|b| b.name == body.name) {
+            false => solidcraft_ui_text::format("manufacture.setup_body_gone", &[("name", &body.name)]),
+            true if !body.shown => solidcraft_ui_text::format("manufacture.setup_body_hidden", &[("name", &body.name)]),
+            true => body.name.clone(),
+        };
+        self.bodies.iter().map(|(body, _)| label(body)).collect()
+    }
+
+    /// The `cam.setup.create` parameters, or `cam.setup.edit`'s for the setup being changed. The
+    /// bodies are not given while the setup lists none, so it goes on listing none.
     pub fn params(&self) -> Value {
         let [x, y, z] = ORIGINS.get(self.origin).or(ORIGINS.first()).map_or(["center", "center", "max"], |o| o.1);
         let origin = match &self.own {
@@ -1286,6 +1399,10 @@ impl SetupForm {
         });
         if !self.name.trim().is_empty() {
             params["name"] = json!(self.name.trim());
+        }
+        let listed: Vec<&str> = self.bodies.iter().filter(|(_, on)| *on).map(|(body, _)| body.name.as_str()).collect();
+        if self.list_bodies && !listed.is_empty() {
+            params["model_bodies"] = json!(listed);
         }
         // The generic mill is what a new setup is on unless it says otherwise; a setup being
         // changed is told which, so that one can be taken off a machine.
@@ -1305,6 +1422,7 @@ impl SetupForm {
 
     /// Works out where the setup would sit, if its parameters or the design changed.
     fn refresh(&mut self, app: &SolveApp) {
+        self.find_bodies(app);
         let (command, params) = (self.command(), self.params());
         if self.placed.refresh(app, &params, || manufacture_setup_preview(&app.session, command, &params)) {
             self.error = None;
@@ -1315,7 +1433,7 @@ impl SetupForm {
     /// when the setup can't be placed or the command refuses.
     pub fn accept(mut self, app: &mut SolveApp) -> Option<SetupForm> {
         self.refresh(app);
-        if self.placed.result.is_err() {
+        if self.placed.result.is_err() || self.no_body_ticked() {
             return Some(self);
         }
         match app.run(self.command(), self.params()) {
@@ -1377,7 +1495,8 @@ impl SetupForm {
         let machines = machine_labels();
         let machines: Vec<&str> = machines.iter().map(String::as_str).collect();
         let size = self.stock_size(units, decimals);
-        let ready = self.placed.result.is_ok();
+        let (bodies, none) = (self.body_labels(), self.no_body_ticked());
+        let ready = self.placed.result.is_ok() && !none;
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_setup_create");
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_setup"), "cam_setup", &title)
@@ -1387,6 +1506,22 @@ impl SetupForm {
             .show(ctx, ready, |ui| {
                 ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &self.usual_name);
                 ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines);
+                // The bodies it machines: only named where there is nothing to choose between.
+                if let ([(_, true)], [only]) = (self.bodies.as_slice(), bodies.as_slice()) {
+                    ui_kit::value_row(ui, tr("manufacture.setup_bodies"), only);
+                } else if !self.bodies.is_empty() {
+                    ui_kit::text(ui, tr("manufacture.setup_bodies"), ui_kit::Text::Heading("manufacture_setup_bodies"));
+                    for ((_, on), label) in self.bodies.iter_mut().zip(&bodies) {
+                        self.list_bodies |= ui_kit::checkbox(ui, label, on).changed();
+                    }
+                    if none {
+                        ui_kit::status_line(ui, tr("manufacture.setup_no_body"), ui_kit::StatusTone::Error);
+                    }
+                    if !self.list_bodies {
+                        ui_kit::status_line(ui, tr("manufacture.setup_bodies_shown"), ui_kit::StatusTone::Warning);
+                        self.list_bodies |= ui_kit::icon_label_button(ui, tr("manufacture.setup_bodies_keep"), "cam_setup", true, false).clicked();
+                    }
+                }
                 ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals));
                 ui_kit::row(ui, tr("manufacture.setup_stock_top"), |ui| ui_kit::length_field(ui, &mut self.top, units, decimals));
                 ui_kit::row(ui, tr("manufacture.setup_stock_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals));
@@ -2007,11 +2142,11 @@ impl DrillForm {
         // An operation being changed keeps its holes: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+            if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
-            if self.group >= self.groups().len() {
+            if self.found.get().is_some() && self.group >= self.groups().len() {
                 self.group = 0;
             }
             if self.geometry == HOLES_PICKED {
@@ -2316,6 +2451,10 @@ impl DrillForm {
                 }
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));
+                }
+                // Points picked are drilled where they are, whatever is found.
+                if self.geometry != POINTS_PICKED {
+                    found_changed(ui, &self.found);
                 }
                 refusal(ui, self.error.as_deref().or(self.worked.trouble().filter(|_| !nothing)));
             });

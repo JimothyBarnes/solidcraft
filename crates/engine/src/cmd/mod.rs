@@ -25,6 +25,7 @@ mod board_layers;
 mod bom;
 pub(crate) mod browser;
 mod cam;
+mod cam_bodies;
 mod cam_chains;
 mod cam_drill;
 mod cam_heights;
@@ -232,6 +233,7 @@ pub use cam::{
     manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at, manufacture_slots, manufacture_tool_rows,
     manufacture_tool_shape, manufacture_tools, manufacture_view,
 };
+pub use cam_bodies::{SetupBody, manufacture_bodies, manufacture_bodies_note};
 pub use cam_drill::{MANUFACTURE_BREAKTHROUGH, manufacture_hole_depth};
 pub use cam_library::manufacture_library;
 pub use cam_origin::{

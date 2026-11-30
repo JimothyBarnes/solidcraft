@@ -490,10 +490,12 @@ impl ContourForm {
         // is picked by hand. A contour being changed keeps its openings: nothing is looked for.
         if self.inside() && self.editing.is_none() && self.geometry != EDGES_PICKED {
             let id = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.refresh(app, &setup, || manufacture_openings(&app.session, &id)) {
+            if self.found.find(app, &setup, || manufacture_openings(&app.session, &id)) {
                 (self.opening, self.suited_to) = (0, None);
             }
-            self.opening = self.opening.min(self.choices().len().saturating_sub(1));
+            if self.found.get().is_some() {
+                self.opening = self.opening.min(self.choices().len().saturating_sub(1));
+            }
             let suited = self.suited_to.as_ref().is_some_and(|(choice, picks)| *choice == self.opening && *picks == self.picks);
             if !suited {
                 self.suited_to = Some((self.opening, self.picks.clone()));
@@ -506,7 +508,7 @@ impl ContourForm {
         if !self.typed_bottom {
             // Where the cut ends unless typed: inside, where the openings picked end (a
             // contour being changed says where it ended when it was last worked out).
-            let worked = || self.worked.get().and_then(|(_, preview)| preview.numbers.get("levels")?.as_array()?.last()?.as_f64());
+            let worked = || self.lowest();
             let found = match (self.inside(), &self.editing) {
                 // Round chains picked: their height.
                 _ if self.geometry == EDGES_PICKED && self.editing.is_none() => self.chains.first().map(|(_, chain)| chain.z),
@@ -554,6 +556,11 @@ impl ContourForm {
         }
     }
 
+    /// The Z of the lowest level it would cut, once that is worked out.
+    fn lowest(&self) -> Option<f64> {
+        self.worked.get()?.1.numbers.get("levels")?.as_array()?.last()?.as_f64()
+    }
+
     /// The levels the contour would cut, as the form says them: how many, and how deep each.
     fn levels(&self, units: &str, decimals: u8) -> Option<String> {
         let (_, preview) = self.worked.get()?;
@@ -593,22 +600,24 @@ impl ContourForm {
         }
         // A point clicked on the model for one of its heights is that height's, not a pick of the form's own.
         self.heights.take_point(app, ctx);
-        // What is cut is picked while Geometry is open: with another tab open a click on the model
-        // picks nothing, and what was picked is kept.
+        // What is cut is picked while Geometry is open. With another tab open a click on the model
+        // is taken all the same and nothing is done with it: what was picked is kept, and the
+        // app selects nothing (which Delete would then delete).
         let choosing = tab == Tab::Geometry;
-        if !choosing && !self.heights.picking() {
-            self.clicked.rest(app);
-        }
         // Inside, what is picked on the model is what is cut round (decision 0030 of the CAM
         // work): a choice from the row's list forgets it, and an opening clicked is taken and
         // worked out.
         let picks = self.editing.is_none() && self.inside() && self.geometry != EDGES_PICKED;
         // Round edges picked: each edge clicked names its chain, and a chain picked again is
         // taken out.
-        if choosing && self.editing.is_none() && self.geometry == EDGES_PICKED {
-            self.take_edge(app, ctx);
+        if self.editing.is_none() && self.geometry == EDGES_PICKED && !self.heights.picking() {
+            if choosing {
+                self.take_edge(app, ctx);
+            } else {
+                picking::clicked_edge(app, ctx);
+            }
         }
-        if picks && choosing {
+        if picks {
             picking::faces_again(app);
         }
         if picks && self.opening != self.left_at {
@@ -616,8 +625,12 @@ impl ContourForm {
             self.picks.clear();
         }
         self.refresh(app);
-        if picks && choosing && self.take_picks(app, ctx) {
-            self.refresh(app);
+        if picks && choosing {
+            if self.take_picks(app, ctx) {
+                self.refresh(app);
+            }
+        } else if picks && !self.heights.picking() {
+            self.clicked.hold(app, ctx, PICKED);
         }
         let picking = picks.then(|| tr(if self.clicked.missed { "manufacture.opening_pick_missed" } else { "manufacture.opening_pick_hint" }));
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
@@ -664,9 +677,14 @@ impl ContourForm {
         // Nothing holds a part that is cut round all the way down without tabs. Down to a
         // shoulder's floor the part stands where it was.
         let tabbed = !inside && !along && self.passes <= 1;
-        let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| self.bottom <= placement.model.min.z + 1e-6);
+        // By the lowest level worked out: a bottom height is cut to in place of `bottom`.
+        let lowest = self.lowest().unwrap_or(self.bottom);
+        let all_the_way = self.placed.result.as_ref().is_ok_and(|placement| lowest <= placement.model.min.z + 1e-6);
         let loose = !inside && !along && all_the_way && !(tabbed && self.tabs > 0);
-        let mut tabs = vec![(Tab::Tool, fast.is_some()), (Tab::Geometry, to_pick.is_some() || loose), (Tab::Heights, false), (Tab::Passes, false)];
+        // Round the outside, or round edges picked, nothing found is cut.
+        let changed = inside && !edges && self.found.changed;
+        let mut tabs =
+            vec![(Tab::Tool, fast.is_some()), (Tab::Geometry, to_pick.is_some() || loose || changed), (Tab::Heights, false), (Tab::Passes, false)];
         // Along an open chain there are no arcs in and out, and nothing else in Linking.
         if !along {
             tabs.push((Tab::Linking, false));
@@ -789,10 +807,14 @@ impl ContourForm {
                         }
                     }
                     Tab::Heights => {
-                        self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
-                            ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                        })
-                        .changed();
+                        if self.heights.replaces_bottom() {
+                            said(ui, tr("manufacture.contour_bottom_replaced"));
+                        } else {
+                            self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
+                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
+                            })
+                            .changed();
+                        }
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
@@ -839,6 +861,9 @@ impl ContourForm {
                     }
                     if loose {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.contour_loose"));
+                    }
+                    if changed {
+                        form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         // Said above, as something to put right.

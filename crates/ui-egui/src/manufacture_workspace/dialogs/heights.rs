@@ -138,6 +138,18 @@ impl HeightsForm {
         self.picking.is_some()
     }
 
+    /// Whether the bottom is measured from something else than the operation's own, and so is
+    /// where the cut goes down to whatever the operation says.
+    pub(crate) fn replaces_bottom(&self) -> bool {
+        let Some(k) = HEIGHTS.iter().position(|h| h.0 == "bottom") else { return false };
+        let (Some(row), true) = (self.rows.get(k), self.shown.get(k).copied().unwrap_or(false)) else { return false };
+        match word(froms(k), row.from) {
+            "feature" => false,
+            "point" => row.at.is_some(),
+            _ => true,
+        }
+    }
+
     /// Waits for no point any longer: another of the form's tabs was opened.
     pub(crate) fn let_go(&mut self) {
         self.picking = None;

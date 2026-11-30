@@ -178,14 +178,11 @@ pub(crate) struct Picks<K> {
     awake: bool,
     /// Where the pointer was at the form's last frame, once there has been one.
     pointer: Option<Option<egui::Pos2>>,
-    /// Whether the viewport was let go ([`Picks::rest`]): the picks are lit again at the next
-    /// [`Picks::take`].
-    resting: bool,
 }
 
 impl<K: Clone + PartialEq> Picks<K> {
     pub(crate) fn new() -> Picks<K> {
-        Picks { faces: Vec::new(), on: None, missed: false, awake: false, pointer: None, resting: false }
+        Picks { faces: Vec::new(), on: None, missed: false, awake: false, pointer: None }
     }
 
     /// Wakes the picking when the pointer is put to use on the model: moved there since the
@@ -217,11 +214,12 @@ impl<K: Clone + PartialEq> Picks<K> {
         if self.awake {
             start(app, label);
         }
-        // Back from a rest, what was picked is picked still.
-        if std::mem::take(&mut self.resting)
-            && let Some(shown) = shown(app)
-        {
-            *shown = self.faces.iter().map(|(sel, _)| sel.clone()).collect();
+        // Nothing is picked or let go while there is nothing to find (the bodies are hidden, say).
+        if found.is_none() {
+            if let Some(shown) = shown(app) {
+                *shown = self.faces.iter().map(|(sel, _)| sel.clone()).collect();
+            }
+            return None;
         }
         let before: Vec<K> = self.faces.iter().map(|(_, thing)| thing.clone()).collect();
         // The picks were made on the things as they were found then: on others none stands;
@@ -286,11 +284,17 @@ impl<K: Clone + PartialEq> Picks<K> {
         }
     }
 
-    /// Lets the viewport go while another of the form's tabs is open, so that a click on the model
-    /// picks nothing. What is picked stays picked, and is lit again at the next [`Picks::take`].
-    pub(crate) fn rest(&mut self, app: &mut SolveApp) {
-        stop(app);
-        self.resting = true;
+    /// Goes on as [`Picks::take`] does and takes nothing, while another of the form's tabs is
+    /// open: a click on the model goes to the picking, where it is put back as it was, and not to
+    /// the app's own selection. What is picked stays picked, and lit.
+    pub(crate) fn hold(&mut self, app: &mut SolveApp, ctx: &egui::Context, label: &'static str) {
+        self.wake(app, ctx);
+        if self.awake {
+            start(app, label);
+        }
+        if let Some(shown) = shown(app) {
+            *shown = self.faces.iter().map(|(sel, _)| sel.clone()).collect();
+        }
     }
 
     /// Forgets the picks: the form's own row was used to choose.

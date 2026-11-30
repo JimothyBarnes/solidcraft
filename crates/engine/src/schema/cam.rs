@@ -838,6 +838,8 @@ pub struct CamSimulatedBodyHit {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CamSimulated {
     pub setup: String,
+    /// What to check about the setup.
+    pub notes: Vec<String>,
     /// The side of a cell, mm, the cells along X and Y, and how far below the part or the
     /// material's top counts, mm.
     pub cell: f64,

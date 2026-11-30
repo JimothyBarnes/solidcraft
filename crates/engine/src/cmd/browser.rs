@@ -2016,6 +2016,7 @@ pub(super) fn rename_one(s: &mut Session, cmd: &str, given: &str, name: &str) ->
     d.rename_body_keys(&old, name);
     // A sketch projecting the body in another placement of its component keeps it.
     super::sketch_project::follow_placed_renames(d, &st, &placed, Some((&old, name)));
+    super::cam_bodies::renamed(s, cmd, &old, name)?;
     s.remember_body_rename(&previous, &old, name);
     Ok(BodyRenamed { body: old, name: name.to_string(), renamed: Vec::new(), param_warnings: Vec::new() })
 }

@@ -47,6 +47,20 @@ fn form_tab(h: &mut Harness, tab: &str) {
     h.frames(3);
 }
 
+/// Whether `text` is with any tab of the open form, which is left on Geometry. (A row that is
+/// not there has to be looked for with each of them: with one open the others' rows are not shown.)
+fn on_any_tab(h: &mut Harness, text: &str) -> bool {
+    let mut found = false;
+    for tab in ["tool", "heights", "passes", "linking", "geometry"] {
+        // A tab with nothing in it is left out.
+        if h.step(&json!({"click": {"handle": format!("dialog:form_tab:{tab}")}})).is_ok() {
+            h.frames(3);
+            found |= h.widget(text).is_some();
+        }
+    }
+    found
+}
+
 fn data(h: &mut Harness) -> Value {
     h.app.run("cam.data", json!({})).unwrap()["data"].clone()
 }
@@ -1668,7 +1682,7 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     // 57 mm of plunging at half the feed and three rounds of 201 + 22 pi at the feed: 87.1 s.
     assert!(h.widget("1:27").is_some());
     assert!(h.widget(tr("manufacture.contour_loose")).is_some() && h.widget(tr("manufacture.preview_note")).is_some());
-    assert!(h.widget(tr("manufacture.contour_tabs_note")).is_none() && h.widget(tr("manufacture.contour_tab_width")).is_none());
+    assert!(!on_any_tab(&mut h, tr("manufacture.contour_tabs_note")) && !on_any_tab(&mut h, tr("manufacture.contour_tab_width")));
     // Drawn before it exists: a rapid down to the retract height and one back up at the end,
     // and at each of the three levels a plunge, the way in, the arc on to the wall in six
     // pieces, five straight runs (the side it starts on is in two), four corners of thirteen
@@ -2346,10 +2360,11 @@ fn contour_goes_round_the_inside_of_openings_found_on_the_model() {
     ribbon(&mut h, "cam.op.contour");
     let form = contour_form(&mut h);
     assert!(!form.inside() && form.openings().is_empty());
+    form_tab(&mut h, "geometry");
     assert!(h.widget(tr("manufacture.contour_tabs")).is_some() && h.widget(tr("manufacture.contour_side")).is_some());
     contour_form(&mut h).side = 1;
     h.frames(3);
-    assert!(h.widget(tr("manufacture.contour_no_openings")).is_some() && h.widget(tr("manufacture.contour_tabs")).is_none());
+    assert!(h.widget(tr("manufacture.contour_no_openings")).is_some() && !on_any_tab(&mut h, tr("manufacture.contour_tabs")));
     press(&mut h, "Create");
     assert_eq!(open(&h), "contour", "nothing to go round the inside of");
     press(&mut h, "Cancel");
@@ -2551,6 +2566,12 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     contour_form(&mut h).tabs = 2;
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_loose")).is_none() && h.widget(tr("manufacture.contour_tabs_note")).is_some());
+    // A bottom height is cut to in place of Cut down to Z, and that is said where its row was.
+    form_tab(&mut h, "heights");
+    assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_none());
+    contour_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_some() && h.widget(tr("manufacture.contour_bottom")).is_none());
 }
 
 #[test]
@@ -2578,7 +2599,7 @@ fn contour_keeps_what_was_picked_while_another_tab_is_open() {
     // With Tool open a click on the model picks nothing: all three openings, as at first.
     let all = contour_form(&mut h).params();
     click_model(&mut h, low);
-    assert!(!picking(&h) && contour_form(&mut h).picked().len() == 3);
+    assert_eq!((lit(&h), contour_form(&mut h).picked().len(), h.app.session.selection.clone()), (Some(0), 3, vec![]));
     assert_eq!(contour_form(&mut h).params(), all);
     // With Geometry open it picks the hole.
     form_tab(&mut h, "geometry");
@@ -2586,17 +2607,17 @@ fn contour_keeps_what_was_picked_while_another_tab_is_open() {
     let one = contour_form(&mut h).params();
     assert_eq!((picking(&h), lit(&h), contour_form(&mut h).picked().len()), (true, Some(1), 1));
     assert_ne!(one, all);
-    // With each of the others open the hole stays picked, and a click on another hole or on
-    // the picked one itself changes nothing.
+    // With each of the others open the hole stays picked and lit, and a click on another hole or
+    // on the picked one itself changes nothing, nor what the app has selected.
     for tab in ["tool", "heights", "passes", "linking"] {
         form_tab(&mut h, tab);
-        assert!(!picking(&h), "{tab}");
         for at in [high, low] {
             click_model(&mut h, at);
-            assert_eq!((picking(&h), contour_form(&mut h).params()), (false, one.clone()), "{tab}");
+            assert_eq!((lit(&h), contour_form(&mut h).params()), (Some(1), one.clone()), "{tab}");
+            assert!(h.app.session.selection.is_empty(), "{tab}: the app selects nothing: {:?}", h.app.session.selection);
         }
     }
-    // Back on Geometry it is lit again, and the next click adds to it.
+    // Back on Geometry the next click adds to it.
     form_tab(&mut h, "geometry");
     assert_eq!((picking(&h), lit(&h), contour_form(&mut h).params()), (true, Some(1), one.clone()));
     click_model(&mut h, high);
@@ -2691,8 +2712,8 @@ fn contour_takes_passes_sideways_and_keeps_its_tabs_for_one() {
     let form = contour_form(&mut h);
     assert_eq!((form.passes, form.stepover, form.typed_stepover), (1, 4.0, false));
     assert!((round(&mut h) - (200.0 + 10.0 * PI)).abs() < 1e-6);
-    assert!(h.widget(tr("manufacture.contour_passes")).is_some() && h.widget(tr("manufacture.contour_tabs")).is_some());
-    assert!(h.widget(tr("manufacture.face_stepover")).is_none() && h.widget(tr("manufacture.contour_passes_note")).is_none());
+    assert!(on_any_tab(&mut h, tr("manufacture.contour_passes")) && on_any_tab(&mut h, tr("manufacture.contour_tabs")));
+    assert!(!on_any_tab(&mut h, tr("manufacture.face_stepover")) && !on_any_tab(&mut h, tr("manufacture.contour_passes_note")));
     // All the way down nothing holds the part, and the form says so; down to a shoulder's floor
     // the part stands where it was, and the form does not.
     assert!(h.widget(tr("manufacture.contour_loose")).is_some());
@@ -2709,8 +2730,9 @@ fn contour_takes_passes_sideways_and_keeps_its_tabs_for_one() {
     (form.passes, form.tabs) = (3, 4);
     h.frames(3);
     assert!((round(&mut h) - (600.0 + 54.0 * PI)).abs() < 1e-6, "{}", round(&mut h));
+    form_tab(&mut h, "passes");
     assert!(h.widget(tr("manufacture.face_stepover")).is_some() && h.widget(tr("manufacture.contour_passes_note")).is_some());
-    assert!(h.widget(tr("manufacture.contour_tabs")).is_none());
+    assert!(!on_any_tab(&mut h, tr("manufacture.contour_tabs")));
     assert_eq!(contour_form(&mut h).params()["contour"], json!({"direction": "climb", "passes": 3}));
     // A stepover typed is kept; the default is left to the command.
     let form = contour_form(&mut h);
@@ -3511,6 +3533,104 @@ fn click_model(h: &mut Harness, at: [f64; 3]) {
 }
 
 #[test]
+fn a_setup_keeps_the_bodies_ticked_and_one_that_lists_none_goes_on_until_it_is_told_to() {
+    let mut h = harness();
+    // A block of 60 x 40 x 20, a jaw 40 high 10 mm beside it, and a third body that is hidden.
+    for (name, [x, y, z], at) in [("Block", [60, 40, 20], 0), ("Jaw", [20, 40, 40], 70), ("Spare", [10, 10, 10], 200)] {
+        let params = json!({"length": x, "width": y, "height": z, "corner": [at, 0, 0], "operation": "new", "body_name": name});
+        h.app.run("solid.box", params).unwrap();
+    }
+    let show = |h: &mut Harness, body: &str, visible: bool| {
+        h.app.run("browser.visibility", json!({"items": [body], "visible": visible})).unwrap();
+        h.frames(3);
+    };
+    show(&mut h, "Spare", false);
+    let ticked = |h: &mut Harness| -> Vec<String> { setup_form(h).bodies.iter().filter(|(_, on)| *on).map(|(body, _)| body.name.clone()).collect() };
+    let zero = |h: &mut Harness| {
+        let at = setup_form(h).placed.get().map(|(_, placed)| placed.origin).unwrap();
+        [at.x, at.y, at.z].map(|v| (v * 1e6).round() / 1e6)
+    };
+    let kept = |h: &mut Harness, setup: usize| data(h)["setups"][setup]["model_bodies"].clone();
+
+    // A new setup starts with the bodies shown. The stock is 1 mm over them, and the zero in the
+    // middle of its top: X from -1 to 91.
+    ribbon(&mut h, "cam.setup.create");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string(), "Jaw".to_string()], [45.0, 20.0, 41.0]));
+    assert!(h.widget("Spare (hidden)").is_some() && h.widget(tr("manufacture.setup_bodies_shown")).is_none());
+    // Without the jaw, X is from -1 to 61.
+    press(&mut h, "Jaw");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    // With none ticked it would be every body shown again: it says to choose one, and waits.
+    press(&mut h, "Block");
+    assert!(ticked(&mut h).is_empty() && h.widget(tr("manufacture.setup_no_body")).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), data(&mut h)["setups"].clone()), ("setup", json!([])));
+    press(&mut h, "Block");
+    assert!(h.widget(tr("manufacture.setup_no_body")).is_none());
+    // Hidden and shown while the form is open, a body stays as it was ticked.
+    for visible in [false, true] {
+        show(&mut h, "Block", visible);
+        assert_eq!(ticked(&mut h), vec!["Block".to_string()], "shown: {visible}");
+    }
+    press(&mut h, "Create");
+    assert_eq!((open(&h), kept(&mut h, 0)), ("none", json!(["Block"])), "{:?}", h.app.status);
+    // Whatever is hidden or shown after that, it is the same setup.
+    let placed = h.app.run("cam.setup.measure", json!({"id": "setup-1"})).unwrap();
+    for (body, visible) in [("Jaw", false), ("Spare", true), ("Block", false), ("Block", true), ("Spare", false), ("Jaw", true)] {
+        show(&mut h, body, visible);
+        assert_eq!(h.app.run("cam.setup.measure", json!({"id": "setup-1"})).unwrap(), placed, "{body} shown: {visible}");
+    }
+
+    // One that lists none, as every setup made before: its form says so, and shows what it
+    // machines now, which goes with what is shown.
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    let edit = |h: &mut Harness, id: &str| {
+        let form = SetupForm::edit(&h.app, id).unwrap();
+        h.app.manufacture_workspace.dialog = Some(Dialog::Setup(form));
+        h.frames(3);
+    };
+    edit(&mut h, "setup-2");
+    assert!(h.widget(tr("manufacture.setup_bodies_shown")).is_some() && setup_form(&mut h).params().get("model_bodies").is_none());
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string(), "Jaw".to_string()], [45.0, 20.0, 41.0]));
+    show(&mut h, "Jaw", false);
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    show(&mut h, "Jaw", true);
+    // Another name leaves it listing none.
+    setup_form(&mut h).name = "Older".into();
+    h.frames(3);
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1), data(&mut h)["setups"][1]["name"].clone()), ("none", json!([]), json!("Older")));
+    // The simulation's window says it of that setup, once, and nothing of the one with a list.
+    let note = solidcraft_engine::cmd::manufacture_bodies_note(&h.app.session, "setup-2").unwrap();
+    assert_eq!(solidcraft_engine::cmd::manufacture_bodies_note(&h.app.session, "setup-1"), None);
+    ribbon(&mut h, "cam.simulate");
+    for (setup, times) in [(1, 1), (0, 0)] {
+        match h.app.manufacture_workspace.dialog.as_mut() {
+            Some(Dialog::Simulate(form)) => form.setup = setup,
+            _ => panic!("Simulate is not open"),
+        }
+        h.frames(3);
+        assert_eq!(h.widgets(&note).len(), times, "setup {setup}");
+    }
+    h.app.manufacture_workspace.dialog = None;
+    // Told to keep the ones it has, it lists them.
+    edit(&mut h, "setup-2");
+    press(&mut h, tr("manufacture.setup_bodies_keep"));
+    assert!(h.widget(tr("manufacture.setup_bodies_shown")).is_none());
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1)), ("none", json!(["Block", "Jaw"])), "{:?}", h.app.status);
+
+    // A body listed that is gone is shown, and can be taken out.
+    h.app.run("cam.setup.edit", json!({"id": "setup-2", "model_bodies": ["Block", "Gone"]})).unwrap();
+    edit(&mut h, "setup-2");
+    assert!(setup_form(&mut h).placed.result.is_err() && h.widget("Gone (not in the design)").is_some());
+    press(&mut h, "Gone (not in the design)");
+    assert_eq!((ticked(&mut h), zero(&mut h)), (vec!["Block".to_string()], [30.0, 20.0, 21.0]));
+    press(&mut h, "OK");
+    assert_eq!((open(&h), kept(&mut h, 1)), ("none", json!(["Block"])), "{:?}", h.app.status);
+}
+
+#[test]
 fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
     let mut h = harness();
     // The block of 60 x 40 x 20 with its holes, and a sketch with a point beside it.
@@ -3665,6 +3785,7 @@ fn contour_takes_the_openings_clicked_on_the_model() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.op.contour");
+    form_tab(&mut h, "geometry");
     // Round the outside nothing is picked, and the form does not say it could be.
     h.frames(2);
     assert!(!crate::manufacture_workspace::picking::active(&h.app) && h.widget(tr("manufacture.opening_pick_hint")).is_none());
@@ -3723,6 +3844,185 @@ fn contour_takes_the_openings_clicked_on_the_model() {
     let made = data(&mut h)["setups"][0]["operations"][0]["operation"]["contour"].clone();
     assert_eq!((made["side"].clone(), made["openings"].as_array().map(Vec::len)), (json!("inside"), Some(1)), "{made}");
     assert!(h.app.dialog.is_none());
+}
+
+/// What the open form would have its command cut.
+fn form_params(h: &Harness) -> Value {
+    match &h.app.manufacture_workspace.dialog {
+        Some(Dialog::Contour(form)) => form.params(),
+        Some(Dialog::Pocket(form)) => form.params(),
+        Some(Dialog::Slot(form)) => form.params(),
+        Some(Dialog::Drill(form)) => form.params(),
+        Some(Dialog::Bore(form)) => form.params(),
+        Some(Dialog::Thread(form)) => form.params(),
+        _ => panic!("{} takes no picks of this kind", open(h)),
+    }
+}
+
+#[test]
+fn what_is_picked_in_a_form_stays_until_what_is_found_changes_and_then_the_form_says_so() {
+    // A point 2 mm down the far side of a hole's wall, as it is seen from the corner.
+    let wall = |x: f64, y: f64, diameter: f64| {
+        let across = std::f64::consts::FRAC_1_SQRT_2 * 0.5 * diameter;
+        [x - across, y + across, 18.0]
+    };
+    let mut lost: Vec<String> = Vec::new();
+    // Picks one thing of several with a click at `at`, and has the app select a body, let it go,
+    // hide it and show it: the design is as it was, so the form has to cut what it did. (A
+    // setup that lists no bodies machines the ones that are shown: hidden, there is nothing to find.)
+    let mut check = |h: &mut Harness, at: [f64; 3]| {
+        let form = open(h);
+        h.frames(3);
+        let first = form_params(h);
+        click_model(h, at);
+        let picked = form_params(h);
+        assert_ne!(picked, first, "{form}: the click picks one thing of several");
+        let body = h.app.session.model.state().bodies[0].name.clone();
+        for (what, command, params) in [
+            ("selecting", "select.set", json!({"items": [{"type": "body", "name": body}]})),
+            ("letting go", "select.clear", json!({})),
+            ("hiding", "browser.visibility", json!({"items": [body], "visible": false})),
+            ("showing", "browser.visibility", json!({"items": [body], "visible": true})),
+        ] {
+            h.app.run(command, params).unwrap();
+            h.frames(3);
+            if what != "hiding" && form_params(h) != picked {
+                lost.push(format!("{form}: what was picked, after {what}"));
+            }
+        }
+        if h.widget(tr("manufacture.found_changed")).is_some() {
+            lost.push(format!("{form}: says that what is found changed, and it did not"));
+        }
+        // A block beside the part is machined too: the zero moves, and everything found with it.
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 5, "corner": [200, 0, 0], "body_name": "Beside"})).unwrap();
+        h.frames(3);
+        if h.widget(tr("manufacture.found_changed")).is_none() {
+            lost.push(format!("{form}: does not say that what is found changed"));
+        }
+        press(h, "Cancel");
+    };
+
+    // A window and two holes through the block: round the inside of one hole.
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("solid.box", json!({"length": 20, "width": 16, "height": 30, "corner": [6, 12, -5], "operation": "cut"})).unwrap();
+    for y in [6, 34] {
+        h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [45, y, -5], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    form_tab(&mut h, "geometry");
+    contour_form(&mut h).side = 1;
+    check(&mut h, wall(45.0, 34.0, 9.0));
+
+    // One of the plate's two pockets, from above.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    h.step(&json!({"call": "ui.view", "params": {"view": "top"}})).unwrap();
+    h.frames(3);
+    ribbon(&mut h, "cam.op.pocket");
+    check(&mut h, [50.0, 40.0, 14.0]);
+
+    // One of the plate's two slots.
+    let mut h = slotted_plate();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "MILLING", "cam.op.slot");
+    check(&mut h, [40.0, 20.0, 18.0]);
+
+    // One of the three holes of 6 through the block.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.drill");
+    check(&mut h, wall(50.0, 30.0, 6.0));
+
+    // The same hole where holes of any size are picked, of which there are none at first.
+    let mut h = harness();
+    holed(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.drill");
+    drill_form(&mut h).geometry = HOLES_PICKED;
+    check(&mut h, wall(50.0, 30.0, 6.0));
+
+    // One of two holes of 14, bored; then one of two drilled for M10, threaded.
+    let mut h = harness();
+    block(&mut h);
+    for y in [10.0, 30.0] {
+        h.app.run("solid.cylinder", json!({"diameter": 14, "height": 8, "base": [45, y, 12], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.bore");
+    check(&mut h, wall(45.0, 30.0, 14.0));
+    let mut h = harness();
+    block(&mut h);
+    for x in [15.0, 45.0] {
+        h.app.run("solid.cylinder", json!({"diameter": 8.4, "height": 30, "base": [x, 20, -5], "operation": "cut"})).unwrap();
+    }
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let mut tool = ToolForm::new(&h.app);
+    tool.kind = KINDS.iter().position(|k| k.0 == "thread_mill").unwrap();
+    (tool.diameter, tool.pitch, tool.flute_length, tool.overall_length) = (7.0, 1.5, 22.0, 60.0);
+    (tool.flutes, tool.tip_angle) = (tool.usual_flutes(), tool.usual_tip_angle());
+    assert!(tool.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    from_the_corner(&mut h);
+    panel_menu(&mut h, "DRILLING", "cam.op.thread");
+    check(&mut h, wall(45.0, 20.0, 8.4));
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn what_is_picked_in_a_form_goes_when_the_setup_or_what_is_found_changes() {
+    let mut h = harness();
+    // The block with two holes through it, and two setups that find the same openings.
+    block(&mut h);
+    for y in [6, 34] {
+        h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [45, y, -5], "operation": "cut"})).unwrap();
+    }
+    add_tool(&mut h, "flat_end_mill", 6.0);
+    for _ in 0..2 {
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    }
+    from_the_corner(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    form_tab(&mut h, "geometry");
+    let across = std::f64::consts::FRAC_1_SQRT_2 * 4.5;
+    let high = [45.0 - across, 34.0 + across, 18.0];
+    (contour_form(&mut h).side, contour_form(&mut h).setup) = (1, 0);
+    h.frames(3);
+    let lit = |h: &Harness| h.app.dialog.as_ref().map(|d| d.inputs[0].items.len());
+    click_model(&mut h, high);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (1, Some(1)));
+    // The other setup's openings are others, although they are in the same places.
+    let found = contour_form(&mut h).openings().to_vec();
+    contour_form(&mut h).setup = 1;
+    h.frames(3);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (2, Some(0)));
+    assert_eq!(contour_form(&mut h).openings(), found);
+    assert!(h.widget(tr("manufacture.found_changed")).is_none(), "another setup was chosen in the form");
+    // A third hole cut while one is picked: what is found is another list.
+    click_model(&mut h, high);
+    assert_eq!((contour_form(&mut h).picked().len(), lit(&h)), (1, Some(1)));
+    h.app.run("solid.cylinder", json!({"diameter": 9, "height": 30, "base": [15, 20, -5], "operation": "cut"})).unwrap();
+    h.frames(3);
+    assert_eq!((contour_form(&mut h).openings().len(), contour_form(&mut h).picked().len(), lit(&h)), (3, 3, Some(0)));
+    assert!(h.widget(tr("manufacture.found_changed")).is_some());
+    // Round the outside none of them is cut, and there is nothing to say of them.
+    contour_form(&mut h).side = 0;
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.found_changed")).is_none());
 }
 
 #[test]
@@ -4336,6 +4636,7 @@ fn contour_goes_round_chains_of_edges_clicked_on_the_model() {
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.op.contour");
     // Edges picked on the model: none yet, and the form says how to pick them.
+    form_tab(&mut h, "geometry");
     contour_form(&mut h).geometry = 1;
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_chains_none")).is_some() && h.widget(tr("manufacture.contour_chains_hint")).is_some());
@@ -4346,7 +4647,14 @@ fn contour_goes_round_chains_of_edges_clicked_on_the_model() {
     let form = contour_form(&mut h);
     assert_eq!(form.chains.len(), 1, "{:?}", h.app.status);
     assert!(form.chains[0].1.closed && (form.chains[0].1.length - 160.0).abs() < 1e-6, "{:?}", form.chains[0]);
-    assert_eq!(form.params()["contour"]["edges"].as_array().map(Vec::len), Some(1));
+    // With another tab open a click on an edge changes nothing, nor what the app has selected.
+    form_tab(&mut h, "passes");
+    for at in [[70.0, 40.0, 20.0], [50.0, 0.0, 20.0]] {
+        click_model(&mut h, at);
+        assert_eq!((contour_form(&mut h).chains.len(), h.app.session.selection.clone()), (1, vec![]), "{at:?}");
+    }
+    form_tab(&mut h, "geometry");
+    assert_eq!(contour_form(&mut h).params()["contour"]["edges"].as_array().map(Vec::len), Some(1));
     let numbers = contour_form(&mut h).worked.get().map(|(_, p)| p.numbers.clone()).unwrap();
     assert!((numbers["round"].as_f64().unwrap() - (160.0 + 10.0 * PI)).abs() < 1e-6, "{numbers}");
     assert_eq!(numbers["levels"].as_array().and_then(|l| l.last()).cloned(), Some(json!(-11.0)));
@@ -4382,6 +4690,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     from_the_corner(&mut h);
     ribbon(&mut h, "cam.op.contour");
+    form_tab(&mut h, "geometry");
     contour_form(&mut h).geometry = 1;
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_none());
@@ -4398,7 +4707,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     // It has no side to choose, no arcs in and out and no tabs: none is shown, and what was left
     // in them from before goes nowhere; nor is it said to go round the part.
     let not_shown = ["manufacture.contour_lead", "manufacture.contour_tabs", "manufacture.contour_note"];
-    assert!(not_shown.iter().all(|key| h.widget(tr(key)).is_none()));
+    assert!(not_shown.iter().all(|key| !on_any_tab(&mut h, tr(key))));
     let form = contour_form(&mut h);
     (form.side, form.tabs, form.lead, form.typed_lead) = (1, 3, 2.0, true);
     h.frames(3);
@@ -4409,7 +4718,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     // Changed from its row, its chains are not picked again, and the form still knows them open.
     row_menu(&mut h, "Contour 1 (T1)", "manufacture.edit");
     h.frames(3);
-    assert!(contour_form(&mut h).along() && not_shown.iter().all(|key| h.widget(tr(key)).is_none()));
+    assert!(contour_form(&mut h).along() && not_shown.iter().all(|key| !on_any_tab(&mut h, tr(key))));
     assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_some());
     press(&mut h, "Cancel");
     // Pocket: the same click picks the ledge beside the wall, cut as a pocket open at a side.
