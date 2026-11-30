@@ -2627,7 +2627,7 @@ fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
     face_form(&mut h).tool = 0;
     h.frames(3);
     let said: Vec<String> = warnings(&mut h).iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect();
-    assert!(said.len() == 2 && said[0].contains("is a drill, not made to face") && said[1].contains("ridges up to 1 mm high"), "{said:?}");
+    assert!(said.len() == 2 && said[0].contains("is a drill, not made to face") && said[1].contains("ridges up to 1.000 mm high"), "{said:?}");
     for (tab, _) in rows {
         form_tab(&mut h, tab);
         assert!(said.iter().all(|text| h.widgets(text).len() == 1), "each once with {tab} open");
