@@ -2325,6 +2325,18 @@ fn a_tap_at_the_bottom_of_its_hole_is_warned_of_everywhere_and_refused_nowhere()
         }
         run(&mut s, "cam.op.delete", json!({"id": id}));
     }
+    // The furthest past of them: of three, the shallowest hole, which is neither the first nor the last.
+    run(&mut s, "solid.cylinder", json!({"diameter": 5, "height": 30, "base": [25, 15, 14], "operation": "cut", "targets": ["Block"]}));
+    let drill = json!({"holes": [[-20, 0], [-5, -5], [0, 0]], "depth": 12.5, "depth_to": "tip", "cycle": {"type": "tap", "pitch": 1.0}});
+    let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 5, "drill": drill})).unwrap().warnings;
+    let text = &warnings.iter().find(|w| w.text.contains(words)).unwrap().text;
+    assert!(text.contains("X -5.000 mm Y -5.000 mm, whose full width ends at Z -7.000 mm (3 holes"), "{text}");
+    // A drill in the tap cycle, 10 deep to its full diameter: its point is 3 longer, and goes past the bottom at -13.
+    for (to, said) in [("tip", false), ("full_diameter", true)] {
+        let drill = json!({"holes": [[0, -10]], "depth": 10, "depth_to": to, "cycle": {"type": "tap", "pitch": 1.5}});
+        let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 3, "drill": drill})).unwrap().warnings;
+        assert_eq!(warnings.iter().any(|w| w.text.contains(words)), said, "{to}: {warnings:?}");
+    }
     // A drill is not looked at: the simulation shows what it cuts.
     let drill = json!({"holes": [[-20, 0]], "depth": 15, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
     let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &json!({"setup": "setup-1", "tool": 3, "drill": drill})).unwrap().warnings;
