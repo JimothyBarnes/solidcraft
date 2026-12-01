@@ -1882,6 +1882,8 @@ fn worked_out(
             let numbers = serde_json::json!({"rpm": done.rpm, "feed": done.feed, "bottom": done.bottom, "r": done.r, "clearance": done.clearance});
             let into_part = super::cam_drill::into_part(drill, &each, tool);
             let mut warnings = done.warnings;
+            let ways = super::cam_clear::ways_of_holes(&each, tool);
+            warnings.extend(super::cam_clear::taller_warnings(s, cmd, setup, &placement, tool, &ways, &super::cam_clear::Cuts::Holes));
             if let Some(pitch) = super::cam_drill::tapped(drill, tool) {
                 // What can't be looked for is not said: the holes are no part of the toolpath.
                 let found = holes(s, cmd, setup).unwrap_or_default();
@@ -2044,8 +2046,10 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "top": done.top, "z": done.z, "depth": done.depth,
                 "width": done.width, "runs": done.runs.len(), "length": done.runs.iter().sum::<f64>()
             });
+            let beside = super::cam_clear::engrave_warnings(s, cmd, setup, &placement, tool, &done);
+            let warnings = done.warnings.into_iter().chain(beside).collect();
             // The model has no groove: a cut this deep along the curves is the engraving.
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.depth.into() })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: done.depth.into() })
         }
         OperationKind::Thread { thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
