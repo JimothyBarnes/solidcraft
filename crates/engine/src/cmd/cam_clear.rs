@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use solidcore_record::{Plane, Vec2};
+use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_cam::{Chamfered, DepthTo, Drawn, Engraved, HoleAt, PartAt, Placement, Setup, TooNear, Tool, Toolpath, Warning, measure, too_near};
 use solidcraft_geom::PlaneGeom as _;
 use solidcraft_kernel::{Body, FaceSurface};
@@ -31,6 +31,8 @@ const UPRIGHT: f64 = 1e-9;
 /// Heights this near one another, mm, are one; and so are those of a move and the tool's tip.
 const THIN: f64 = 0.01;
 const SAME: f64 = THIN;
+/// A move across is one by more than this, mm, in X or in Y.
+const SIDEWAYS: f64 = 1e-4;
 /// The most heights an operation may cut from to be looked at.
 const MOST_HEIGHTS: usize = 64;
 /// Where walls are not upright: the heights the part is read at between its level faces. The steps
@@ -228,6 +230,39 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
     })
 }
 
+/// What to check where `tool` comes too near the part on its way across at the machine's rapid
+/// rate (decision 0060 of the CAM work), between cuts, levels or holes, lower than the part is:
+/// the whole of it, as nothing of it is meant to touch anything there.
+pub(super) fn rapid_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, toolpath: &Toolpath) -> Vec<Warning> {
+    looked(s, cmd, setup, placement, |reading| {
+        let ways = ways_across(toolpath, reading.highest)?;
+        let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
+        if ways.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = (reading.between)(from, reading.highest)?;
+        let allow = if found.upright { CLOSE } else { BULGE };
+        let mut worst: Option<(TooNear, f64)> = None;
+        for way in &ways {
+            // There is nothing of it below its tip.
+            let wide = |part: &PartAt| if part.up_to > way.tip + THIN { tool.widest(part.up_to - way.tip).max(THIN) } else { 0.0 };
+            keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            if !found.upright {
+                let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
+                let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
+                keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            }
+        }
+        let Some((found, tip)) = worst else { return Ok(Vec::new()) };
+        let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
+        let text = format!(
+            "tool {} {hits} the part on its way across at the rapid rate, with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and the tool, its shank or its holder needs {:.3} mm. Do not run it like this: raise the height it goes across at. (A machine may not go there in a straight line, either.)",
+            tool.number, found.at.x, found.at.y, found.room, found.needs
+        );
+        Ok(vec![Warning { about: About::Tool, text }])
+    })
+}
+
 /// Where `toolpath` cuts, each piece once, with the tip as low as it gets there: lower its shank
 /// and its holder are nearer to what stands beside it, at every height. A piece that goes down or up, as a ramp
 /// or a helix does, is taken to have its tip where the next level cut under it has (the lowest
@@ -239,13 +274,28 @@ fn lowest_ways(toolpath: &Toolpath) -> Result<Vec<Way>, String> {
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() <= SAME);
     let lowest = cuts.iter().map(|(_, a, b)| a.z.min(b.z)).fold(f64::INFINITY, f64::min);
-    // To a ten-thousandth of a millimetre, whichever way it goes.
-    let place = |p: solidcore_record::Vec3| [(p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64];
-    let mut once: BTreeMap<[[i64; 2]; 2], (f64, Vec2, Vec2)> = BTreeMap::new();
-    for (_, a, b) in cuts {
+    let tips = cuts.into_iter().map(|(_, a, b)| {
         let low = a.z.min(b.z);
-        let tip = levels.iter().rev().find(|level| **level <= low + SAME).copied().unwrap_or(lowest);
-        let (from, to) = (place(*a), place(*b));
+        (levels.iter().rev().find(|level| **level <= low + SAME).copied().unwrap_or(lowest), *a, *b)
+    });
+    once_each(tips)
+}
+
+/// Where `toolpath` goes across at the machine's rapid rate with the tip lower than `highest`, each
+/// piece once, at the lowest. Straight up and down the tool only goes where it cuts, or has cut.
+fn ways_across(toolpath: &Toolpath, highest: f64) -> Result<Vec<Way>, String> {
+    let pieces = toolpath.drawn(CHORDS).map_err(|e| e.to_string())?;
+    let across = pieces.iter().filter(|(how, a, b)| *how == Drawn::Rapid && ((a.x - b.x).abs() > SIDEWAYS || (a.y - b.y).abs() > SIDEWAYS));
+    once_each(across.map(|(_, a, b)| (a.z.min(b.z), *a, *b)).filter(|(tip, ..)| *tip < highest - THIN))
+}
+
+/// Pieces of a toolpath, each with its tip's height, as ways: each piece once, whichever way it
+/// goes (to a ten-thousandth of a millimetre), with its tip at the lowest.
+fn once_each(pieces: impl Iterator<Item = (f64, Vec3, Vec3)>) -> Result<Vec<Way>, String> {
+    let place = |p: Vec3| [(p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64];
+    let mut once: BTreeMap<[[i64; 2]; 2], (f64, Vec2, Vec2)> = BTreeMap::new();
+    for (tip, a, b) in pieces {
+        let (from, to) = (place(a), place(b));
         let key = if from <= to { [from, to] } else { [to, from] };
         let kept = once.entry(key).or_insert((tip, Vec2 { x: a.x, y: a.y }, Vec2 { x: b.x, y: b.y }));
         kept.0 = kept.0.min(tip);
@@ -258,7 +308,7 @@ fn lowest_ways(toolpath: &Toolpath) -> Result<Vec<Way>, String> {
         }
     }
     if ways.len() > MOST_HEIGHTS {
-        return Err(format!("it cuts at more than {MOST_HEIGHTS} heights"));
+        return Err(format!("it goes along at more than {MOST_HEIGHTS} heights"));
     }
     Ok(ways)
 }

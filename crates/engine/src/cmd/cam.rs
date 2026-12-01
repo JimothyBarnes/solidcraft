@@ -1845,9 +1845,12 @@ fn work(
     // Those that look at the whole tool beside what they cut (decision 0058 of the CAM work) have done so, and a
     // toolpath made by hand needs no part.
     use OperationKind::{Chamfer, Drill, Engrave, Manual};
-    if !matches!(op.operation, Manual { .. } | Drill { .. } | Chamfer { .. } | Engrave { .. }) {
+    if !matches!(op.operation, Manual { .. }) {
         let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
-        worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
+        if !matches!(op.operation, Drill { .. } | Chamfer { .. } | Engrave { .. }) {
+            worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
+        }
+        worked.warnings.extend(super::cam_clear::rapid_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
     }
     if let Some(text) = too_fast(setup, &worked.toolpath) {
         worked.warnings.insert(0, Warning { about: About::Tool, text });
