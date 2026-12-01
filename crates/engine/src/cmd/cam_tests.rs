@@ -3044,12 +3044,13 @@ fn each_operation_whose_cutter_is_meant_to_touch_the_part_looks_at_its_shank_and
     let words = "its shank or holder hits the part";
     // The wall is 60 taller than the base, whose top is at Z -61. How near the tool's axis gets to it, at Y 70:
     // - a round hole of 20 about Y 50 and 6 deep is bored with the axis 5 from its middle: 15;
-    // - round a boss of 20 x 20 and 4 high, up to Y 50, it goes 5 outside: 15;
+    // - round the outside of the base it goes 5 outside, at Y 85, where a block as tall as the wall stands up to Y 70
+    //   in place of it: 15 (round a boss beside a wall is refused, whatever the tool);
     // - along the middle of a slot of 10 at Y 55, with a tool as wide: 15;
     // - round a hole about Y 50 for M10 x 1.5 it goes 1.5 from its middle: 18.5.
     for (what, room) in [("bore", 15.0), ("contour", 15.0), ("slot", 15.0), ("thread", 18.5)] {
         for (more, hits) in [(0.1, true), (-0.1, false)] {
-            let mut s = beside_a_wall(10.0, 60.0);
+            let mut s = if what == "contour" { Session::default() } else { beside_a_wall(10.0, 60.0) };
             let holder = json!({"length": 40.0, "lower_diameter": 2.0 * (room + more), "upper_diameter": 2.0 * (room + more)});
             let mut tool = held(10.0, 20.0, 30.0);
             if what == "thread" {
@@ -3066,8 +3067,9 @@ fn each_operation_whose_cutter_is_meant_to_touch_the_part_looks_at_its_shank_and
                     ("cam.op.bore", 6, "contour", json!({"side": "inside", "openings": [[0, 10]], "top": -61.0}))
                 }
                 "contour" => {
-                    boxed(&mut s, [40.0, 30.0, 5.0], [20.0, 20.0, 9.0], "join");
-                    ("cam.op.contour", 6, "contour", json!({"edges": [[50, 30, 10]], "top": -57.0, "clear": 0.0}))
+                    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+                    boxed(&mut s, [40.0, 50.0, 5.0], [20.0, 20.0, 65.0], "join");
+                    ("cam.op.contour", 6, "contour", json!({"top": -61.0, "bottom": -65.0}))
                 }
                 "slot" => {
                     run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10}));
