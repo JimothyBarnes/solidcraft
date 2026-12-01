@@ -20,6 +20,8 @@ const MOST_STEPS: f64 = 20_000.0;
 /// Once a place is found, how much worse another has to be to be named instead, mm. It keeps a path
 /// that is too near all the way along from being looked at so closely all the way.
 const WORSE: f64 = 0.05;
+/// How much wider than its cutter a shank or a holder is to count as wider, mm.
+const WIDER: f64 = 1e-6;
 
 /// The part at one height, as a level plane there cuts it.
 #[derive(Clone, Debug)]
@@ -92,6 +94,10 @@ pub fn too_near(path: &[(Vec2, Vec2)], part: &[PartAt], needs: impl Fn(&PartAt) 
         if !needed.is_finite() {
             return Err(Error::BadValue("how wide the tool is is not finite".into()));
         }
+        // Nothing of the tool is there yet: it needs no room.
+        if needed <= 0.0 {
+            continue;
+        }
         let enough = if allow >= 0.0 { (needed + allow).hypot(0.5 * step) } else { needed + allow };
         // Only what is nearer than this is of interest.
         let mut least = worst.map_or(enough, |worst| enough.min(needed - worst.missing() - WORSE));
@@ -129,16 +135,40 @@ impl Tool {
     /// How far from its axis the tool is at the most anywhere up to `up` above its tip, mm: its
     /// cutter, its shank and, where its data describes one, its holder.
     pub fn widest(&self, up: f64) -> f64 {
+        self.beside(up, 0.0).fold(self.out(up), f64::max)
+    }
+
+    /// How far from its axis its shank and its holder are at the most anywhere up to `up` above
+    /// its tip, mm, where they are wider than its cutter: 0 where nothing of them is yet.
+    pub fn body(&self, up: f64) -> f64 {
+        self.beside(up, 0.5 * self.geometry.diameter + WIDER).fold(0.0, f64::max)
+    }
+
+    /// How far above its tip the first of its shank and its holder begins that is wider than its
+    /// cutter, mm; `None` when neither is anywhere.
+    pub fn body_from(&self) -> Option<f64> {
         let shape = ToolShape::of(self);
+        let least = 0.5 * self.geometry.diameter + WIDER;
         let pieces = shape.shank.windows(2).chain(shape.holder.windows(2));
-        let body = pieces.filter_map(|piece| match piece {
-            [[lower, from], [upper, to]] if *from <= up => {
-                let share = if to > from { ((up - from) / (to - from)).min(1.0) } else { 1.0 };
-                Some(lower.max(lower + (upper - lower) * share))
-            }
+        let begins = pieces.filter_map(|piece| match piece {
+            [[lower, from], [upper, _]] if lower.max(*upper) > least => Some(*from),
             _ => None,
         });
-        body.fold(self.out(up), f64::max)
+        begins.reduce(f64::min)
+    }
+
+    /// How wide each piece of its shank and its holder is at the most up to `up` above its tip,
+    /// of those that are wider than `least`.
+    fn beside(&self, up: f64, least: f64) -> impl Iterator<Item = f64> {
+        let shape = ToolShape::of(self);
+        let pieces: Vec<_> = shape.shank.windows(2).chain(shape.holder.windows(2)).map(<[[f64; 2]]>::to_vec).collect();
+        pieces.into_iter().filter_map(move |piece| match piece[..] {
+            [[lower, from], [upper, to]] if from <= up => {
+                let share = if to > from { ((up - from) / (to - from)).min(1.0) } else { 1.0 };
+                Some(lower.max(lower + (upper - lower) * share)).filter(|wide| *wide > least)
+            }
+            _ => None,
+        })
     }
 
     /// The heights above its tip where the tool's side turns or steps, mm: between two of them it

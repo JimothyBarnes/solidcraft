@@ -4,6 +4,7 @@
 //! is. A chamfer's tip is lower than its edge as well, so that a floor beside it may be in its way.
 //! Both are looked for along the toolpath itself, whichever way its edges are named, and are warned
 //! of. What can't be looked at is said too: it is not taken for clear.
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use solidcore_record::{Plane, Vec2};
@@ -189,6 +190,77 @@ fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<V
         tool.number, found.at.x, found.at.y, found.room, found.needs
     );
     Ok(vec![Warning { about: About::Tool, text }])
+}
+
+/// What to check where the shank or the holder of `tool` is too near the part as it goes along
+/// `toolpath` (decision 0060 of the CAM work): of an operation whose cutter is meant to touch the
+/// part, so that only what is wider than that is looked at. It is the part itself, whatever stock
+/// is still there.
+pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, toolpath: &Toolpath) -> Vec<Warning> {
+    let Some(begins) = tool.body_from() else { return Vec::new() };
+    looked(s, cmd, setup, placement, |reading| {
+        let ways = lowest_ways(toolpath)?;
+        let lowest = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
+        let from = lowest + begins;
+        if !(reading.highest > from + THIN) {
+            return Ok(Vec::new());
+        }
+        // Read once, from where it begins at the lowest: for the others it is not there yet lower down.
+        let found = (reading.between)(from, reading.highest)?;
+        let allow = if found.upright { CLOSE } else { BULGE };
+        let mut worst: Option<(TooNear, f64)> = None;
+        for way in &ways {
+            let wide = |part: &PartAt| tool.body(part.up_to - way.tip);
+            keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            if !found.upright {
+                let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
+                let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
+                keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            }
+        }
+        let Some((found, tip)) = worst else { return Ok(Vec::new()) };
+        let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
+        let text = format!(
+            "tool {}: its shank or holder {hits} the part, with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its shank or holder needs {:.3} mm. Do not run it like this: use a longer tool, or a narrower holder",
+            tool.number, found.at.x, found.at.y, found.room, found.needs
+        );
+        Ok(vec![Warning { about: About::Tool, text }])
+    })
+}
+
+/// Where `toolpath` cuts, each piece once, with the tip as low as it gets there: lower its shank
+/// and its holder are nearer to what stands beside it, at every height. A piece that goes down or up, as a ramp
+/// or a helix does, is taken to have its tip where the next level cut under it has (the lowest
+/// there is where none has): as low as it gets, or lower.
+fn lowest_ways(toolpath: &Toolpath) -> Result<Vec<Way>, String> {
+    let pieces = toolpath.drawn(CHORDS).map_err(|e| e.to_string())?;
+    let cuts: Vec<_> = pieces.iter().filter(|(how, ..)| *how != Drawn::Rapid).collect();
+    let mut levels: Vec<f64> = cuts.iter().filter(|(_, a, b)| (a.z - b.z).abs() <= SAME).map(|(_, a, b)| a.z.min(b.z)).collect();
+    levels.sort_by(f64::total_cmp);
+    levels.dedup_by(|a, b| (*a - *b).abs() <= SAME);
+    let lowest = cuts.iter().map(|(_, a, b)| a.z.min(b.z)).fold(f64::INFINITY, f64::min);
+    // To a ten-thousandth of a millimetre, whichever way it goes.
+    let place = |p: solidcore_record::Vec3| [(p.x * 1e4).round() as i64, (p.y * 1e4).round() as i64];
+    let mut once: BTreeMap<[[i64; 2]; 2], (f64, Vec2, Vec2)> = BTreeMap::new();
+    for (_, a, b) in cuts {
+        let low = a.z.min(b.z);
+        let tip = levels.iter().rev().find(|level| **level <= low + SAME).copied().unwrap_or(lowest);
+        let (from, to) = (place(*a), place(*b));
+        let key = if from <= to { [from, to] } else { [to, from] };
+        let kept = once.entry(key).or_insert((tip, Vec2 { x: a.x, y: a.y }, Vec2 { x: b.x, y: b.y }));
+        kept.0 = kept.0.min(tip);
+    }
+    let mut ways: Vec<Way> = Vec::new();
+    for (tip, a, b) in once.into_values() {
+        match ways.iter_mut().find(|way| way.tip == tip) {
+            Some(way) => way.path.push((a, b)),
+            None => ways.push(Way { from: tip, tip, path: vec![(a, b)] }),
+        }
+    }
+    if ways.len() > MOST_HEIGHTS {
+        return Err(format!("it cuts at more than {MOST_HEIGHTS} heights"));
+    }
+    Ok(ways)
 }
 
 /// Keeps `found`, at the height `z`, in place of one that misses less.

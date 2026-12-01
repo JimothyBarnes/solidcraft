@@ -41,6 +41,8 @@ fn inside_the_part_there_is_no_room_and_in_a_hole_there_is_as_much_as_to_its_wal
     let hole = [(v(50.0, 45.0), v(50.0, 55.0))];
     assert_eq!(too_near(&hole, &part, |_| 4.9, 0.0).unwrap(), None);
     assert!((too_near(&hole, &part, |_| 5.5, 0.0).unwrap().unwrap().room - 5.0).abs() < 0.06);
+    // Where nothing of the tool is it needs no room, even inside the part.
+    assert_eq!(too_near(&[(v(20.0, 20.0), v(22.0, 20.0))], &part, |_| 0.0, 0.1).unwrap(), None);
     // Out of the hole through its wall, and nothing at all.
     assert!(too_near(&[(v(50.0, 50.0), v(50.0, 70.0))], &part, |_| 0.5, 0.0).unwrap().is_some());
     assert_eq!(too_near(&[], &part, |_| 5.0, 0.0).unwrap(), None);
@@ -109,6 +111,17 @@ fn a_tool_is_as_wide_as_the_widest_of_its_cutter_shank_and_holder_up_to_there() 
     for turn in [0.0, 10.0, 15.0, 40.0, 50.0] {
         assert!(tool.turns().iter().any(|at| (at - turn).abs() < 1e-9), "{turn}: {:?}", tool.turns());
     }
+    // What is wider than the cutter: nothing up to 15, the shank from there, the holder from 40.
+    for (up, wide) in [(14.9, 0.0), (15.0, 13.0), (39.9, 13.0), (40.0, 20.0), (45.0, 25.0), (500.0, 30.0)] {
+        assert!((tool.body(up) - wide).abs() < 1e-9, "{up}: {} and not {wide}", tool.body(up));
+    }
+    assert_eq!(tool.body_from(), Some(15.0));
+    // A shank as wide as the cutter is not, and with no holder neither is anything.
+    tool.geometry.shank_diameter = 20.0;
+    assert_eq!((tool.body(39.9), tool.body(40.0), tool.body_from()), (0.0, 20.0, Some(40.0)));
+    let held = std::mem::take(&mut tool.holder.segments);
+    assert_eq!((tool.body(500.0), tool.body_from()), (0.0, None));
+    tool.holder.segments = held;
     // A shank narrower than the cutter takes nothing from it.
     tool.geometry.shank_diameter = 6.0;
     assert_eq!(tool.widest(30.0), 10.0);
