@@ -4079,6 +4079,89 @@ fn a_program_names_its_operations_and_its_tools_unless_asked_not_to() {
     assert!(refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "comments": "none"})).contains("parameters"));
 }
 
+/// What the simulation found, as the sheet, the program and its form say it: the same in all three.
+fn found_everywhere(s: &mut Session, what: &str) -> Vec<String> {
+    let params = json!({"setup": "setup-1", "post": "haas_mill"});
+    let found = |notes: Vec<String>| -> Vec<String> {
+        let ours = |n: &String| n.starts_with("The simulation") || n.starts_with("A tool goes") || n.contains(" was not simulated: ");
+        notes.into_iter().filter(ours).collect()
+    };
+    let notes = |value: &Value| value["notes"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let sheet = found(notes(&run(s, "cam.setup.sheet", json!({"setup": "setup-1"}))));
+    let form = found(crate::cmd::manufacture_program(s, &params).unwrap().notes);
+    let posted = found(notes(&run(s, "cam.post", params.clone())));
+    // Another choice of the form is another program, and the same is found.
+    let mut other = params;
+    other["program_number"] = json!(77);
+    let again = found(crate::cmd::manufacture_program(s, &other).unwrap().notes);
+    assert_eq!((&posted, &form, &again), (&sheet, &sheet, &sheet), "{what}");
+    sheet
+}
+
+#[test]
+fn a_program_and_its_form_say_what_the_simulation_finds_as_the_sheet_does_after_every_change() {
+    // As in `a_simulation_finds_a_holder_in_the_stock`.
+    let mut s = plate();
+    boxed(&mut s, [20.0, 20.0, 5.0], [60.0, 40.0, 15.0], "cut");
+    let held = |stick_out: f64| {
+        let mut tool = mill10();
+        tool["holder"] = json!({"stick_out": stick_out, "segments": [{"length": 30.0, "lower_diameter": 40.0, "upper_diameter": 40.0}]});
+        json!({"number": 2, "tool": tool})
+    };
+    run(&mut s, "cam.tool.edit", held(12.0));
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [[0, 0]]}}));
+    let holder = found_everywhere(&mut s, "a holder in the stock");
+    assert!(holder.len() == 1 && holder[0].contains("the deepest 4.00 mm (the holder), in Pocket 1."), "{holder:?}");
+    // Its tool changed, and changed back: each time what is true then.
+    run(&mut s, "cam.tool.edit", held(20.0));
+    assert!(found_everywhere(&mut s, "a longer tool").is_empty());
+    run(&mut s, "cam.tool.edit", held(12.0));
+    assert_eq!(found_everywhere(&mut s, "a short tool again"), holder);
+    // Its name.
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "name": "Roughing"}));
+    let named = found_everywhere(&mut s, "another name");
+    assert!(named.len() == 1 && named[0].ends_with("(the holder), in Roughing."), "{named:?}");
+    // The model: a hole 4 deep in the part beside the pocket is a cut into it, and is none where the model has an
+    // opening there, 10 deep; and is one again when that is undone.
+    run(&mut s, "cam.tool.edit", held(20.0));
+    assert!(found_everywhere(&mut s, "a longer tool, named").is_empty());
+    let drill =
+        json!({"setup": "setup-1", "tool": 2, "drill": {"holes": [[0, 35]], "top": 0.0, "depth": 5.0, "cycle": {"type": "drill", "dwell": 0}}});
+    run(&mut s, "cam.op.drill", drill);
+    let drilled = found_everywhere(&mut s, "a hole the model has not");
+    assert!(drilled.len() == 1 && drilled[0].starts_with("The simulation found 1 move(s) that cut into the part"), "{drilled:?}");
+    boxed(&mut s, [40.0, 65.0, 10.0], [20.0, 15.0, 15.0], "cut");
+    assert!(found_everywhere(&mut s, "the model has it now").is_empty());
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(found_everywhere(&mut s, "and not any more"), drilled);
+    // Switched off it is no part of the program.
+    run(&mut s, "cam.op.edit", json!({"id": "op-2", "suppressed": true}));
+    assert!(found_everywhere(&mut s, "switched off").is_empty());
+}
+
+#[test]
+fn a_program_says_what_the_simulation_leaves_out_and_finds_with_the_bodies_that_are_shown() {
+    // A hole that the model does not have is cut into the part, and a tap is left out: both are said.
+    let mut s = drilling();
+    run(&mut s, "cam.tool.create", json!({"tool": tap6()}));
+    let drill = |tool: u32, cycle: Value| json!({"setup": "setup-1", "tool": tool, "drill": {"holes": [[0, 0]], "depth": 10, "cycle": cycle}});
+    run(&mut s, "cam.op.drill", drill(3, json!({"type": "drill", "dwell": 0})));
+    let cut = found_everywhere(&mut s, "a drill");
+    assert!(cut.len() == 1 && cut[0].starts_with("The simulation found 1 move(s) that cut into the part"), "{cut:?}");
+    run(&mut s, "cam.op.drill", drill(5, json!({"type": "tap", "pitch": 1.0})));
+    let tapped = found_everywhere(&mut s, "and a tap");
+    assert!(tapped.len() == 2 && tapped[0] == cut[0] && tapped[1].contains("Drill 2 was not simulated: "), "{tapped:?}");
+    // The setup lists no bodies. With another one shown its stock and its zero are others, and the hole is in the air
+    // between the two. Hidden, it is as it was; and shown again.
+    run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 20, "corner": [200, 0, 0], "body_name": "Far"}));
+    let both = found_everywhere(&mut s, "two bodies");
+    assert_eq!(both, tapped[1..], "nothing is cut into");
+    show(&mut s, "Far", false);
+    assert_eq!(found_everywhere(&mut s, "one of them hidden"), tapped);
+    show(&mut s, "Far", true);
+    assert_eq!(found_everywhere(&mut s, "shown again"), both);
+}
+
 #[test]
 fn a_form_is_shown_the_program_before_it_is_saved() {
     // The block with its drill and its end mill, and nothing to cut yet: the reason, as
