@@ -129,6 +129,30 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
     Ok(heights)
 }
 
+/// The highest point of `bodies` (each with its name, for errors) over each place of `at`, which is
+/// in `plane`'s coordinates, with heights along its normal; `None` where there is nothing. `top` is
+/// a height nothing of the bodies passes.
+pub(super) fn tops_at(bodies: &[(&str, &Body)], plane: &Plane, at: &[Vec2], top: f64) -> Result<Vec<Option<f64>>, String> {
+    let up = plane.normal();
+    let from = |at: Vec2| plane.to_world(at) + up * (top + 1.0);
+    let mut tops: Vec<Option<f64>> = vec![None; at.len()];
+    for &(name, body) in bodies {
+        if body.is_mesh() {
+            return Err(format!("body '{name}' is a mesh and has no exact faces: convert it to a solid first"));
+        }
+        let together = |at: &[Vec2]| body.fire_rays(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
+        let one = |at: Vec2, by: f64| body.fire_ray(from(Vec2 { x: at.x + by, y: at.y + by }), -up).map(|hit| hit.map(|hit| hit.depth));
+        for (places, tops) in at.chunks(TOGETHER).zip(tops.chunks_mut(TOGETHER)) {
+            let met = depths(places, together, one).map_err(|e| format!("body '{name}': {e}"))?;
+            for (found, depth) in tops.iter_mut().zip(met) {
+                let height = depth.map(|depth| top + 1.0 - depth);
+                *found = found.map_or(height, |was| Some(height.map_or(was, |height| was.max(height))));
+            }
+        }
+    }
+    Ok(tops)
+}
+
 /// How far down the body is at each place of `at`, `None` where there is nothing: all asked
 /// `together`, which is much faster. Where that has an error, or not an answer for each, `one` is
 /// asked for each place, and [`BESIDE`] it where that has an error: an error is never taken for

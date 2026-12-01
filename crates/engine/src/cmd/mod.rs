@@ -36,6 +36,7 @@ mod cam_origin;
 mod cam_outline;
 mod cam_pockets;
 mod cam_posts;
+mod cam_shadow;
 mod cam_tools;
 mod cell_grid;
 pub(crate) mod clearance;
