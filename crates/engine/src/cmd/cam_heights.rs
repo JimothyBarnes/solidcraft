@@ -211,7 +211,7 @@ fn fill(heights: &mut [f64], field: &HeightField, outlines: &[Vec<Vec2>], height
 /// - A flat face, a cylinder and a cone: by its edges ([`hold_edges`]), and a cone by its tip. Each
 ///   place of it lies on a straight line in it that ends at its edges, or at that tip.
 /// - Any other: by the control points of its surface ([`hold_net`]).
-fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
+pub(super) fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
     let mut held = Held::default();
     match solidcraft_kernel::face_surface(body, face) {
         Some(FaceSurface::Sphere { center, radius }) => held.hold(center, radius),

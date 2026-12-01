@@ -55,6 +55,8 @@ const HAIR_ABOVE: f64 = THIN;
 /// Just above and just below a height where the tool turns, mm: there it has turned already, and not
 /// yet.
 const A_LITTLE: f64 = 1e-6;
+/// What is said of free-form faces that the tool reaches.
+const UNSURE: &str = "has free-form faces, where a hit can be missed";
 /// How many readings between two heights are kept, and how many shadows: more than an operation
 /// with as many heights as may be looked at asks for, as otherwise all of them are read each time.
 const BETWEEN_KEPT: usize = 2 * MOST_HEIGHTS;
@@ -205,7 +207,7 @@ pub(super) fn engrave_warnings(s: &Session, cmd: &str, setup: &Setup, placement:
 /// tool needs.
 fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<Vec<Warning>, String> {
     let turns = tool.turns();
-    let mut worst: Option<(TooNear, f64)> = None;
+    let mut found = Found::default();
     let mut heights: Vec<f64> = Vec::new();
     for way in ways.iter().filter(|way| reading.highest > way.from + THIN) {
         if !heights.contains(&way.from) {
@@ -215,16 +217,17 @@ fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<V
             return Err(format!("it cuts from more than {MOST_HEIGHTS} heights"));
         }
         let along = Along { tip: way.tip, from: way.from, width: &|up| tool.widest(up), turns: &turns, allow: cuts.allow() };
-        beside(reading, &way.path, &along, way.from, &mut worst)?;
+        beside(reading, &way.path, &along, way.from, &mut found)?;
     }
-    let Some((found, from)) = worst else { return Ok(Vec::new()) };
+    let unsure = found.unsure(tool);
+    let Some((found, from)) = found.worst else { return Ok(unsure.into_iter().collect()) };
     let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
     let (above, out) = cuts.words();
     let text = format!(
         "tool {} {hits} what stands taller than {above} (Z {from:.3} mm): at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its cutter, shank or holder needs {:.3} mm. Do not run it like this: use a narrower or a longer tool, or leave that {out} out",
         tool.number, found.at.x, found.at.y, found.room, found.needs
     );
-    Ok(vec![Warning { about: About::Tool, text }])
+    Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
 }
 
 /// What to check where the shank or the holder of `tool` is too near the part as it goes along
@@ -238,18 +241,19 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
         // From where it begins at the lowest, for all of them: for the others it is not there yet lower down.
         let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min) + begins;
         let turns: Vec<f64> = tool.turns().into_iter().filter(|turn| *turn >= begins).collect();
-        let mut worst: Option<(TooNear, f64)> = None;
+        let mut found = Found::default();
         for way in &ways {
             let along = Along { tip: way.tip, from, width: &|up| tool.body(up), turns: &turns, allow: OTHERS };
-            beside(reading, &way.path, &along, way.tip, &mut worst)?;
+            beside(reading, &way.path, &along, way.tip, &mut found)?;
         }
-        let Some((found, tip)) = worst else { return Ok(Vec::new()) };
+        let unsure = found.unsure(tool);
+        let Some((found, tip)) = found.worst else { return Ok(unsure.into_iter().collect()) };
         let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
         let text = format!(
             "tool {}: its shank or holder {hits} the part, with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its shank or holder needs {:.3} mm. Do not run it like this: use a longer tool, or a narrower holder",
             tool.number, found.at.x, found.at.y, found.room, found.needs
         );
-        Ok(vec![Warning { about: About::Tool, text }])
+        Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
     })
 }
 
@@ -271,13 +275,13 @@ pub(super) fn rapid_warnings(
         let ways = ways_across(toolpath, reading.highest, from_start)?;
         let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
         let turns = tool.turns();
-        let (mut straight, mut bent): (Option<(TooNear, f64)>, Option<(TooNear, f64)>) = (None, None);
+        let (mut straight, mut bent) = (Found::default(), Found::default());
         for way in &ways {
             // There is nothing of it below its tip.
             let width = |up: f64| if up > 0.0 { tool.widest(up).max(THIN) } else { 0.0 };
             let along = Along { tip: way.tip, from, width: &width, turns: &turns, allow: OTHERS };
             beside(reading, &way.path, &along, way.tip, &mut straight)?;
-            if straight.is_none() {
+            if straight.worst.is_none() {
                 let across: Vec<(Vec2, Vec2)> = way.path.iter().copied().filter(|(a, b)| sideways(a.x, b.x) && sideways(a.y, b.y)).collect();
                 beside_boxes(reading, &across, &along, way.tip, &mut bent)?;
             }
@@ -288,23 +292,24 @@ pub(super) fn rapid_warnings(
                 found.at.x, found.at.y, found.room, found.needs
             )
         };
-        let text = if let Some(worst) = straight {
+        let unsure = straight.unsure(tool).or_else(|| bent.unsure(tool));
+        let text = if let Some(worst) = straight.worst {
             let hits = if worst.0.missing() > 0.0 { "hits" } else { "all but touches" };
             format!(
                 "tool {} {hits} the part on its way across at the rapid rate, {}. Do not run it like this: raise the height it goes across at",
                 tool.number,
                 place(worst)
             )
-        } else if let Some(worst) = bent {
+        } else if let Some(worst) = bent.worst {
             format!(
                 "tool {} may hit the part on its way across at the rapid rate, where the machine does not go in a straight line, {}. Raise the height it goes across at, or make sure of how the machine goes",
                 tool.number,
                 place(worst)
             )
         } else {
-            return Ok(Vec::new());
+            return Ok(unsure.into_iter().collect());
         };
-        Ok(vec![Warning { about: About::Tool, text }])
+        Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
     })
 }
 
@@ -322,18 +327,46 @@ struct Along<'a> {
     allow: [f64; 2],
 }
 
+/// What is found beside an operation's ways.
+#[derive(Default)]
+struct Found {
+    /// The place that misses the most room, with the height that is said of it.
+    worst: Option<(TooNear, f64)>,
+    /// A place where the tool reaches a free-form face, or what may be one, with its tip's height.
+    unsure: Option<(Vec2, f64)>,
+}
+
+impl Found {
+    /// What to check beside free-form faces, where the tool reaches any.
+    fn unsure(&self, tool: &Tool) -> Option<Warning> {
+        let (at, tip) = self.unsure?;
+        let text = format!(
+            "tool {}: what is beside its way near X {:.3} mm Y {:.3} mm, with its tip at Z {tip:.3} mm, {UNSURE}: measure that the tool, its shank and its holder clear them",
+            tool.number, at.x, at.y
+        );
+        Some(Warning { about: About::Tool, text })
+    }
+}
+
+/// Leaves the first of `warnings` that says there are free-form faces: an operation is looked at
+/// for more than one thing, and one says it for all.
+pub(super) fn say_unsure_once(warnings: &mut Vec<Warning>) {
+    let mut said = false;
+    warnings.retain(|warning| !warning.text.contains(UNSURE) || !std::mem::replace(&mut said, true));
+}
+
 /// How near something is to a way: the place that misses the most of the room it needs at each of
 /// these, where one misses any of it and what is allowed.
 type Near<'a> = &'a dyn Fn(&[PartAt], &dyn Fn(&PartAt) -> f64, f64) -> Result<Option<TooNear>, String>;
 
-/// Keeps in `worst`, with the height `z`, the place along `path` that misses the most room.
-fn beside(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, worst: &mut Option<(TooNear, f64)>) -> Result<(), String> {
-    looked_beside(reading, path, along, z, worst, &|part, needs, allow| too_near(path, part, needs, allow).map_err(|e| e.to_string()))
+/// Adds to `found` what is beside `path`, with the height `z`.
+fn beside(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found) -> Result<(), String> {
+    looked_beside(reading, path, along, z, found, &|part, needs, allow| too_near(path, part, needs, allow).map_err(|e| e.to_string()))
 }
 
 /// As [`beside`], where the tool may go by any way in the box between the ends of each of `pieces`.
-fn beside_boxes(reading: &Reading, pieces: &[(Vec2, Vec2)], along: &Along, z: f64, worst: &mut Option<(TooNear, f64)>) -> Result<(), String> {
-    looked_beside(reading, pieces, along, z, worst, &|part, needs, allow| {
+fn beside_boxes(reading: &Reading, pieces: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found) -> Result<(), String> {
+    looked_beside(reading, pieces, along, z, found, &|part, needs, allow| {
         let mut found: Option<TooNear> = None;
         for (a, b) in pieces {
             let here = too_near_between(*a, *b, part, needs, allow).map_err(|e| e.to_string())?;
@@ -343,47 +376,34 @@ fn beside_boxes(reading: &Reading, pieces: &[(Vec2, Vec2)], along: &Along, z: f6
     })
 }
 
-fn looked_beside(
-    reading: &Reading,
-    path: &[(Vec2, Vec2)],
-    along: &Along,
-    z: f64,
-    worst: &mut Option<(TooNear, f64)>,
-    near: Near,
-) -> Result<(), String> {
+fn looked_beside(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found, near: Near) -> Result<(), String> {
     if path.is_empty() || !(reading.highest > along.from + THIN) {
         return Ok(());
     }
     let wide = |part: &PartAt| if part.up_to > along.tip + THIN { (along.width)(part.up_to - along.tip) } else { 0.0 };
     let [upright, sloping] = along.allow;
-    let found = (reading.between)(along.from, reading.highest)?;
-    if found.upright {
-        keep(worst, near(&found.part, &wide, upright)?, z);
+    let between = (reading.between)(along.from, reading.highest)?;
+    if between.upright {
+        keep(&mut found.worst, near(&between.part, &wide, upright)?, z);
         return Ok(());
     }
-    if below_shadows(reading, path, along, z, worst, near)? {
+    if below_shadows(reading, path, along, z, found, near)? {
         // The kernel can miss parts of a free-form face's silhouettes: these are not proof, and neither
         // are sections, but one may show what the other does not.
-        keep(worst, near(&(reading.sampled)(along.from, reading.highest)?.part, &wide, sloping)?, z);
+        keep(&mut found.worst, near(&(reading.sampled)(along.from, reading.highest)?.part, &wide, sloping)?, z);
     }
     Ok(())
 }
 
-/// Looks for what is beside `path` in the part's shadows; whether any had free-form faces.
+/// Looks for what is beside `path` in the part's shadows; whether the tool reaches any free-form
+/// faces in them, or what may be one.
 ///
 /// Between two heights the tool is at least as wide as just above the lower one, and no wider than
 /// just below the upper one. Everything of the part there is in the shadow at the lower one. So it hits
 /// where it is nearer to that than the first, and is clear where it is as far as the second. Where
 /// neither is so, the heights between are halved. Between two turns of a tool whose side is
 /// upright there both are the same, and one shadow is all that is read.
-fn below_shadows(
-    reading: &Reading,
-    path: &[(Vec2, Vec2)],
-    along: &Along,
-    z: f64,
-    worst: &mut Option<(TooNear, f64)>,
-    near: Near,
-) -> Result<bool, String> {
+fn below_shadows(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found, near: Near) -> Result<bool, String> {
     // Where each run of it begins: if that is not in a shadow and it goes near none of its edges, none
     // of the run is in it.
     let mut starts: Vec<Vec2> = Vec::new();
@@ -408,20 +428,30 @@ fn below_shadows(
     while let Some((low, high)) = bands.pop() {
         let least = (along.width)(low - along.tip + A_LITTLE);
         let most = (along.width)(high - along.tip - A_LITTLE).max(least);
-        // Nothing of it is there, or nothing there can be worse than what was found.
-        if !(most > 0.0) || worst.is_some_and(|(worst, _)| most <= worst.missing()) {
+        // Nothing of it is there.
+        if !(most > 0.0) {
             continue;
         }
         let shadow = (reading.shadow)(low + HAIR_ABOVE.min(0.25 * (high - low)))?;
-        freeform |= shadow.freeform;
+        if !freeform
+            && let Some(boxes) = &shadow.freeform
+            && let Some(reached) = near(std::slice::from_ref(boxes), &|_| most, 0.0)?
+        {
+            freeform = true;
+            found.unsure = found.unsure.or(Some((reached.at, along.tip)));
+        }
+        // Nothing there can be worse than what was found.
+        if found.worst.is_some_and(|(worst, _)| most <= worst.missing()) {
+            continue;
+        }
         let inside = starts.iter().zip(&tops).find(|(_, top)| top.is_some_and(|top| top > low + THIN)).map(|(at, _)| *at);
         let within = |needs: f64, allow: f64, measured: f64| -> Result<Option<TooNear>, String> {
             if let Some(at) = inside {
                 return Ok(Some(TooNear { at, room: 0.0, needs }));
             }
-            let found = near(std::slice::from_ref(&shadow.part), &|_| needs, allow)?;
+            let exact = near(std::slice::from_ref(&shadow.part), &|_| needs, allow)?;
             let other = near(std::slice::from_ref(&shadow.measured), &|_| needs, measured)?;
-            Ok(other.filter(|other| found.is_none_or(|found| other.missing() > found.missing())).or(found))
+            Ok(other.filter(|other| exact.is_none_or(|exact| other.missing() > exact.missing())).or(exact))
         };
         // What is only measured has that 0.1 mm more whatever is cut: no wall that is meant to be touched is.
         let Some(may) = within(most, sloping + shadow.off, sloping.max(BULGE) + shadow.measured_off)? else { continue };
@@ -429,19 +459,19 @@ fn below_shadows(
         let touches = sloping.min(0.0);
         let does = if least > 0.0 { within(least, touches, touches)? } else { None };
         if does.is_some_and(|does| does.missing() > 0.0) {
-            keep(worst, does, z);
+            keep(&mut found.worst, does, z);
         }
-        if worst.is_some_and(|(worst, _)| may.missing() <= worst.missing() + MUCH_WORSE) {
+        if found.worst.is_some_and(|(worst, _)| may.missing() <= worst.missing() + MUCH_WORSE) {
             continue;
         }
         if most - least <= NARROW {
-            keep(worst, Some(TooNear { needs: least, ..may }), z);
+            keep(&mut found.worst, Some(TooNear { needs: least, ..may }), z);
         } else if halved < MOST_HALVED {
             halved += 1;
             let middle = 0.5 * (low + high);
             bands.extend([(middle, high), (low, middle)]);
         } else {
-            keep(worst, Some(may), z);
+            keep(&mut found.worst, Some(may), z);
         }
     }
     Ok(freeform)

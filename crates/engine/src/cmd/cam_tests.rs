@@ -3521,6 +3521,44 @@ fn a_rod_that_lies_is_not_missed_on_the_way_across() {
 }
 
 #[test]
+fn a_free_form_side_is_looked_at_and_where_the_tool_reaches_it_that_a_hit_can_be_missed_is_said_once() {
+    // A way across at Z -96, 5 over the base, beside a loft through circles of 10, 40 and 10, 50 apart: its belly is 20
+    // from its middle, and a tool of 6 needs 23. Far from it nothing is said. (The drill's own check and the rapids' both
+    // reach it.) Beside an ellipse that goes straight up, 60 by 40 at its axes, nothing is unsure: it is seen edge-on.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (lofted, away, hits, unsure) in
+        [(true, 22.5, true, true), (true, 23.5, false, true), (true, 70.0, false, false), (false, 22.8, true, false), (false, 23.2, false, false)]
+    {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 200, "width": 160, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        if lofted {
+            for (name, z, diameter) in [("S0", 10, 10), ("S1", 60, 40), ("S2", 110, 10)] {
+                run(&mut s, "sketch.create", json!({"plane": {"origin": [100, 80, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+                run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": diameter}));
+                run(&mut s, "sketch.finish", json!({}));
+            }
+            let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
+            run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+        } else {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10}));
+            run(&mut s, "sketch.ellipse", json!({"center": [100, 80], "major": [130, 80], "minor_radius": 20}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": 100, "operation": "join", "profiles": "all", "targets": ["Plate"]}));
+        }
+        let bounds = s.world_state().unwrap().bodies[0].body.exact_bounds().unwrap();
+        assert!((bounds.max.z - 110.0).abs() < 1e-6, "{bounds:?}");
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill =
+            json!({"holes": [[-60, away], [60, away]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
+        let what = format!("lofted: {lofted}, {away} away");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "has free-form faces, where a hit can be missed", &what), unsure, "{what}");
+    }
+}
+
+#[test]
 fn a_thin_post_that_leans_is_not_missed_beside_a_hole() {
     // A post 0.5 by 2 that leans along X, 50 over 110 up, with its side at Y -1 and its top 105 over the base. Halfway
     // between two of the heights the part is read at, Z -62.25 and -53.5, its middle is at X 49.4 of the model. A hole

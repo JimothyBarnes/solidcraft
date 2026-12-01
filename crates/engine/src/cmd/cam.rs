@@ -1856,6 +1856,7 @@ fn work(
             worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
         }
         worked.warnings.extend(super::cam_clear::rapid_warnings(s, cmd, setup, &placement, tool, &worked.toolpath, goes_on(d, setup, op)));
+        super::cam_clear::say_unsure_once(&mut worked.warnings);
     }
     if let Some(text) = too_fast(setup, &worked.toolpath) {
         worked.warnings.insert(0, Warning { about: About::Tool, text });

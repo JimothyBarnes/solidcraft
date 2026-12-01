@@ -9,13 +9,15 @@
 //! place is in it is another question, for the part's highest point there ([`super::cam_heights`]).
 //!
 //! What can't be read is an error, and never taken for nothing being there.
-use solidcore_record::{Plane, Seg2, Vec3};
+use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
 use solidcraft_cam::PartAt;
+use solidcraft_doc::project::extruded_along;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_geom::{Aabb2, Seg2Geom};
 use solidcraft_kernel::{Body, PlanarPiece, hlr, projection};
 
+use super::cam_heights::around;
 use super::cam_outline::{cut_faces, fitted, spline_arcs};
 
 /// How many samples of each piece of a face's edge its silhouettes are trimmed by. With the 1,024
@@ -39,8 +41,9 @@ pub(super) struct Shadow {
     pub measured: PartAt,
     /// How far off those are at the samples at the most, mm.
     pub measured_off: f64,
-    /// Whether it has faces that are free-form, whose silhouettes the kernel can miss parts of.
-    pub freeform: bool,
+    /// The boxes round its free-form faces, seen from above, but for those that go straight up: the
+    /// kernel can miss parts of the silhouettes of the others. Each holds all of its face.
+    pub freeform: Option<PartAt>,
 }
 
 /// The shadow of `bodies` (each with its name, for errors) above `plane`.
@@ -57,7 +60,7 @@ pub(super) fn shadow(bodies: &[(&str, &Body)], plane: &Plane) -> Result<Shadow, 
         off: found.off,
         measured: PartAt::of_edges(0.0, found.measured),
         measured_off: found.measured_off,
-        freeform: found.freeform,
+        freeform: (!found.freeform.is_empty()).then(|| PartAt::new(0.0, found.freeform.into_iter().map(|ring| vec![ring]).collect())),
     })
 }
 
@@ -68,7 +71,7 @@ struct Found {
     off: f64,
     measured: Vec<Seg2>,
     measured_off: f64,
-    freeform: bool,
+    freeform: Vec<Loop2>,
 }
 
 /// Adds the edges of `kept`, seen in `plane`, to `segs`.
@@ -96,12 +99,17 @@ fn edges(kept: &Body, plane: &Plane, segs: &mut Vec<Seg2>) -> Result<(), String>
 /// Adds the silhouettes of `kept`'s curved faces, seen from above `plane`, to what is `found`.
 fn silhouettes(kept: &Body, plane: &Plane, found: &mut Found) -> Result<(), String> {
     let said = |e: hlr::HlrError| format!("its outline can't be found ({e:?})");
-    let opts = hlr::Options { trim_samples: SAMPLES, threads: 1, freeform: true, ..hlr::Options::default() };
+    let mut opts = hlr::Options { trim_samples: SAMPLES, threads: 1, ..hlr::Options::default() };
     let def = hlr::prepare(kept.record(), &opts).map_err(said)?;
     if let Some((_, why)) = def.report.unsupported_trims.first() {
         return Err(format!("a face can't be read ({why})"));
     }
-    found.freeform |= !def.report.freeform_faces.is_empty();
+    // A face that goes straight up is seen edge-on all over: its edges are all there is of it.
+    let others = def.report.freeform_faces.iter().copied().filter(|face| !extruded_along(kept.record(), *face, plane.normal()));
+    for face in others {
+        opts.freeform = true;
+        found.freeform.push(seen_box(kept, face, plane)?);
+    }
     let view = hlr::View { x: plane.x, y: plane.y, d: plane.normal() };
     let placed = hlr::Placement { body: 0, rotation: [Vec3::X, Vec3::Y, Vec3::Z], translation: Vec3::ZERO - plane.origin };
     let trimmed = def.report.max_trim_chord;
@@ -121,6 +129,25 @@ fn silhouettes(kept: &Body, plane: &Plane, found: &mut Found) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// The box round `kept`'s face `face`, or round all of it where that can't be told, as it is seen in
+/// `plane`.
+fn seen_box(kept: &Body, face: usize, plane: &Plane) -> Result<Loop2, String> {
+    let [lo, hi] = match around(kept, face) {
+        Some(held) => held,
+        None => kept.exact_bounds().map(|bounds| [bounds.min, bounds.max]).map_err(|e| e.to_string())?,
+    };
+    let corner =
+        |k: usize| Vec3 { x: if k & 1 == 0 { lo.x } else { hi.x }, y: if k & 2 == 0 { lo.y } else { hi.y }, z: if k & 4 == 0 { lo.z } else { hi.z } };
+    let seen: Aabb2 = (0..8).map(|k| plane.to_local(corner(k))).collect();
+    if seen.is_empty() {
+        return Err("where a free-form face is is not known".into());
+    }
+    let (right, left) = (Vec2 { x: seen.max.x, y: seen.min.y }, Vec2 { x: seen.min.x, y: seen.max.y });
+    let corners = [seen.min, right, seen.max, left, seen.min];
+    let segs = corners.windows(2).filter_map(|ends| <[Vec2; 2]>::try_from(ends).ok()).map(|[a, b]| Seg2::Line { a, b }).collect();
+    Ok(Loop2 { segs })
 }
 
 /// Adds `seg` to `segs` as lines and arcs, unless it is a point.
