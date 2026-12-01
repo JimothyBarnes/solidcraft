@@ -132,6 +132,7 @@ mod prism_curve;
 mod prism_measure;
 pub mod profile;
 pub mod provenance;
+mod rays;
 mod record;
 #[cfg(test)]
 mod record_eval_tests;

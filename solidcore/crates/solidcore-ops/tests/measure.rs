@@ -1183,6 +1183,62 @@ fn a_fired_ray_meets_the_exact_face_edge_or_nothing() {
     );
 }
 
+/// Rays fired together (`Body::fire_rays`) answer, each, the very distance one ray does: onto a
+/// box's top, through its edge and past it; and down at cones, a sphere and a cylinder through
+/// their axes, seams and rims, and a ten-millionth beside them (where the first face met,
+/// `Body::face_hit_by_ray`, can be none though the body is there). No rays have no answers. One
+/// ray that is refused, as it starts on the body or a coordinate is not finite, refuses them all.
+#[test]
+fn rays_fired_together_answer_each_as_one_ray_does() {
+    all_fixes();
+    let down = [0.0, 0.0, -1.0];
+    let b = make_box([0.0; 3], [10.0; 3]).unwrap();
+    let (_, order) = b.to_record().unwrap();
+    let at = [[3.0, 4.0, 20.0], [10.0, 5.0, 20.0], [30.0, 5.0, 20.0]];
+    let met = b.fire_rays(&at, [0.0, 0.0, -2.0]).unwrap();
+    assert!(
+        matches!(met[..], [Some(top), Some(edge), None] if near(top, 10.0, 1e-12) && near(edge, 10.0, 1e-9)),
+        "{met:?}"
+    );
+    assert_eq!(b.fire_rays(&[], down), Ok(Vec::new()));
+    for bad in [[3.0, 4.0, 10.0], [f64::NAN, 4.0, 20.0]] {
+        assert!(b.fire_ray(&order, bad, down).is_err(), "{bad:?}");
+        assert!(b.fire_rays(&[at[0], bad, at[2]], down).is_err(), "{bad:?}");
+    }
+    assert_eq!(b.fire_rays(&at, [0.0; 3]), Err(Error::Argument));
+    // The refusals changed nothing.
+    assert_eq!(b.fire_rays(&at, down), Ok(met));
+
+    for (what, body) in [
+        ("cone", solidcore_ops::make_cone([0.0; 3], 10.0, 4.0, 6.0)),
+        (
+            "pointed cone",
+            solidcore_ops::make_cone([0.0; 3], 10.0, 0.0, 6.0),
+        ),
+        ("sphere", make_sphere([0.0; 3], 10.0)),
+        ("cylinder", make_cylinder([0.0; 3], 10.0, 6.0)),
+    ] {
+        let body = body.unwrap();
+        let (_, order) = body.to_record().unwrap();
+        let grid = [0.0, 1e-7].iter().flat_map(|off| {
+            (-12..=12).flat_map(move |i| {
+                (-12..=12).map(move |j| [f64::from(i) + off, f64::from(j) + off, 20.0])
+            })
+        });
+        // Any that one ray refuses would refuse them all.
+        let (mut origins, mut one) = (Vec::new(), Vec::new());
+        for p in grid {
+            if let Ok(hit) = body.fire_ray(&order, p, down) {
+                origins.push(p);
+                one.push(hit.map(|hit| hit.distance));
+            }
+        }
+        assert!(origins.len() > 1200, "{what}: {}", origins.len());
+        assert!(one.iter().flatten().count() > 600, "{what}");
+        assert_eq!(body.fire_rays(&origins, down), Ok(one), "{what}");
+    }
+}
+
 /// Along each straight edge of a 1 x 2 x 3 box, `edge_points` gives `n` points evenly inside
 /// the edge: one point is `edge_middle`'s, and of three points the middle one is at the edge's
 /// middle and each is a quarter of the edge's length from its neighbours, so none is at an end.
