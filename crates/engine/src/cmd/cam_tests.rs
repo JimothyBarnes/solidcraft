@@ -2805,6 +2805,58 @@ fn a_chamfer_is_warned_of_for_what_is_taller_where_the_simulation_finds_it_cut()
 }
 
 #[test]
+fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
+    let along = |picks: Value| half_wide(json!({"edges": "chains", "chains": picks}));
+    // A boss 30 x 30 with a wall 25 taller all round it, `gap` away. Along the boss the tool's axis is 0.5 from it, which
+    // needs a gap of 10.5; where its arcs on to it and off it begin and end it is 2 further out, and that needs 12.5.
+    for (gap, hits) in [(9.0, true), (11.0, true), (12.4, true), (12.6, false)] {
+        let mut s = Session::default();
+        let (size, inside) = (70.0 + 2.0 * gap, 30.0 + 2.0 * gap);
+        run(&mut s, "solid.box", json!({"length": size, "width": size, "height": 40, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [20.0, 20.0, 5.0], [inside, inside, 50.0], "cut");
+        boxed(&mut s, [20.0 + gap, 20.0 + gap, 0.0], [30.0, 30.0, 15.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let params = along(json!([[35.0 + gap, 20.0 + gap, 15.0]]));
+        assert_eq!(taller_in_its_form(&s, &params).is_some(), hits, "a gap of {gap}");
+        let id = run(&mut s, "cam.op.chamfer", params)["id"].clone();
+        let made = run(&mut s, "cam.op.toolpath", json!({"id": id}));
+        assert_eq!(made["numbers"]["leads"], json!([2.0]));
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.25}));
+        assert_eq!(sim["gouge_count"].as_u64() > Some(0), hits, "a gap of {gap}: {}", sim["gouges"]);
+    }
+    // A boss in two steps, 3 taller than the edge and then 25: 4 is needed beside the first and 10 beside the second,
+    // and there is 0.5 more than each is set in. The one that misses the most is named.
+    for (low, tall, needs) in [(4.0, 8.0, Some("needs 10.000 mm")), (3.0, 12.0, Some("needs 4.000 mm")), (4.0, 10.0, None)] {
+        let mut s = bossed(low, 3.0);
+        boxed(&mut s, [tall, tall, 10.0], [100.0 - 2.0 * tall, 80.0 - 2.0 * tall, 25.0], "join");
+        let said = taller_in_its_form(&s, &along(json!([[50, 0, 10]])));
+        assert_eq!(said.is_some(), needs.is_some(), "{low} and {tall}: {said:?}");
+        assert!(needs.is_none_or(|needs| said.as_deref().is_some_and(|said| said.contains(needs))), "{low} and {tall}: {said:?}");
+    }
+    // The boss's own top edge, where nothing is taller, and the base's, whichever is picked first. The way round the
+    // one is not taken for the way round the other.
+    for (set_in, hits) in [(5.0, true), (12.0, false)] {
+        let s = bossed(set_in, 25.0);
+        let (top, base) = (json!([50.0, set_in, 35.0]), json!([50.0, 0.0, 10.0]));
+        for picks in [json!([top, base]), json!([base, top])] {
+            let said = taller_in_its_form(&s, &along(picks.clone()));
+            assert_eq!(said.is_some(), hits, "{picks}: {said:?}");
+            assert!(said.is_none_or(|said| said.contains("taller than the edge (Z -26.000 mm)")), "{picks}");
+        }
+    }
+    // Another body of the setup, 25 taller and `gap` beside the one whose edge it is.
+    for (gap, hits) in [(8.0, true), (14.0, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        run(&mut s, "solid.box", json!({"length": 20, "width": 80, "height": 35, "corner": [100.0 + gap, 0, 0], "body_name": "Post"}));
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        assert_eq!(taller_in_its_form(&s, &along(json!([[50, 0, 10]]))).is_some(), hits, "a body {gap} away");
+    }
+}
+
+#[test]
 fn beside_a_sloping_wall_a_chamfers_tool_is_as_wide_as_it_is_at_each_height() {
     // The cone's wall goes in by 0.6 for each millimetre up. `up` above the edge the tool is `up + 1` from its axis
     // to its side, and 10 from 9 up, and the wall is 0.5, what it is set in and 0.6 of `up` away: the most is
