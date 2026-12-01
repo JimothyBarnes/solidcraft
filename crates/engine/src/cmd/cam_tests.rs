@@ -3242,9 +3242,27 @@ fn the_way_from_one_operation_to_the_next_is_looked_at_as_the_machine_goes_it() 
         for (post, said) in [("haas_mill", haas), ("fanuc_mill", fanuc), ("rs274", generic)] {
             assert_eq!(count(&mut s, "cam.post", json!({"setup": "setup-1", "post": post})), said, "{what}, {post}");
         }
-        // Of the operation that comes there, and one that is not done does not count as the one before.
-        let sheet_notes = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string();
-        assert!(sheet == 0 || sheet_notes.contains("op-2"), "{what}: {sheet_notes}");
+        // Of the operation that comes there.
+        let said = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string();
+        assert_eq!(said.matches(&format!("Drill 2: tool 6 {words}")).count(), sheet, "{what}: {said}");
+    }
+    // One with another tool between them, and the same one switched off: then there is no change of tool.
+    let mut s = with_a_wall_between();
+    for number in [6, 7] {
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(number)}));
+    }
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    for (tool, x, y) in [(6, -20.0, -25.0), (7, 20.0, -25.0), (6, -20.0, 25.0)] {
+        let drill = json!({"holes": [[x, y]], "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let heights = json!({"retract": at(-55.0), "clearance": at(-50.0)});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "heights": heights, "drill": drill}));
+    }
+    for (off, hits) in [(false, 0), (true, 1)] {
+        run(&mut s, "cam.op.edit", json!({"id": "op-2", "suppressed": off}));
+        for (command, params) in [("cam.setup.sheet", json!({"setup": "setup-1"})), ("cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))] {
+            let said = run(&mut s, command, params)["notes"].to_string();
+            assert_eq!(said.matches(words).count(), hits, "switched off: {off}, {command}: {said}");
+        }
     }
 }
 
