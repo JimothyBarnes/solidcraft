@@ -51,7 +51,7 @@ impl TooNear {
 
 impl PartAt {
     pub fn new(up_to: f64, pieces: Vec<Vec<Loop2>>) -> PartAt {
-        let edges = pieces.iter().flatten().flat_map(|ring| &ring.segs).map(|seg| (seg.bounds(), seg.clone())).collect();
+        let edges = pieces.iter().flatten().flat_map(|ring| &ring.segs).map(|seg| (seg.bounds(), *seg)).collect();
         PartAt { up_to, pieces, edges }
     }
 
