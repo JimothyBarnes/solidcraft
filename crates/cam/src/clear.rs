@@ -190,11 +190,14 @@ impl Tool {
         })
     }
 
-    /// The heights above its tip where the tool's side turns or steps, mm: between two of them it
-    /// is straight.
+    /// The heights above its tip where the tool's side turns or steps, mm, each once and from the
+    /// lowest up: between two of them it is straight.
     pub fn turns(&self) -> Vec<f64> {
         let shape = ToolShape::of(self);
-        [shape.cutting, shape.shank, shape.holder].iter().flatten().map(|point| point[1]).collect()
+        let mut turns: Vec<f64> = [shape.cutting, shape.shank, shape.holder].iter().flatten().map(|point| point[1]).collect();
+        turns.sort_by(f64::total_cmp);
+        turns.dedup();
+        turns
     }
 }
 

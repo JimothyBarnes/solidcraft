@@ -3290,6 +3290,70 @@ fn a_way_over_what_is_lower_than_the_tip_is_clear_where_another_goes_lower() {
     }
 }
 
+/// A base 100 x 120 x 10 with a cone on it, 30 across at its bottom and 6 at its top, 60 higher, with its middle at
+/// (0, 30) in the WCS: `up` over the base it is 15 - 0.2 `up` from its middle to its side. The base's top is at Z -61.
+fn with_a_cone() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 120, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    let cone = json!({"diameter": 30, "top_diameter": 6, "height": 60, "base": [50, 90, 10], "operation": "join", "targets": ["Plate"]});
+    run(&mut s, "solid.cone", cone);
+    s
+}
+
+/// A tool `diameter` across whose holder is 20 across from `stick_out` above its tip and 60 across from 20 above that.
+fn stepped_holder(diameter: f64, stick_out: f64) -> Value {
+    let mut tool = held(diameter, stick_out, 20.0);
+    tool["geometry"]["diameter"] = json!(diameter);
+    tool["holder"]["segments"] = json!([
+        {"length": 20.0, "lower_diameter": 20.0, "upper_diameter": 20.0},
+        {"length": 40.0, "lower_diameter": 60.0, "upper_diameter": 60.0}
+    ]);
+    tool
+}
+
+#[test]
+fn a_holder_that_is_wider_higher_up_is_looked_at_beside_a_cone_where_it_gets_wider() {
+    // 40 above the tip the holder is 30 from its axis to its side. A pocket 4 deep has its tip at Z -65, and so that is
+    // at Z -25, 36 over the base, where the cone is 7.8: 37.8 from axis to axis. That height is between two of those the
+    // part is read at anyway, and at the next one up, at Z -23, it would be 37.4. It is as well where a deeper pocket far
+    // away has the part read from lower down: there the next one up is at Z -21.8, and it would be 37.2.
+    for deeper in [false, true] {
+        for (away, hits) in [(37.7, true), (38.0, false)] {
+            let mut s = with_a_cone();
+            boxed(&mut s, [30.0, 75.0 - away, 6.0], [40.0, 20.0, 20.0], "cut");
+            let mut pockets = vec![json!([0, 25.0 - away])];
+            if deeper {
+                boxed(&mut s, [5.0, 5.0, 0.5], [20.0, 20.0, 20.0], "cut");
+                pockets.push(json!([-35, -45]));
+            }
+            run(&mut s, "cam.tool.create", json!({"tool": stepped_holder(10.0, 20.0)}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let params = json!({"setup": "setup-1", "tool": 6, "pocket": {"pockets": pockets, "top": -61.0}});
+            let what = format!("{away} away, a deeper one: {deeper}");
+            let warnings = crate::cmd::manufacture_preview(&s, "cam.op.pocket", &params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+            let said = warned_in(&mut s, "cam.op.pocket", &params, "its shank or holder hits the part", &what);
+            assert_eq!(said, hits, "{what}: {warnings:?}");
+        }
+    }
+}
+
+#[test]
+fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wider() {
+    // With its tip at Z -55 the holder is 30 from its axis to its side from 42 above it, at Z -13, 48 over the base, where
+    // the cone is 5.4: 35.4 from axis to axis. At the next height that is read anyway, at Z -10, it would be 34.8.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (away, hits) in [(35.3, true), (35.6, false)] {
+        let mut s = with_a_cone();
+        run(&mut s, "cam.tool.create", json!({"tool": stepped_holder(6.0, 22.0)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let holes = json!([[-20, 30.0 - away], [20, 30.0 - away]]);
+        let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-55.0), "clearance": at(10.0)}, "drill": drill});
+        let what = format!("{away} away");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
+    }
+}
+
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is

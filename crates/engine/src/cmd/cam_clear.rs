@@ -38,6 +38,8 @@ const SAME: f64 = THIN;
 const SIDEWAYS: f64 = 1e-4;
 /// The most heights an operation may cut from to be looked at.
 const MOST_HEIGHTS: usize = 64;
+/// The most heights the part is read at where a tool turns, over all the heights its tip is at.
+const MOST_TURNS: usize = 256;
 /// Where walls are not upright: the heights the part is read at between its level faces. The steps
 /// from the lowest one up and how many of them, and how many (and how small at the least) all the
 /// way up.
@@ -213,14 +215,14 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
         // Read once, from where it begins at the lowest: for the others it is not there yet lower down.
         let found = (reading.between)(from, reading.highest)?;
         let allow = if found.upright { CLOSE } else { BULGE };
+        let turns: Vec<f64> = tool.turns().into_iter().filter(|turn| *turn >= begins).collect();
+        let turned = if found.upright { Vec::new() } else { at_turns(reading, &ways, &turns, from)? };
         let mut worst: Option<(TooNear, f64)> = None;
         for way in &ways {
             let wide = |part: &PartAt| tool.body(part.up_to - way.tip);
             keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.tip);
-            if !found.upright {
-                let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
-                let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
-                keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            for part in turned.iter().filter(|part| turns_at(way, &turns, part)) {
+                keep(&mut worst, too_near(&way.path, std::slice::from_ref(part), wide, allow).map_err(|e| e.to_string())?, way.tip);
             }
         }
         let Some((found, tip)) = worst else { return Ok(Vec::new()) };
@@ -255,13 +257,14 @@ pub(super) fn rapid_warnings(
         }
         let found = (reading.between)(from, reading.highest)?;
         let allow = if found.upright { CLOSE } else { BULGE };
+        let turns = tool.turns();
+        let turned = if found.upright { Vec::new() } else { at_turns(reading, &ways, &turns, from)? };
         let (mut straight, mut bent): (Option<(TooNear, f64)>, Option<(TooNear, f64)>) = (None, None);
         for way in &ways {
             // There is nothing of it below its tip.
             let wide = |part: &PartAt| if part.up_to > way.tip + THIN { tool.widest(part.up_to - way.tip).max(THIN) } else { 0.0 };
-            let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
-            let turned = if found.upright { Vec::new() } else { (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())? };
-            for part in [&found.part, &turned] {
+            let own = turned.iter().filter(|part| turns_at(way, &turns, part)).map(std::slice::from_ref);
+            for part in std::iter::once(found.part.as_slice()).chain(own) {
                 keep(&mut straight, too_near(&way.path, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
                 for (a, b) in way.path.iter().filter(|(a, b)| straight.is_none() && sideways(a.x, b.x) && sideways(a.y, b.y)) {
                     keep(&mut bent, too_near_between(*a, *b, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
@@ -292,6 +295,24 @@ pub(super) fn rapid_warnings(
         };
         Ok(vec![Warning { about: About::Tool, text }])
     })
+}
+
+/// The part where the tool turns at `turns` above its tip, for all of `ways`, from `from` up. All of
+/// it is read together, each height once, as only what was read lately is kept.
+fn at_turns(reading: &Reading, ways: &[Way], turns: &[f64], from: f64) -> Result<Vec<PartAt>, String> {
+    let mut heights: Vec<f64> = ways.iter().flat_map(|way| turns.iter().map(|turn| way.tip + turn)).collect();
+    heights.retain(|z| *z > from + THIN && *z < reading.highest - THIN);
+    heights.sort_by(f64::total_cmp);
+    heights.dedup();
+    if heights.len() > MOST_TURNS {
+        return Err(format!("the part would have to be read at more than {MOST_TURNS} heights"));
+    }
+    (reading.at)(&heights.iter().map(|z| (*z, z + THIN)).collect::<Vec<_>>())
+}
+
+/// Whether `part` was read ([`at_turns`]) where the tool turns on `way`.
+fn turns_at(way: &Way, turns: &[f64], part: &PartAt) -> bool {
+    turns.iter().any(|turn| way.tip + turn + THIN == part.up_to)
 }
 
 /// Where `toolpath` first goes from its start, when that is somewhere else and at the rapid rate.
