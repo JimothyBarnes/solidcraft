@@ -3590,8 +3590,15 @@ fn a_ring_that_leans_is_looked_at_by_its_outline_and_not_by_its_edges_alone() {
             // What holds it, and what the top is known by.
             boxed(&mut s, [98.0, 98.0, 5.0], [4.0, 4.0, 55.0], "join");
             boxed(&mut s, [5.0, 5.0, 5.0], [4.0, 4.0, 105.0], "join");
-            let ring = json!({"major": 20, "minor": 6, "center": [100, 80, 60], "axis": [1, 0, 1], "operation": "join", "targets": ["Plate"]});
-            run(&mut s, "solid.torus", ring);
+            // `solid.torus` takes no axis: the ring is turned, moved to where it goes, and joined.
+            run(&mut s, "solid.torus", json!({"major": 20, "minor": 6, "operation": "new", "body_name": "Ring"}));
+            run(&mut s, "solid.move", json!({"bodies": ["Ring"], "axis": [0, 1, 0], "angle": "45 deg"}));
+            run(&mut s, "solid.move", json!({"bodies": ["Ring"], "translate": [100, 80, 60]}));
+            let ring = s.world_state().unwrap().bodies.iter().find(|b| b.name == "Ring").unwrap().body.exact_bounds().unwrap();
+            let out = 20.0 * std::f64::consts::FRAC_1_SQRT_2 + 6.0;
+            assert!((ring.max.x - 100.0 - out).abs() < 1e-3 && (ring.max.y - 106.0).abs() < 1e-3, "{ring:?}");
+            run(&mut s, "solid.combine", json!({"target": "Plate", "tools": ["Ring"], "operation": "join"}));
+            assert_eq!(s.world_state().unwrap().bodies.len(), 1);
             run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
             run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
             let x = side * away;

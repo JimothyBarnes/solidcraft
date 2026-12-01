@@ -233,20 +233,28 @@ mod tests {
         };
         // A ball, and a ring that lies: exact, and 8 and 26 out.
         let ball = shadow(&[("Ball", &made("solid.sphere", json!({"radius": 8, "center": [0, 0, 20]})))], &at(1.0)).unwrap();
-        let ring = json!({"major": 20, "minor": 6, "center": [0, 0, 20]});
-        let lying = shadow(&[("Ring", &made("solid.torus", ring.clone()))], &at(1.0)).unwrap();
+        let lying = made("solid.torus", json!({"major": 20, "minor": 6, "center": [0, 0, 20]}));
+        let lying = shadow(&[("Ring", &lying)], &at(1.0)).unwrap();
         for (shadow, want) in [(&ball, 8.0), (&lying, 26.0)] {
             // The nearest place is named to within 0.05.
             assert!(out(&shadow.part).is_some_and(|out| (out - want).abs() < 0.06), "{want}: {:?}", out(&shadow.part));
             assert!(out(&shadow.measured).is_none() && shadow.off < 1e-3 && shadow.freeform.is_none(), "{want}: {}", shadow.off);
         }
-        // One that leans by 45 degrees: its outline is 20 cos 45 + 6 out, and is measured; its edges are not so far out.
-        let mut leans = ring;
-        leans["axis"] = json!([1, 0, 1]);
-        let leaning = shadow(&[("Ring", &made("solid.torus", leans))], &at(-30.0)).unwrap();
-        let want = 20.0 * std::f64::consts::FRAC_1_SQRT_2 + 6.0;
-        assert!(out(&leaning.measured).is_some_and(|out| (out - want).abs() < 0.06), "{want}: {:?}", out(&leaning.measured));
-        assert!(out(&leaning.part).is_none_or(|out| out < want - 1.0), "{want}: {:?}", out(&leaning.part));
-        assert!(leaning.measured_off < 1e-2 && leaning.freeform.is_none(), "{}", leaning.measured_off);
+        // One that leans by 45 degrees along X (`solid.torus` takes no axis): its outline is 20 cos 45 + 6 out, and is
+        // measured; its edges are not so far out. One that stands is as far out as its tube, however that is known.
+        for (degrees, want) in [(45.0_f64, 20.0 * std::f64::consts::FRAC_1_SQRT_2 + 6.0), (90.0, 6.0)] {
+            let flat = made("solid.torus", json!({"major": 20, "minor": 6}));
+            let turned = solidcraft_kernel::transform(&flat, Vec3 { x: 0.0, y: 0.0, z: 40.0 }, Vec3::ZERO, Vec3::Y, degrees.to_radians()).unwrap();
+            let bounds = turned.exact_bounds().unwrap();
+            assert!((bounds.max.x - want).abs() < 1e-3 && (bounds.max.y - 26.0).abs() < 1e-3, "{degrees}: {bounds:?}");
+            let turned = shadow(&[("Ring", &turned)], &at(1.0)).unwrap();
+            let (exact, measured) = (out(&turned.part), out(&turned.measured));
+            let most = exact.into_iter().chain(measured).fold(f64::NEG_INFINITY, f64::max);
+            assert!((most - want).abs() < 0.06, "{degrees}: {exact:?} and {measured:?}, not {want}");
+            assert!(turned.off.max(turned.measured_off) < 1e-2 && turned.freeform.is_none(), "{degrees}: {} {}", turned.off, turned.measured_off);
+            if degrees == 45.0 {
+                assert!(measured.is_some() && exact.is_none_or(|exact| exact < want - 1.0), "{exact:?} and {measured:?}");
+            }
+        }
     }
 }
