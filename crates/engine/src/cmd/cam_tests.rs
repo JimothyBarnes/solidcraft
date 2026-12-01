@@ -2989,6 +2989,371 @@ fn each_hole_is_looked_at_from_its_own_top_whichever_is_drilled_first() {
     }
 }
 
+/// A 10 mm end mill (6) with a shank `shank` across from the top of its flutes, 15 above its tip, and a holder `across`
+/// across from `stick_out` above it.
+fn held(shank: f64, stick_out: f64, across: f64) -> Value {
+    let mut tool = mill10();
+    (tool["number"], tool["length_offset"], tool["diameter_offset"]) = (json!(6), json!(6), json!(6));
+    (tool["geometry"]["flute_length"], tool["geometry"]["shoulder_length"]) = (json!(15.0), json!(0.0));
+    (tool["geometry"]["shank_diameter"], tool["geometry"]["overall_length"]) = (json!(shank), json!(150.0));
+    tool["holder"] = json!({"stick_out": stick_out, "segments": [{"length": 40.0, "lower_diameter": across, "upper_diameter": across}]});
+    tool
+}
+
+#[test]
+fn a_shank_or_a_holder_that_hits_the_part_beside_a_pocket_is_warned_of_everywhere_and_refused_nowhere() {
+    // A base 100 x 80 x 10 and a wall on it from Y 70 on, 60 taller. A pocket 40 x 20 and 4 deep in the base goes up to
+    // Y 60, and so the axis of a 10 mm tool in it up to Y 55, 15 from the wall. (What the simulation says of a shank or a
+    // holder may be of stock that is not cut. This is of the part itself, and does not know the stock.)
+    let words = "its shank or holder hits the part";
+    for (what, tool, hits) in [
+        ("a wide holder", held(10.0, 20.0, 60.0), true),
+        ("a holder just too wide", held(10.0, 20.0, 30.2), true),
+        ("a holder just narrow enough", held(10.0, 20.0, 29.8), false),
+        // Its tip is 4 below the base: the holder begins as high as the wall's top with a stick-out of 64.
+        ("a wide holder just below the wall's top", held(10.0, 63.9, 60.0), true),
+        ("a wide holder just above the wall's top", held(10.0, 64.1, 60.0), false),
+        ("a shank just too wide", held(30.2, 100.0, 60.0), true),
+        ("a shank just narrow enough", held(29.8, 100.0, 60.0), false),
+        // As wide as the cutter, and beside the pocket's own walls, which are lower than the flutes' top.
+        ("a shank as wide as the cutter", held(10.0, 100.0, 60.0), false),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [0.0, 70.0, 5.0], [100.0, 10.0, 65.0], "join");
+        boxed(&mut s, [30.0, 40.0, 6.0], [40.0, 20.0, 20.0], "cut");
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        // The WCS is in the middle of the stock's top, 1 above the wall's.
+        let params = json!({"setup": "setup-1", "tool": 6, "pocket": {"pockets": [[0, 10]], "top": -61.0}});
+        assert_eq!(warned_in(&mut s, "cam.op.pocket", &params, words, what), hits, "{what}");
+    }
+}
+
+/// A base 100 x 80, `thick` thick, with its top at Z 10 of the model, and on it a wall `taller` than that from Y 70 on.
+fn beside_a_wall(thick: f64, taller: f64) -> Session {
+    let mut s = Session::default();
+    let base = json!({"length": 100, "width": 80, "height": thick, "corner": [0, 0, 10.0 - thick], "body_name": "Plate"});
+    run(&mut s, "solid.box", base);
+    boxed(&mut s, [0.0, 70.0, 5.0], [100.0, 10.0, 5.0 + taller], "join");
+    s
+}
+
+#[test]
+fn each_operation_whose_cutter_is_meant_to_touch_the_part_looks_at_its_shank_and_holder() {
+    let words = "its shank or holder hits the part";
+    // The wall is 60 taller than the base, whose top is at Z -61. How near the tool's axis gets to it, at Y 70:
+    // - a round hole of 20 about Y 50 and 6 deep is bored with the axis 5 from its middle: 15;
+    // - round the outside of the base it goes 5 outside, at Y 85, where a block as tall as the wall stands up to Y 70
+    //   in place of it: 15 (round a boss beside a wall is refused, whatever the tool);
+    // - along the middle of a slot of 10 at Y 55, with a tool as wide: 15;
+    // - round a hole about Y 50 for M10 x 1.5 it goes 1.5 from its middle: 18.5.
+    for (what, room) in [("bore", 15.0), ("contour", 15.0), ("slot", 15.0), ("thread", 18.5)] {
+        for (more, hits) in [(0.1, true), (-0.1, false)] {
+            let mut s = if what == "contour" { Session::default() } else { beside_a_wall(10.0, 60.0) };
+            let holder = json!({"length": 40.0, "lower_diameter": 2.0 * (room + more), "upper_diameter": 2.0 * (room + more)});
+            let mut tool = held(10.0, 20.0, 30.0);
+            if what == "thread" {
+                tool = thread_mill();
+            }
+            tool["holder"]["segments"] = json!([holder]);
+            let cut = |s: &mut Session, diameter: f64, from: f64| {
+                let hole = json!({"diameter": diameter, "height": 30, "base": [50, 50, from], "operation": "cut", "targets": ["Plate"]});
+                run(s, "solid.cylinder", hole);
+            };
+            let (command, number, op, strategy) = match what {
+                "bore" => {
+                    cut(&mut s, 20.0, 4.0);
+                    ("cam.op.bore", 6, "contour", json!({"side": "inside", "openings": [[0, 10]], "top": -61.0}))
+                }
+                "contour" => {
+                    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+                    boxed(&mut s, [40.0, 50.0, 5.0], [20.0, 20.0, 65.0], "join");
+                    ("cam.op.contour", 6, "contour", json!({"top": -61.0, "bottom": -65.0}))
+                }
+                "slot" => {
+                    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10}));
+                    run(&mut s, "sketch.slot.center_to_center", json!({"p0": [30, 55], "p1": [70, 55], "width": 10}));
+                    run(&mut s, "sketch.finish", json!({}));
+                    run(&mut s, "solid.extrude", json!({"distance": 4, "direction": "negative", "operation": "cut", "profiles": "all"}));
+                    ("cam.op.slot", 6, "slot", json!({"slots": [[0, 15]], "top": -61.0}))
+                }
+                _ => {
+                    cut(&mut s, 8.376, -5.0);
+                    ("cam.op.thread", 8, "thread", json!({"holes": [[0, 10]], "diameter": 10, "depth": 6, "top": -61.0}))
+                }
+            };
+            run(&mut s, "cam.tool.create", json!({"tool": tool}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let mut params = json!({"setup": "setup-1", "tool": number});
+            params[op] = strategy;
+            let said = format!("{what}, {more} from {room}");
+            let warnings = crate::cmd::manufacture_preview(&s, command, &params).unwrap_or_else(|why| panic!("{said}: {why}")).warnings;
+            assert_eq!(warned_in(&mut s, command, &params, words, &said), hits, "{said}: {warnings:?}");
+        }
+    }
+    // The part's own top faced: nothing is taller, however wide the holder is.
+    let mut s = beside_a_wall(10.0, 60.0);
+    run(&mut s, "cam.tool.create", json!({"tool": held(10.0, 20.0, 200.0)}));
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    assert!(!warned_in(&mut s, "cam.op.face", &json!({"setup": "setup-1", "tool": 6}), "its shank or holder", "faced"));
+}
+
+#[test]
+fn a_holder_is_looked_at_as_low_as_the_tool_gets_and_not_only_at_its_first_level() {
+    // A wall 10 taller than the base, beside a pocket that is cut in levels. The holder begins 20 above the tip, and so
+    // comes down past the wall's top where the pocket is more than 10 deep: at its last level alone.
+    for (deep, hits) in [(9.9, false), (10.1, true), (19.0, true)] {
+        let mut s = beside_a_wall(30.0, 10.0);
+        boxed(&mut s, [30.0, 40.0, 10.0 - deep], [40.0, 20.0, 20.0], "cut");
+        run(&mut s, "cam.tool.create", json!({"tool": held(10.0, 20.0, 60.0)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let params = json!({"setup": "setup-1", "tool": 6, "pocket": {"pockets": [[0, 10]], "top": -11.0, "stepdown": 3.0}});
+        let what = format!("{deep} deep");
+        assert_eq!(warned_in(&mut s, "cam.op.pocket", &params, "its shank or holder hits the part", &what), hits, "{what}");
+        let warnings = crate::cmd::manufacture_preview(&s, "cam.op.pocket", &params).unwrap().warnings;
+        let tip = format!("with its tip at Z {:.3} mm", -11.0 - deep);
+        assert_eq!(warnings.iter().filter(|warning| warning.text.contains(&tip)).count(), usize::from(hits), "{tip}: {warnings:?}");
+    }
+}
+
+/// A base 100 x 80 x 10 with a wall on it across its middle, from Y 35 to 45 of the model and 60 taller: in the WCS the
+/// base's top is at Z -61 and the wall's at Z -1.
+fn with_a_wall_between() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    boxed(&mut s, [0.0, 35.0, 5.0], [100.0, 10.0, 65.0], "join");
+    s
+}
+
+#[test]
+fn a_tool_that_hits_the_part_on_its_way_across_is_warned_of_everywhere_and_refused_nowhere() {
+    let words = "hits the part on its way across at the rapid rate";
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    // Two holes, one on each side of the wall, and two pockets. The way between them is at the retract height: over the
+    // wall, through it, and from the first side to the first side alone.
+    let drill = |holes: Value| json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+    for (what, retract, command, op, strategy, hits) in [
+        ("holes, over the wall", 2.0, "cam.op.drill", "drill", drill(json!([[-20, -25], [-20, 25]])), false),
+        ("holes, through the wall", -55.0, "cam.op.drill", "drill", drill(json!([[-20, -25], [-20, 25]])), true),
+        ("holes, all on one side", -55.0, "cam.op.drill", "drill", drill(json!([[-20, -25], [20, -25]])), false),
+        ("pockets, over the wall", 2.0, "cam.op.pocket", "pocket", json!({"pockets": [[0, -25], [0, 25]], "top": -61.0}), false),
+        ("pockets, through the wall", -55.0, "cam.op.pocket", "pocket", json!({"pockets": [[0, -25], [0, 25]], "top": -61.0}), true),
+    ] {
+        let mut s = with_a_wall_between();
+        for y in [10.0, 60.0] {
+            boxed(&mut s, [40.0, y, 6.0], [20.0, 10.0, 20.0], "cut");
+        }
+        // As narrow as its cutter all the way up.
+        let mut tool = held(6.0, 110.0, 6.0);
+        tool["geometry"]["diameter"] = json!(6.0);
+        tool["holder"]["segments"] = json!([]);
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let mut params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(retract), "clearance": at(10.0)}});
+        params[op] = strategy;
+        assert_eq!(warned_in(&mut s, command, &params, words, what), hits, "{what}");
+    }
+    // Along the wall, between two holes `away` from it, with the tip at Z -55: what is needed is what the tool is wide up
+    // to the wall's top, 54 higher. A drill of 10 whose holder is 40 across from 30 above its tip: 20.
+    for (what, across, needs) in [("a holder", 40.0, 20.0), ("a narrow holder", 12.0, 6.0)] {
+        for (more, hits) in [(-0.1, true), (0.1, false)] {
+            let mut s = with_a_wall_between();
+            let mut tool = held(10.0, 30.0, across);
+            tool["geometry"]["flute_length"] = json!(28.0);
+            run(&mut s, "cam.tool.create", json!({"tool": tool}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let y = -5.0 - needs - more;
+            let mut params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-55.0), "clearance": at(10.0)}});
+            params["drill"] = drill(json!([[-20, y], [20, y]]));
+            let what = format!("{what}, {more} from {needs}");
+            assert_eq!(warned_in(&mut s, "cam.op.drill", &params, words, &what), hits, "{what}");
+        }
+    }
+}
+
+/// A 6 mm tool as narrow as its cutter all the way up, as tool `number`.
+fn narrow(number: u32) -> Value {
+    let mut tool = held(6.0, 110.0, 6.0);
+    tool["number"] = json!(number);
+    tool["geometry"]["diameter"] = json!(6.0);
+    tool["holder"]["segments"] = json!([]);
+    tool
+}
+
+#[test]
+fn a_way_across_in_two_axes_may_be_anywhere_in_the_box_between_its_ends() {
+    let (line, bend) = ("hits the part on its way across at the rapid rate", "may hit the part on its way across at the rapid rate");
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    // Between holes at (-40, -30) and (40, 30), with a tool of 6: a boss 60 taller on the line, in the box far from the
+    // line, beside the box by 3 and a little less or more, and in the box of a way that goes along X alone.
+    let diagonal = json!([[-40, -30], [40, 30]]);
+    for (what, corner, size, holes, hits, may) in [
+        ("on the line", [45.0, 35.0], [10.0, 10.0], &diagonal, true, false),
+        ("in the box", [75.0, 15.0], [5.0, 5.0], &diagonal, false, true),
+        ("beside the box by 2.9", [92.9, 20.0], [5.0, 10.0], &diagonal, false, true),
+        ("beside the box by 3.1", [93.1, 20.0], [5.0, 10.0], &diagonal, false, false),
+        ("beside a way along X", [75.0, 15.0], [5.0, 5.0], &json!([[-40, -30], [40, -30]]), false, false),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [corner[0], corner[1], 5.0], [size[0], size[1], 65.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-55.0), "clearance": at(10.0)}, "drill": drill});
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, line, what), hits, "{what}");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, bend, what), may, "{what}");
+    }
+}
+
+#[test]
+fn the_way_from_one_operation_to_the_next_is_looked_at_as_the_machine_goes_it() {
+    let words = "hits the part on its way across at the rapid rate";
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    // A hole on each side of the wall, each an operation that ends and starts at its clearance height, through the wall
+    // or over it. With the number in the spindle the tool goes straight from one to the other. After a change of tool
+    // the Haas and the Fanuc post go home, across and then down, and the generic one comes straight from where it was.
+    for (what, number, clearance, sheet, haas, fanuc, generic) in [
+        ("the same tool", None, -50.0, 1, 1, 1, 1),
+        ("another tool of its number", Some(6), -50.0, 1, 1, 1, 1),
+        ("a change of tool", Some(7), -50.0, 0, 0, 0, 1),
+        ("the same tool, over the wall", None, 10.0, 0, 0, 0, 0),
+        ("a change of tool, over the wall", Some(7), 10.0, 0, 0, 0, 0),
+    ] {
+        let mut s = with_a_wall_between();
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        if let Some(number) = number {
+            run(&mut s, "cam.tool.create", json!({"tool": narrow(number)}));
+        }
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let tools: Vec<u64> = crate::cmd::manufacture_data(&s.doc).unwrap().tools.iter().map(|tool| u64::from(tool.reference())).collect();
+        let mut ids = Vec::new();
+        for (tool, y) in [(tools[0], -25.0), (tools[tools.len() - 1], 25.0)] {
+            let drill = json!({"holes": [[-20.0, y]], "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let params = json!({"setup": "setup-1", "tool": tool, "heights": {"retract": at(-55.0), "clearance": at(clearance)}, "drill": drill});
+            ids.push(run(&mut s, "cam.op.drill", params)["id"].clone());
+        }
+        let count = |s: &mut Session, command: &str, params: Value| run(s, command, params)["notes"].to_string().matches(words).count();
+        for id in &ids {
+            assert_eq!(count(&mut s, "cam.op.toolpath", json!({"id": id})), 0, "{what}, alone");
+        }
+        assert_eq!(count(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"})), sheet, "{what}, the sheet");
+        for (post, said) in [("haas_mill", haas), ("fanuc_mill", fanuc), ("rs274", generic)] {
+            assert_eq!(count(&mut s, "cam.post", json!({"setup": "setup-1", "post": post})), said, "{what}, {post}");
+        }
+        // Of the operation that comes there.
+        let said = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string();
+        assert_eq!(said.matches(&format!("Drill 2: tool 6 {words}")).count(), sheet, "{what}: {said}");
+    }
+    // One with another tool between them, and the same one switched off: then there is no change of tool.
+    let mut s = with_a_wall_between();
+    for number in [6, 7] {
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(number)}));
+    }
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    for (tool, x, y) in [(6, -20.0, -25.0), (7, 20.0, -25.0), (6, -20.0, 25.0)] {
+        let drill = json!({"holes": [[x, y]], "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let heights = json!({"retract": at(-55.0), "clearance": at(-50.0)});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "heights": heights, "drill": drill}));
+    }
+    for (off, hits) in [(false, 0), (true, 1)] {
+        run(&mut s, "cam.op.edit", json!({"id": "op-2", "suppressed": off}));
+        for (command, params) in [("cam.setup.sheet", json!({"setup": "setup-1"})), ("cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))] {
+            let said = run(&mut s, command, params)["notes"].to_string();
+            assert_eq!(said.matches(words).count(), hits, "switched off: {off}, {command}: {said}");
+        }
+    }
+}
+
+#[test]
+fn a_way_over_what_is_lower_than_the_tip_is_clear_where_another_goes_lower() {
+    // A wall at the back, up to Z -1, and a boss in the middle, X -10 to 10 and up to Z -40. The second operation comes
+    // across it from the first at its clearance height, 10 over it or 5 lower than it, and goes between its own two
+    // holes, beside the boss, at Z -55.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (clearance, hits) in [(-30.0, 0), (-45.0, 1)] {
+        let mut s = beside_a_wall(10.0, 60.0);
+        boxed(&mut s, [40.0, 30.0, 5.0], [20.0, 15.0, 26.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        for holes in [json!([[-30, 0]]), json!([[30, 0], [30, -20]])] {
+            let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let heights = json!({"retract": at(-55.0), "clearance": at(clearance)});
+            run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 6, "heights": heights, "drill": drill}));
+        }
+        for (command, params) in [("cam.setup.sheet", json!({"setup": "setup-1"})), ("cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))] {
+            let said = run(&mut s, command, params)["notes"].to_string();
+            assert_eq!(said.matches("hits the part on its way across").count(), hits, "{clearance}, {command}: {said}");
+            assert!(!said.contains("may hit the part") && !said.contains("could not be looked at"), "{clearance}, {command}: {said}");
+        }
+    }
+}
+
+/// A base 100 x 120 x 10 with a cone on it, 30 across at its bottom and 6 at its top, 60 higher, with its middle at
+/// (0, 30) in the WCS: `up` over the base it is 15 - 0.2 `up` from its middle to its side. The base's top is at Z -61.
+fn with_a_cone() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 120, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    let cone = json!({"diameter": 30, "top_diameter": 6, "height": 60, "base": [50, 90, 10], "operation": "join", "targets": ["Plate"]});
+    run(&mut s, "solid.cone", cone);
+    s
+}
+
+/// A tool `diameter` across whose holder is 20 across from `stick_out` above its tip and 60 across from 20 above that.
+fn stepped_holder(diameter: f64, stick_out: f64) -> Value {
+    let mut tool = held(diameter, stick_out, 20.0);
+    tool["geometry"]["diameter"] = json!(diameter);
+    tool["holder"]["segments"] = json!([
+        {"length": 20.0, "lower_diameter": 20.0, "upper_diameter": 20.0},
+        {"length": 40.0, "lower_diameter": 60.0, "upper_diameter": 60.0}
+    ]);
+    tool
+}
+
+#[test]
+fn a_holder_that_is_wider_higher_up_is_looked_at_beside_a_cone_where_it_gets_wider() {
+    // 40 above the tip the holder is 30 from its axis to its side. A pocket 4 deep has its tip at Z -65, and so that is
+    // at Z -25, 36 over the base, where the cone is 7.8: 37.8 from axis to axis. That height is between two of those the
+    // part is read at anyway, and at the next one up, at Z -23, it would be 37.4. It is as well where a deeper pocket far
+    // away has the part read from lower down: there the next one up is at Z -21.8, and it would be 37.2.
+    for deeper in [false, true] {
+        for (away, hits) in [(37.7, true), (38.0, false)] {
+            let mut s = with_a_cone();
+            boxed(&mut s, [30.0, 75.0 - away, 6.0], [40.0, 20.0, 20.0], "cut");
+            let mut pockets = vec![json!([0, 25.0 - away])];
+            if deeper {
+                boxed(&mut s, [5.0, 5.0, 0.5], [20.0, 20.0, 20.0], "cut");
+                pockets.push(json!([-35, -45]));
+            }
+            run(&mut s, "cam.tool.create", json!({"tool": stepped_holder(10.0, 20.0)}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let params = json!({"setup": "setup-1", "tool": 6, "pocket": {"pockets": pockets, "top": -61.0}});
+            let what = format!("{away} away, a deeper one: {deeper}");
+            let warnings = crate::cmd::manufacture_preview(&s, "cam.op.pocket", &params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+            let said = warned_in(&mut s, "cam.op.pocket", &params, "its shank or holder hits the part", &what);
+            assert_eq!(said, hits, "{what}: {warnings:?}");
+        }
+    }
+}
+
+#[test]
+fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wider() {
+    // With its tip at Z -55 the holder is 30 from its axis to its side from 42 above it, at Z -13, 48 over the base, where
+    // the cone is 5.4: 35.4 from axis to axis. At the next height that is read anyway, at Z -10, it would be 34.8.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (away, hits) in [(35.3, true), (35.6, false)] {
+        let mut s = with_a_cone();
+        run(&mut s, "cam.tool.create", json!({"tool": stepped_holder(6.0, 22.0)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let holes = json!([[-20, 30.0 - away], [20, 30.0 - away]]);
+        let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-55.0), "clearance": at(10.0)}, "drill": drill});
+        let what = format!("{away} away");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
+    }
+}
+
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is

@@ -1842,10 +1842,28 @@ fn work(
     placed: &mut Option<Placement>,
 ) -> Result<Worked> {
     let mut worked = worked_out(s, cmd, d, setup, op, start, placed)?;
+    // Those that look at the whole tool beside what they cut (decision 0058 of the CAM work) have done so, and a
+    // toolpath made by hand needs no part.
+    use OperationKind::{Chamfer, Drill, Engrave, Manual};
+    if !matches!(op.operation, Manual { .. }) {
+        let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+        if !matches!(op.operation, Drill { .. } | Chamfer { .. } | Engrave { .. }) {
+            worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
+        }
+        worked.warnings.extend(super::cam_clear::rapid_warnings(s, cmd, setup, &placement, tool, &worked.toolpath, goes_on(d, setup, op)));
+    }
     if let Some(text) = too_fast(setup, &worked.toolpath) {
         worked.warnings.insert(0, Warning { about: About::Tool, text });
     }
     Ok(worked)
+}
+
+/// Whether `op` goes on with the tool number in the spindle: there is no change of tool before it, and
+/// it comes straight from where the one before it ended, whatever the post (decision 0060 of the CAM work).
+fn goes_on(d: &ManufactureData, setup: &Setup, op: &Operation) -> bool {
+    let number = |op: &Operation| d.tool(op.tool).ok().map(|tool| tool.number);
+    let before = setup.operations.iter().take_while(|before| before.id != op.id).filter(|before| !before.suppressed).last();
+    before.is_some_and(|before| number(before) == number(op))
 }
 
 /// `op`'s toolpath from `start` (`None`: where the strategy begins): a hand-made one as given, a
@@ -3241,6 +3259,17 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
         notes.extend(worked.said().into_iter().map(of_this));
         only_noted.extend(worked.notes.iter().cloned().map(of_this));
         let toolpath = &worked.toolpath;
+        // After a change of tool as well, where this post does not go across before it comes down.
+        if let Some(to) = super::cam_clear::first_way(toolpath)
+            && !post.xy_before_z
+            && !goes_on(&d, setup, op)
+            && !matches!(op.operation, OperationKind::Manual { .. })
+        {
+            let (tool, placement) = tool_and_placement(s, cmd, &d, setup, op, &mut placed)?;
+            let way = Toolpath { start: toolpath.start, moves: vec![solidcraft_cam::Move::Rapid { to }] };
+            let said = super::cam_clear::rapid_warnings(s, cmd, setup, &placement, tool, &way, true);
+            notes.extend(said.into_iter().map(|warning| of_this(warning.text)));
+        }
         cut.push(PlaybackOperation::new(op, ready_to_cut(toolpath.clone(), d.tool(op.tool), worked.into_part.clone())));
         starts.push((program.as_ref().map_or(0, |all| all.moves.len()), op.name.clone()));
         match &mut program {

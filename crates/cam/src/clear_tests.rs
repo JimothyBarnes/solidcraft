@@ -41,10 +41,61 @@ fn inside_the_part_there_is_no_room_and_in_a_hole_there_is_as_much_as_to_its_wal
     let hole = [(v(50.0, 45.0), v(50.0, 55.0))];
     assert_eq!(too_near(&hole, &part, |_| 4.9, 0.0).unwrap(), None);
     assert!((too_near(&hole, &part, |_| 5.5, 0.0).unwrap().unwrap().room - 5.0).abs() < 0.06);
+    // Where nothing of the tool is it needs no room, even inside the part.
+    assert_eq!(too_near(&[(v(20.0, 20.0), v(22.0, 20.0))], &part, |_| 0.0, 0.1).unwrap(), None);
     // Out of the hole through its wall, and nothing at all.
     assert!(too_near(&[(v(50.0, 50.0), v(50.0, 70.0))], &part, |_| 0.5, 0.0).unwrap().is_some());
     assert_eq!(too_near(&[], &part, |_| 5.0, 0.0).unwrap(), None);
     assert_eq!(too_near(&hole, &[], |_| 5.0, 0.0).unwrap(), None);
+}
+
+#[test]
+fn what_is_inside_the_part_is_found_as_by_drawing_its_outlines_each_time() {
+    // A round plate of radius 50 with a round hole of 20 in it that is not in its middle, a square beside it, and a square
+    // island in the hole.
+    let round = |x: f64, y: f64, radius: f64| Loop2 { segs: vec![Seg2::Arc { center: v(x, y), radius, start: 0.0, sweep: std::f64::consts::TAU }] };
+    let pieces = vec![vec![round(0.0, 0.0, 50.0), round(10.0, 5.0, 20.0)], vec![rect(60.0, -10.0, 80.0, 10.0)], vec![rect(8.0, 3.0, 12.0, 7.0)]];
+    let part = PartAt::new(5.0, pieces.clone());
+    let by_hand = |p: Vec2| pieces.iter().any(|rings| rings[0].contains(p) && !rings[1..].iter().any(|hole| hole.contains(p)));
+    let mut places: Vec<Vec2> = (0..90).flat_map(|i| (0..70).map(move |j| v(-56.3 + 1.6 * i as f64, -54.7 + 1.6 * j as f64))).collect();
+    // On and beside the sides, the corners and the middles of all their boxes.
+    for ring in pieces.iter().flatten() {
+        let bounds: Aabb2 = ring.polyline(1e-3).iter().copied().collect();
+        for x in [bounds.min.x, bounds.center().x, bounds.max.x] {
+            for y in [bounds.min.y, bounds.center().y, bounds.max.y] {
+                let off = [-1e-3, -1e-6, -1e-9, -f64::EPSILON, 0.0, f64::EPSILON, 1e-9, 1e-6, 1e-3];
+                places.extend(off.iter().flat_map(|dx| off.iter().map(move |dy| v(x + dx, y + dy))));
+            }
+        }
+    }
+    places.extend([v(f64::NAN, 0.0), v(0.0, f64::NAN), v(f64::INFINITY, 0.0), v(0.0, f64::NEG_INFINITY)]);
+    for p in &places {
+        assert_eq!(part.inside(*p), by_hand(*p), "{p:?}");
+    }
+    let inside = places.iter().filter(|p| part.inside(**p)).count();
+    assert!(inside > 1000 && places.len() - inside > 1000, "{inside} of {}", places.len());
+    // In the plate, its hole, the island in that, the square, and beside them all.
+    let found = [v(-30.0, 0.0), v(20.0, 5.0), v(10.0, 5.0), v(70.0, 0.0), v(55.0, 0.0)].map(|p| part.inside(p));
+    assert_eq!(found, [true, false, true, true, false]);
+}
+
+#[test]
+fn a_way_that_is_not_known_is_anywhere_in_the_box_between_its_ends() {
+    // From (0, 0) to (40, 30), and back the other way and along the other diagonal: the same box.
+    let block = |x: f64, y: f64| [PartAt::new(5.0, vec![vec![rect(x, y, x + 4.0, y + 4.0)]])];
+    for (a, b) in [(v(0.0, 0.0), v(40.0, 30.0)), (v(40.0, 30.0), v(0.0, 0.0)), (v(0.0, 30.0), v(40.0, 0.0))] {
+        let found = |part: &[PartAt], needs: f64| too_near_between(a, b, part, |_| needs, 0.0).unwrap();
+        // Wholly inside it and 13 from its nearest side, beside it by 3, and at a corner by 5.
+        let inside = found(&block(18.0, 13.0), 2.0).unwrap();
+        assert!(inside.room == 0.0 && inside.needs == 2.0 && inside.at.x >= 18.0 && inside.at.x <= 22.0, "{inside:?}");
+        assert!(found(&block(43.0, 10.0), 3.1).is_some() && found(&block(43.0, 10.0), 2.9).is_none());
+        assert!(found(&block(43.0, 34.0), 5.1).is_some() && found(&block(43.0, 34.0), 4.9).is_none());
+        // In the part all over, in a hole through it with room all round, and where nothing of the tool is.
+        assert_eq!(found(&[PartAt::new(5.0, vec![vec![rect(-99.0, -99.0, 99.0, 99.0)]])], 2.0).unwrap().room, 0.0);
+        let hole = [PartAt::new(5.0, vec![vec![rect(-99.0, -99.0, 99.0, 99.0), rect(-9.0, -9.0, 49.0, 39.0)]])];
+        assert!(found(&hole, 8.9).is_none() && found(&hole, 9.1).is_some());
+        assert!(found(&block(18.0, 13.0), 0.0).is_none());
+    }
 }
 
 #[test]
@@ -109,6 +160,17 @@ fn a_tool_is_as_wide_as_the_widest_of_its_cutter_shank_and_holder_up_to_there() 
     for turn in [0.0, 10.0, 15.0, 40.0, 50.0] {
         assert!(tool.turns().iter().any(|at| (at - turn).abs() < 1e-9), "{turn}: {:?}", tool.turns());
     }
+    // What is wider than the cutter: nothing up to 15, the shank from there, the holder from 40.
+    for (up, wide) in [(14.9, 0.0), (15.0, 13.0), (39.9, 13.0), (40.0, 20.0), (45.0, 25.0), (500.0, 30.0)] {
+        assert!((tool.body(up) - wide).abs() < 1e-9, "{up}: {} and not {wide}", tool.body(up));
+    }
+    assert_eq!(tool.body_from(), Some(15.0));
+    // A shank as wide as the cutter is not, and with no holder neither is anything.
+    tool.geometry.shank_diameter = 20.0;
+    assert_eq!((tool.body(39.9), tool.body(40.0), tool.body_from()), (0.0, 20.0, Some(40.0)));
+    let held = std::mem::take(&mut tool.holder.segments);
+    assert_eq!((tool.body(500.0), tool.body_from()), (0.0, None));
+    tool.holder.segments = held;
     // A shank narrower than the cutter takes nothing from it.
     tool.geometry.shank_diameter = 6.0;
     assert_eq!(tool.widest(30.0), 10.0);
