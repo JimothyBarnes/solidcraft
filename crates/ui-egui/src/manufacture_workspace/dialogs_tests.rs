@@ -6577,3 +6577,95 @@ fn what_is_typed_or_shown_for_one_tool_is_not_anothers_of_its_number() {
     }
     assert_eq!(unworked(&tools, 0, Some(5), (false, false), (900.0, 450.0)), (0.0, 0.0), "their number is neither's");
 }
+
+#[test]
+fn new_setup_add_tool_and_post_process_say_what_each_row_is_for() {
+    // Each row's name, and its help after a second over the name. Those of a length, a choice, a number and a text are
+    // looked at over their boxes as well, as each is made another way.
+    let mut h = harness();
+    block(&mut h);
+    let look = |h: &mut Harness, rows: &[(&str, &str, Option<&str>)]| {
+        for (row, help, boxed) in rows {
+            let help = tr(help);
+            assert!(help.len() > 10 && !help.starts_with("manufacture."), "{row}: {help}");
+            let name = h.widget(row).unwrap_or_else(|| panic!("no row {row}"));
+            for at in std::iter::once(json!(name)).chain(boxed.map(|handle| json!({"handle": handle}))) {
+                h.step(&json!({"move": {"handle": "dialog:Cancel"}})).unwrap();
+                h.frames(60);
+                assert_eq!(h.widgets(help).len(), 0, "{row}, the pointer elsewhere");
+                h.step(&json!({"move": at})).unwrap_or_else(|e| panic!("{row}: {e}"));
+                h.frames(60);
+                assert_eq!(h.widgets(help).len(), 1, "{row}, at {at}");
+            }
+        }
+    };
+    // Add Tool: the rows every tool has, then those that some have.
+    ribbon(&mut h, "cam.tool.create");
+    look(
+        &mut h,
+        &[
+            (tr("manufacture.tool_number"), "manufacture.help_tool_number", Some("dialog:Number")),
+            (tr_label("Name"), "manufacture.help_tool_name", Some("dialog:Name")),
+            (tr_label("Type"), "manufacture.help_tool_type", Some("dialog:Type")),
+            (tr("ui.diameter"), "manufacture.help_tool_diameter", Some("dialog:length:Diameter")),
+            (tr("manufacture.tool_flutes"), "manufacture.help_tool_flutes", None),
+            (tr("manufacture.tool_flute_length"), "manufacture.help_tool_flute_length", None),
+            (tr("manufacture.tool_overall_length"), "manufacture.help_tool_overall_length", None),
+            (tr("manufacture.tool_coolant"), "manufacture.help_tool_coolant", None),
+            (tr("manufacture.tool_rpm"), "manufacture.help_tool_rpm", None),
+            (tr("manufacture.tool_surface_speed"), "manufacture.help_tool_surface_speed", None),
+            (tr("manufacture.tool_chip_load"), "manufacture.help_tool_chip_load", None),
+        ],
+    );
+    for (kind, row, help) in [
+        ("bull_nose_end_mill", "manufacture.tool_corner_radius", "manufacture.help_tool_corner_radius"),
+        ("drill", "manufacture.tool_tip_angle", "manufacture.help_tool_tip_angle"),
+        ("chamfer_mill", "manufacture.tool_tip_flat", "manufacture.help_tool_tip_flat"),
+        ("thread_mill", "manufacture.tool_thread_pitch", "manufacture.help_tool_pitch"),
+    ] {
+        tool_form(&mut h).kind = KINDS.iter().position(|known| known.0 == kind).unwrap();
+        h.frames(3);
+        look(&mut h, &[(tr(row), help, None)]);
+    }
+    press(&mut h, "Cancel");
+    // New Setup: with one body it is named, and with two each has a box.
+    ribbon(&mut h, "cam.setup.create");
+    look(
+        &mut h,
+        &[
+            (tr_label("Name"), "manufacture.help_setup_name", Some("dialog:Name")),
+            (tr("manufacture.setup_machine"), "manufacture.help_setup_machine", None),
+            (tr("manufacture.setup_bodies"), "manufacture.help_setup_bodies", None),
+            (tr("manufacture.setup_stock_side"), "manufacture.help_setup_stock_side", None),
+            (tr("manufacture.setup_stock_top"), "manufacture.help_setup_stock_top", None),
+            (tr("manufacture.setup_stock_bottom"), "manufacture.help_setup_stock_bottom", None),
+            (tr("manufacture.setup_origin"), "manufacture.help_setup_origin", None),
+            (tr("manufacture.setup_work_offset"), "manufacture.help_setup_work_offset", None),
+            (tr("manufacture.setup_clearance"), "manufacture.help_setup_clearance", None),
+            (tr("manufacture.setup_retract"), "manufacture.help_setup_retract", None),
+        ],
+    );
+    press(&mut h, "Create");
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [100, 0, 0], "body_name": "Other"})).unwrap();
+    ribbon(&mut h, "cam.setup.create");
+    look(&mut h, &[("Other", "manufacture.help_setup_bodies", None)]);
+    press(&mut h, "Cancel");
+    // Post Process: the post says what it is itself over its box, where it has something to say.
+    add_mill(&mut h, true);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    ribbon(&mut h, "cam.post");
+    let post = post_form(&mut h).library.posts.iter().position(|post| post.id == "haas_mill").unwrap();
+    post_form(&mut h).post = post;
+    h.frames(3);
+    look(
+        &mut h,
+        &[
+            (tr("manufacture.field_setup"), "manufacture.help_post_setup", None),
+            (tr("manufacture.post_controller"), "manufacture.help_post_controller", None),
+            (tr("ui.units"), "manufacture.help_post_units", None),
+            (tr("manufacture.post_program_number"), "manufacture.help_post_program_number", None),
+            (tr("manufacture.post_program_name"), "manufacture.help_post_program_name", None),
+            (tr("manufacture.post_optional_stop"), "manufacture.help_post_optional_stop", None),
+        ],
+    );
+}
