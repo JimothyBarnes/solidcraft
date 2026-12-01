@@ -6726,6 +6726,23 @@ fn the_browser_and_the_simulation_say_what_the_engine_says_as_the_forms_do() {
         assert!(h.widget(&left_out(lengths)).is_some() && h.widget(&left_out(others)).is_none(), "{units}");
         press(&mut h, "Close");
     }
+    // With one that can be simulated as well, at the end it is not said that every operation is done; without the
+    // one that was left out, or with it out of the program, it is.
+    let drill = json!({"holes": [[0, 0]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    let (every, but) = (tr("manufacture.sim_tool_done"), tr("manufacture.sim_tool_done_but"));
+    for (command, params, left_out) in [
+        ("cam.op.edit", json!({"id": "op-2", "name": "Drill 2"}), true),
+        ("cam.op.edit", json!({"id": "op-1", "suppressed": true}), false),
+        ("cam.op.edit", json!({"id": "op-1", "suppressed": false}), true),
+        ("cam.op.delete", json!({"id": "op-1"}), false),
+    ] {
+        h.app.run(command, params.clone()).unwrap();
+        ribbon(&mut h, "cam.simulate");
+        h.frames(3);
+        assert_eq!((h.widget(every).is_some(), h.widget(but).is_some()), (!left_out, left_out), "{params}");
+        press(&mut h, "Close");
+    }
     // Only its own id and name are left out, and only at the start.
     for (why, short) in [
         ("operation op-1 (A): no", "no"),

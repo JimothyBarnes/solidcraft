@@ -30,7 +30,8 @@
     "manufacture.help_tool_surface_speed": "How fast the cutting edges move. Typing it changes the default RPM to match.",
     "manufacture.help_tool_tip_angle": "The full angle of the point: often 118° for a drill and 90° for a chamfer mill.",
     "manufacture.help_tool_tip_flat": "How wide the flat at the very tip is. Type 0 for a sharp point.",
-    "manufacture.help_tool_type": "What kind of cutter it is. Simulate uses its shape, and you are warned where a cut is not what it is made for."
+    "manufacture.help_tool_type": "What kind of cutter it is. Simulate uses its shape, and you are warned where a cut is not what it is made for.",
+    "manufacture.sim_tool_done_but": "Done, except for what was left out"
   },
   "de": {
     "manufacture.help_post_controller": "Der Postprozessor für die Steuerung der Maschine. Er bestimmt, wie das Programm geschrieben wird.",
@@ -63,7 +64,8 @@
     "manufacture.help_tool_surface_speed": "Wie schnell sich die Schneiden bewegen. Wird sie eingegeben, ändert sich die Standarddrehzahl entsprechend.",
     "manufacture.help_tool_tip_angle": "Der volle Winkel der Spitze: oft 118° bei einem Bohrer und 90° bei einem Fasenfräser.",
     "manufacture.help_tool_tip_flat": "Wie breit die Fläche ganz an der Spitze ist. Bei einer scharfen Spitze 0 eingeben.",
-    "manufacture.help_tool_type": "Welche Art von Werkzeug es ist. Simulieren verwendet seine Form, und es wird gewarnt, wenn ein Schnitt nicht dazu passt."
+    "manufacture.help_tool_type": "Welche Art von Werkzeug es ist. Simulieren verwendet seine Form, und es wird gewarnt, wenn ein Schnitt nicht dazu passt.",
+    "manufacture.sim_tool_done_but": "Fertig, bis auf das Ausgelassene"
   },
   "vi": {
     "manufacture.help_post_controller": "Bộ hậu xử lý cho bộ điều khiển của máy. Nó quyết định cách viết chương trình.",
@@ -96,7 +98,8 @@
     "manufacture.help_tool_surface_speed": "Các lưỡi cắt di chuyển nhanh bao nhiêu. Khi bạn nhập, tốc độ trục chính mặc định thay đổi theo.",
     "manufacture.help_tool_tip_angle": "Góc đầy đủ của mũi dao: thường là 118° với mũi khoan và 90° với dao vát mép.",
     "manufacture.help_tool_tip_flat": "Mặt phẳng ở ngay đầu mũi rộng bao nhiêu. Nhập 0 nếu mũi nhọn.",
-    "manufacture.help_tool_type": "Loại dao. Mô phỏng dùng hình dạng của nó, và bạn được cảnh báo khi đường cắt không phù hợp với loại dao này."
+    "manufacture.help_tool_type": "Loại dao. Mô phỏng dùng hình dạng của nó, và bạn được cảnh báo khi đường cắt không phù hợp với loại dao này.",
+    "manufacture.sim_tool_done_but": "Đã xong, trừ những gì bị bỏ qua"
   },
   "zh": {
     "manufacture.help_post_controller": "适用于机床控制器的后处理器。它决定程序的写法。",
@@ -129,7 +132,8 @@
     "manufacture.help_tool_surface_speed": "切削刃移动的速度。输入后，默认主轴转速会随之改变。",
     "manufacture.help_tool_tip_angle": "刀尖的完整角度：钻头通常为 118°，倒角刀通常为 90°。",
     "manufacture.help_tool_tip_flat": "最前端平面的宽度。尖头请输入 0。",
-    "manufacture.help_tool_type": "刀具的类型。仿真会使用其形状；当切削方式不适合此类刀具时，会发出警告。"
+    "manufacture.help_tool_type": "刀具的类型。仿真会使用其形状；当切削方式不适合此类刀具时，会发出警告。",
+    "manufacture.sim_tool_done_but": "已完成，被略过的除外"
   },
   "ja": {
     "manufacture.help_post_controller": "機械の制御装置に合わせたポストプロセッサです。プログラムの書き方を決めます。",
@@ -162,7 +166,8 @@
     "manufacture.help_tool_surface_speed": "切れ刃が動く速さです。入力すると、既定の主軸回転数も合わせて変わります。",
     "manufacture.help_tool_tip_angle": "先端全体の角度です。一般に、ドリルは 118°、面取りカッターは 90° です。",
     "manufacture.help_tool_tip_flat": "最先端にある平らな部分の幅です。とがった先端では 0 を入力します。",
-    "manufacture.help_tool_type": "工具の種類です。シミュレーションではこの形状を使い、工具に合わない切削には警告が出ます。"
+    "manufacture.help_tool_type": "工具の種類です。シミュレーションではこの形状を使い、工具に合わない切削には警告が出ます。",
+    "manufacture.sim_tool_done_but": "完了（除外されたものを除く）"
   },
   "ko": {
     "manufacture.help_post_controller": "기계의 컨트롤러에 맞는 포스트입니다. 프로그램을 작성하는 방식을 정합니다.",
@@ -195,7 +200,8 @@
     "manufacture.help_tool_surface_speed": "절삭날이 움직이는 속도입니다. 입력하면 기본 스핀들 속도도 맞춰 바뀝니다.",
     "manufacture.help_tool_tip_angle": "끝의 전체 각도입니다. 보통 드릴은 118°, 모따기 커터는 90°입니다.",
     "manufacture.help_tool_tip_flat": "맨 끝에 있는 평탄부의 폭입니다. 끝이 뾰족하면 0을 입력하세요.",
-    "manufacture.help_tool_type": "공구의 종류입니다. 시뮬레이션은 이 모양을 사용하며, 공구의 용도에 맞지 않는 절삭에는 경고가 나타납니다."
+    "manufacture.help_tool_type": "공구의 종류입니다. 시뮬레이션은 이 모양을 사용하며, 공구의 용도에 맞지 않는 절삭에는 경고가 나타납니다.",
+    "manufacture.sim_tool_done_but": "완료(제외된 항목 제외)"
   },
   "he": {
     "manufacture.help_post_controller": "הפוסט שמתאים לבקר של המכונה. הוא קובע איך התוכנית נכתבת.",
@@ -228,7 +234,8 @@
     "manufacture.help_tool_surface_speed": "כמה מהר הלהבים נעים. הקלדת ערך משנה את מהירות הציר של ברירת המחדל בהתאם.",
     "manufacture.help_tool_tip_angle": "הזווית המלאה של החוד: לרוב 118° במקדח ו-90° בכרסום פאזות.",
     "manufacture.help_tool_tip_flat": "הרוחב של השטח שבקצה החוד. לחוד חד הקלידו 0.",
-    "manufacture.help_tool_type": "סוג הכלי. הסימולציה משתמשת בצורה שלו, ותוצג אזהרה כשהחיתוך לא מתאים לכלי כזה."
+    "manufacture.help_tool_type": "סוג הכלי. הסימולציה משתמשת בצורה שלו, ותוצג אזהרה כשהחיתוך לא מתאים לכלי כזה.",
+    "manufacture.sim_tool_done_but": "הושלם, חוץ ממה שהושמט"
   },
   "ar": {
     "manufacture.help_post_controller": "المعالج اللاحق لوحدة التحكم في آلتك. وهو يحدد كيفية كتابة البرنامج.",
@@ -261,6 +268,7 @@
     "manufacture.help_tool_surface_speed": "سرعة حركة الحدود القاطعة. عند كتابتها تتغير سرعة عمود الدوران الافتراضية تبعًا لها.",
     "manufacture.help_tool_tip_angle": "الزاوية الكاملة للرأس: غالبًا 118° للمثقاب و90° لقاطعة الشطف.",
     "manufacture.help_tool_tip_flat": "عرض الجزء المسطح عند طرف الرأس. اكتب 0 للرأس الحاد.",
-    "manufacture.help_tool_type": "نوع الأداة. تستخدم المحاكاة شكلها، ويظهر تحذير عندما لا يناسبها القطع."
+    "manufacture.help_tool_type": "نوع الأداة. تستخدم المحاكاة شكلها، ويظهر تحذير عندما لا يناسبها القطع.",
+    "manufacture.sim_tool_done_but": "اكتمل، ما عدا ما استُبعد"
   }
 }
