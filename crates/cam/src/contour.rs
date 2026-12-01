@@ -341,7 +341,7 @@ impl ContourOp {
     /// What to check of `tool` in a contour `depth` deep in levels of `per_level`, wherever it goes.
     pub(crate) fn warnings(&self, tool: &Tool, depth: f64, per_level: f64) -> Vec<Warning> {
         let all = [
-            warning::not_made(tool, &WALL_TOOLS, "cut a contour"),
+            warning::not_made(tool, &WALL_TOOLS, "cut along a wall"),
             warning::tapping_feed(tool, self.feed),
             warning::wall(tool, &WALL_TOOLS),
             warning::past_flutes(tool, per_level),

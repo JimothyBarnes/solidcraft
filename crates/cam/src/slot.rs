@@ -217,7 +217,7 @@ impl SlotOp {
             let legs = (per_level / angle.tan() / length).ceil();
             if !(length > 0.0 && legs <= MAX_RAMP_TURNS) {
                 return bad(format!(
-                    "{what} is {length:.3} mm from the centre of one end to the other's, so the ramp down {per_level} mm would go along it {legs} times: use a steeper ramp"
+                    "{what} is {length:.3} mm from the center of one end to the other's, so the ramp down {per_level} mm would go along it {legs} times: use a steeper ramp"
                 ));
             }
             let legs = (legs as usize).max(1);
@@ -317,7 +317,7 @@ impl SlotOp {
 /// slots and what the operation cuts are the same test.
 pub fn slot_line(region: &Region2) -> std::result::Result<SlotLine, String> {
     const NOT_A_SLOT: &str =
-        "it is not a slot: a slot has two half-round ends as wide as itself with two straight sides, or two arcs about one centre, between them";
+        "it is not a slot: a slot has two half-round ends as wide as itself with two straight sides, or two arcs about one center, between them";
     if !region.holes.is_empty() {
         return Err("something stands in it: clear it with Pocket".into());
     }

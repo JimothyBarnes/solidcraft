@@ -231,9 +231,14 @@ pub(super) fn helped(ui: &mut egui::Ui, help: &str, add: impl FnOnce(&mut egui::
 /// [`helped`] for a row named by the message `label` whose box `add` gives back something else
 /// than its response.
 pub(super) fn helped_row<R>(ui: &mut egui::Ui, label: &'static str, help: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    helped_named(ui, tr(label), help, add)
+}
+
+/// [`helped_row`] for a row whose name is `name` as it is.
+pub(super) fn helped_named<R>(ui: &mut egui::Ui, name: &str, help: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let help = tr(help);
     ui_kit::with_row_label_tooltip(ui, help, |ui| {
-        ui_kit::row(ui, tr(label), |ui| {
+        ui_kit::row(ui, name, |ui| {
             let given = add(ui);
             // Senses no click or drag, so the box below it still takes both.
             ui.interact(ui.min_rect(), ui.scope_id().with("manufacture_help"), egui::Sense::hover()).backing_on_hover_text(help);

@@ -16,6 +16,11 @@ fn harness() -> Harness {
     h
 }
 
+/// What the engine says as a form in mm shows it.
+fn shown(said: &str) -> String {
+    solidcraft_engine::cmd::manufacture_sentence(&solidcraft_engine::cmd::manufacture_tidied(said))
+}
+
 /// A 60 x 40 x 20 block to machine.
 fn block(h: &mut Harness) {
     h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0]})).unwrap();
@@ -291,7 +296,7 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     ribbon(&mut h, "cam.post");
     assert!(h.widget(tr("manufacture.no_setup")).is_some());
     ribbon(&mut h, "cam.setup.create");
-    assert!(h.widget("setup 'setup-1' has no bodies to machine: show one, or list them in its model_bodies").is_some());
+    assert!(h.widget("Setup 'setup-1' has no bodies to machine: show one, or list them in its model_bodies.").is_some());
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"].clone()), ("setup", json!([])));
     // With a block the same form places its stock.
@@ -303,7 +308,7 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     h.frames(3);
     let why = setup_form(&mut h).placed.trouble().unwrap_or_default().to_string();
     assert!(why.contains("stock"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     assert!(setup_form(&mut h).params()["stock"]["offsets"]["z_max"] == json!(-3.0));
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"].clone()), ("setup", json!([])));
@@ -322,7 +327,7 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     assert_eq!((form.rpm, form.feed), (0.0, 0.0));
     let why = form.worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("give the tool its speed") && why.contains("rpm and feed") && !why.starts_with("operation"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     assert_eq!(scene::counts(&h.app), (12, 15, 0), "no toolpath to draw yet");
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("face", json!([])));
@@ -349,10 +354,10 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     h.frames(3);
     let note = taken(&h);
     assert!(note.starts_with("The number 1 is also the number of '") && note.contains("calls H1 for all of them"), "{note}");
-    assert!(h.widget(&note).is_some());
+    assert!(h.widget(&shown(&note)).is_some());
     tool_form(&mut h).number = 7;
     h.frames(3);
-    assert!(h.widget(&note).is_none());
+    assert!(h.widget(&shown(&note)).is_none());
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["tools"].as_array().map(Vec::len)), ("none", Some(2)));
 }
@@ -642,7 +647,7 @@ fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_fir
         assert!(warning.contains(&format!("tool {} is {kind}, not a drill", tool + 1)), "{warning}");
         let warnings = form.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
         assert_eq!(warnings.iter().filter(|said| said.text == warning).count(), 1, "{warnings:?}");
-        assert_eq!(h.widgets(&warning).len(), 1);
+        assert_eq!(h.widgets(&shown(&warning)).len(), 1);
     }
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(4)), "{:?}", h.app.status);
@@ -891,13 +896,13 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
     (face_form(&mut h).feed, face_form(&mut h).typed_feed) = (25_000.0, true);
     h.frames(3);
     let warning = warned(&mut h).unwrap();
-    assert!(warning.contains("25000 mm/min (984 in/min)") && h.widget(&warning).is_some(), "{warning}");
+    assert!(warning.contains("25000 mm/min (984 in/min)") && h.widget(&shown(&warning)).is_some(), "{warning}");
     // A speed typed past the spindle's is said with it, once, and goes when the speed does.
     (face_form(&mut h).rpm, face_form(&mut h).typed_rpm) = (15_000.0, true);
     h.frames(3);
     let both = warned(&mut h).unwrap();
     assert!(both.contains("15000 rpm is faster than the Haas VF-4SS can turn, 12000 rpm; a feed of 25000 mm/min"), "{both}");
-    assert_eq!((h.widgets(&both).len(), face_form(&mut h).rpm), (1, 15_000.0));
+    assert_eq!((h.widgets(&shown(&both)).len(), face_form(&mut h).rpm), (1, 15_000.0));
     face_form(&mut h).rpm = 12_000.0;
     h.frames(3);
     assert_eq!(warned(&mut h), Some(warning));
@@ -918,7 +923,7 @@ fn a_form_warns_of_a_feed_its_machine_cannot_reach_and_still_makes_it() {
         .get()
         .and_then(|(_, preview)| preview.warnings.first().map(|warning| warning.text.clone()))
         .unwrap_or_else(|| panic!("{:?}", form.worked.trouble()));
-    assert!(warning.contains("32000 mm/min (1260 in/min)") && h.widget(&warning).is_some(), "{warning}");
+    assert!(warning.contains("32000 mm/min (1260 in/min)") && h.widget(&shown(&warning)).is_some(), "{warning}");
     press(&mut h, "Cancel");
 }
 
@@ -935,10 +940,13 @@ fn a_form_in_inches_says_what_the_engine_says_in_inches_too() {
     h.frames(3);
     let warnings = drill_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
     let why = warnings.first().map(|warning| warning.text.clone()).unwrap_or_default();
-    assert!(warnings.len() == 1 && why.contains("52.60258185") && h.widget(&why).is_none(), "{warnings:?}");
-    let rest = "of flutes: chips can pack, and a shank wider than the hole hits the part. Use a longer tool, or check it in the simulation";
-    let mm = &format!("the holes go 52.6026 mm deep, past tool 1's 40 mm {rest}");
-    let both = &format!("the holes go 52.6026 mm (2.071 in) deep, past tool 1's 40 mm (1.5748 in) {rest}");
+    assert!(
+        warnings.len() == 1 && why.contains("52.60258185") && h.widget(&solidcraft_engine::cmd::manufacture_sentence(&why)).is_none(),
+        "{warnings:?}"
+    );
+    let rest = "of flutes: chips can pack, and a shank wider than the hole hits the part. Use a longer tool, or check it in the simulation.";
+    let mm = &format!("The holes go 52.6026 mm deep, past tool 1's 40 mm {rest}");
+    let both = &format!("The holes go 52.6026 mm (2.071 in) deep, past tool 1's 40 mm (1.5748 in) {rest}");
     assert!(h.widget(mm).is_some() && h.widget(both).is_none(), "{why}");
     h.app.preferences.manufacture_units = "in".into();
     h.frames(3);
@@ -1071,7 +1079,7 @@ fn post_process_names_the_file_and_comes_back_when_nothing_is_saved() {
     h.frames(2);
     let why = post_form(&mut h).worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("setup 'setup-1' has no operations to post"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     press(&mut h, "Save Program…");
     assert_eq!(open(&h), "post", "nothing to save, so no save prompt");
     // Faced (the setup names no material, so the speed and the feed are typed), the setup has a
@@ -1080,7 +1088,7 @@ fn post_process_names_the_file_and_comes_back_when_nothing_is_saved() {
     h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1, "face": {"rpm": 3000, "feed": 600}})).unwrap();
     h.frames(3);
     assert_eq!((open(&h), post_form(&mut h).worked.trouble()), ("post", None));
-    assert!(h.widget("O00007 (TOP SIDE)").is_some() && h.widget(&why).is_none());
+    assert!(h.widget("O00007 (TOP SIDE)").is_some() && h.widget(&shown(&why)).is_none());
     // No file chosen in the save prompt: the form is back as it was, and nothing was posted.
     press(&mut h, "Save Program…");
     assert_eq!(open(&h), "none", "the save prompt is up");
@@ -1095,7 +1103,7 @@ fn post_process_names_the_file_and_comes_back_when_nothing_is_saved() {
     assert_eq!(open(&h), "post");
     let why = post_form(&mut h).error.clone().unwrap_or_default();
     assert!(why.contains("could not write the program"), "{why:?}");
-    assert!(h.widget(&why).is_some() && !file.exists());
+    assert!(h.widget(&shown(&why)).is_some() && !file.exists());
     assert_eq!(
         (minutes_seconds(0.195 * std::f64::consts::PI), minutes_seconds(2.0), minutes_seconds(61.51)),
         ("0:37".into(), "2:00".into(), "61:31".into())
@@ -1221,7 +1229,7 @@ fn drill_offers_the_holes_found_on_the_model_and_suits_the_tool_and_depth_to_the
     assert!(form.rpm == 10_000.0 && (form.feed - 1000.0).abs() < 1e-9, "{} rev/min, {} mm/min: {:?}", form.rpm, form.feed, form.worked.trouble());
     let capped = form.worked.get().map(|(_, preview)| preview.notes.join(" ")).unwrap_or_default();
     assert!(capped.contains("capped at 10000 rpm"), "{capped:?}");
-    assert!(h.widget(&capped).is_some());
+    assert!(h.widget(&shown(&capped)).is_some());
     form_tab(&mut h, "geometry");
     assert!(h.widget("3 × Ø6.00 × 20.00 mm, through").is_some());
     form_tab(&mut h, "heights");
@@ -1316,7 +1324,7 @@ fn drill_says_what_is_missing_and_when_there_is_nothing_to_drill() {
     h.frames(3);
     let why = drill_form(&mut h).found.trouble().unwrap_or_default().to_string();
     assert!(why.contains("'Gone' is not in the design"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     // A hole deeper than the drill's flutes is warned of, and a click on that opens Heights: Add Tool's own drill
     // has 22 mm of flute, and 28 mm to the full diameter needs the point's 1.8 mm more.
     h.app.run("cam.setup.edit", json!({"id": "setup-1", "model_bodies": []})).unwrap();
@@ -1334,10 +1342,10 @@ fn drill_says_what_is_missing_and_when_there_is_nothing_to_drill() {
     (form.depth, form.typed_depth) = (28.0, true);
     h.frames(3);
     let warnings = drill_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-    let why = warnings.first().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).unwrap_or_default();
+    let why = warnings.first().map(|warning| shown(&warning.text)).unwrap_or_default();
     assert!(why.contains("of flutes: chips can pack"), "{warnings:?}");
     assert!(h.widget(tr("manufacture.drill_depth")).is_none());
-    press(&mut h, &why);
+    press(&mut h, &shown(&why));
     assert!(h.widget(tr("manufacture.drill_depth")).is_some());
     // The depth each kind of bottom asks for (decision 0012), the engine's rule.
     let group = |bottom| HoleGroup { diameter: 6.0, top: -1.0, depth: 20.0, bottom, holes: vec![[0.0, 0.0]] };
@@ -1666,7 +1674,7 @@ fn tools_go_out_to_a_library_file_and_back_in() {
     h.frames(3);
     let why = import_form(&mut h).listed.trouble().unwrap_or_default().to_string();
     assert!(why.contains("a tool library is a .json file"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     let slot = crate::picker_test_support::Slot::default();
     crate::picker_test_support::open(&mut h.app, &slot);
     press(&mut h, tr("manufacture.library_browse"));
@@ -1700,7 +1708,7 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     // A drill is not made for walls. With nothing else the form has it, and says so.
     assert!(h.widget(tr("manufacture.no_tool_for_contour")).is_none());
     let warnings = contour_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-    assert!(warnings.iter().any(|warning| warning.text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
+    assert!(warnings.iter().any(|warning| warning.text.contains("is a drill, not made to cut along a wall")), "{warnings:?}");
     press(&mut h, "Cancel");
 
     // With the 20 mm end mill (T2) the form shows what the engine works out, nothing typed: down
@@ -1794,7 +1802,7 @@ fn contour_says_why_it_would_cut_into_the_part_and_its_form_changes_only_what_it
     assert!(why.contains("wider above the contour's bottom") && !why.starts_with("operation"), "{why:?}");
     // The part's bottom is shown all the same: it is the number to change.
     assert_eq!((form.bottom, form.typed_bottom), (-21.0, false));
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     assert_eq!(scene::counts(&h.app).2, 0, "no toolpath to draw");
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("contour", json!([])));
@@ -1910,7 +1918,7 @@ fn pocket_offers_the_pockets_found_and_the_widest_tool_that_fits() {
     assert!(form.tool_too_wide());
     let why = form.worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("does not fit") && why.contains("16.0"), "{why:?}");
-    assert!(h.widget(tr("manufacture.pocket_tool_wide")).is_some() && h.widget(&why).is_some());
+    assert!(h.widget(tr("manufacture.pocket_tool_wide")).is_some() && h.widget(&shown(&why)).is_some());
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("pocket", json!([])));
     // The 10 mm tool in the big pocket, by hand: four rings in two levels of 3.5.
@@ -2093,7 +2101,7 @@ fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_
     let past = "it can hit the bottom and break";
     let said = |h: &mut Harness, words: &str| {
         let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| shown(&w.text));
         assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
         text
     };
@@ -2225,16 +2233,16 @@ fn drill_keeps_a_taps_cycle_and_feed_apart_from_a_drills() {
     let warning = |h: &mut Harness| -> String {
         let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text)
+        shown(&warnings[0].text)
     };
     form_tab(&mut h, "geometry");
     let said = warning(&mut h);
-    assert!(said.ends_with("1 mm x 500 rpm = 500.0 mm/min") && h.widgets(&said).len() == 1, "{said}");
-    press(&mut h, &said);
+    assert!(said.ends_with("1 mm x 500 rpm = 500.0 mm/min.") && h.widgets(&shown(&said)).len() == 1, "{said}");
+    press(&mut h, &shown(&said));
     assert!(h.widget(tr("manufacture.drill_cycle")).is_some());
     (drill_form(&mut h).feed, drill_form(&mut h).typed_feed) = (450.0, true);
     h.frames(3);
-    assert!(warning(&mut h).ends_with("and it is 450.0 mm/min: that tears the thread or breaks the tap"), "{}", warning(&mut h));
+    assert!(warning(&mut h).ends_with("and it is 450.0 mm/min: that tears the thread or breaks the tap."), "{}", warning(&mut h));
     // Each has its own again when it is picked again.
     pick(&mut h, 0);
     assert_eq!(given(&mut h), ("peck".to_string(), Some(100.0), 100.0));
@@ -2271,7 +2279,7 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
     press(&mut h, tr("manufacture.thread_pitch_missing"));
     assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some());
     let why = drill_form(&mut h).worked.trouble().unwrap().to_string();
-    assert!(why.contains("goes by its pitch") && h.widget(&solidcraft_engine::cmd::manufacture_tidied(&why)).is_none(), "{why}");
+    assert!(why.contains("goes by its pitch") && h.widget(&shown(&why)).is_none(), "{why}");
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("drill", json!([])));
     // With it the holes are tapped, as deep as with a tap, and what to check is said.
@@ -2288,7 +2296,7 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
         "{warnings:?}"
     );
     for warning in &warnings {
-        assert_eq!(h.widgets(&solidcraft_engine::cmd::manufacture_tidied(&warning.text)).len(), 1, "{warning:?}");
+        assert_eq!(h.widgets(&shown(&warning.text)).len(), 1, "{warning:?}");
     }
     // A pitch is for the tool it was typed for: another one is asked for its own.
     drill_form(&mut h).tool = 1;
@@ -2402,7 +2410,7 @@ fn chamfer_breaks_the_top_edge_and_keeps_only_what_is_typed() {
     h.frames(3);
     let why = chamfer_form(&mut h).worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("a narrower chamfer, the tip less far below, or a bigger tool"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    assert!(h.widget(&shown(&why)).is_some());
     press(&mut h, "Cancel");
     // Its row's Edit opens the form on what it keeps.
     let form = ChamferForm::edit(&h.app, "op-2").unwrap();
@@ -2458,7 +2466,7 @@ fn simulate_says_when_a_holder_is_in_the_stock() {
         "manufacture.sim_body",
         &[("count", &count.to_string()), ("depth", "2.00 mm"), ("part", tr("manufacture.sim_part_holder")), ("operation", "Pocket 1")],
     );
-    assert!(h.widget(&said).is_some(), "{said}");
+    assert!(h.widget(&shown(&said)).is_some(), "{said}");
     assert!(h.widget(tr("manufacture.sim_no_body")).is_none() && h.widget(tr("manufacture.sim_no_gouge")).is_some());
     press(&mut h, "Close");
 }
@@ -2812,7 +2820,7 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     // The tool goes straight down into stock after each, which is the tool's to check: a click on that opens Tool.
     let warnings = contour_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
     assert!(warnings.len() == 1 && warnings[0].text.contains("straight down into stock, up to 2.000 mm"), "{warnings:?}");
-    press(&mut h, &warnings[0].text);
+    press(&mut h, &shown(&warnings[0].text));
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widget(tr("manufacture.contour_tabs")).is_none());
     // A bottom height is cut to in place of Cut down to Z, and that is said where its row was.
     form_tab(&mut h, "heights");
@@ -2860,7 +2868,7 @@ fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
     // are in view with every tab, the tabs they are about are marked, and a click opens them.
     face_form(&mut h).tool = 0;
     h.frames(3);
-    let said: Vec<String> = warnings(&mut h).iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect();
+    let said: Vec<String> = warnings(&mut h).iter().map(|warning| shown(&warning.text)).collect();
     assert!(said.len() == 2 && said[0].contains("is a drill, not made to face") && said[1].contains("ridges up to 1.000 mm high"), "{said:?}");
     for (tab, _) in rows {
         form_tab(&mut h, tab);
@@ -2885,8 +2893,8 @@ fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
     h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 20, "corner": [80, 0, 0], "operation": "new_body"})).unwrap();
     ribbon(&mut h, "cam.op.face");
     let bodies = warnings(&mut h).pop().unwrap().text;
-    assert!(bodies.contains("machines every body that is shown") && h.widgets(&bodies).len() == 1, "{bodies}");
-    press(&mut h, &bodies);
+    assert!(bodies.contains("machines every body that is shown") && h.widgets(&shown(&bodies)).len() == 1, "{bodies}");
+    press(&mut h, &shown(&bodies));
     assert!(h.widget(tr("manufacture.face_note")).is_some() && h.widget(&look("geometry")).is_some());
 }
 
@@ -2901,7 +2909,7 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     let said = |preview: Option<&OperationPreview>| -> Vec<String> {
         let warnings = preview.map(|preview| preview.warnings.as_slice()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     // Round the outside, and then round the inside, where the form picks the widest that fits of those made for it.
     ribbon(&mut h, "cam.op.contour");
@@ -2916,14 +2924,14 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     contour_form(&mut h).side = 0;
     h.frames(3);
     let engine = said(contour_form(&mut h).worked.get().map(|(_, preview)| preview)).pop().unwrap();
-    assert!(engine.starts_with("nothing holds a part") && h.widget(&engine).is_none());
+    assert!(engine.starts_with("Nothing holds a part") && h.widget(&engine).is_none());
     assert_eq!(h.widgets(tr("manufacture.contour_loose")).len(), 1);
     // The drill, picked: its warnings are in view, a click on one opens Tool, and it is made.
     contour_form(&mut h).tool = 0;
     h.frames(3);
     form_tab(&mut h, "geometry");
     let warnings = said(contour_form(&mut h).worked.get().map(|(_, preview)| preview));
-    assert!(warnings[0].contains("is a drill, not made to cut a contour") && h.widgets(&warnings[0]).len() == 1, "{warnings:?}");
+    assert!(warnings[0].contains("is a drill, not made to cut along a wall") && h.widgets(&warnings[0]).len() == 1, "{warnings:?}");
     press(&mut h, &warnings[0]);
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
     press(&mut h, "Create");
@@ -2934,8 +2942,8 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     (bore_form(&mut h).tool, bore_form(&mut h).picked_tool) = (0, true);
     h.frames(3);
     let warnings = said(bore_form(&mut h).worked.get().map(|(_, preview)| preview));
-    assert!(warnings.iter().any(|text| text.contains("is a drill, not made to cut a contour")), "{warnings:?}");
-    assert!(warnings.iter().all(|text| h.widgets(text).len() == 1), "{warnings:?}");
+    assert!(warnings.iter().any(|text| text.contains("is a drill, not made to cut along a wall")), "{warnings:?}");
+    assert!(warnings.iter().all(|text| h.widgets(&shown(text)).len() == 1), "{warnings:?}");
     form_tab(&mut h, "passes");
     press(&mut h, warnings.iter().find(|text| text.contains("is a drill")).unwrap());
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
@@ -3617,7 +3625,7 @@ fn post_process_shows_the_program_it_would_save() {
     h.frames(3);
     let why = post_form(&mut h).worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("no operations to post"), "{why:?}");
-    assert!(h.widget(&why).is_some() && h.widget("(T1 20 mm Flat end mill - DIA 0.7874)").is_none());
+    assert!(h.widget(&shown(&why)).is_some() && h.widget("(T1 20 mm Flat end mill - DIA 0.7874)").is_none());
     press(&mut h, "Cancel");
     assert_eq!(open(&h), "none");
 }
@@ -4232,7 +4240,7 @@ fn a_setup_keeps_the_bodies_ticked_and_one_that_lists_none_goes_on_until_it_is_t
             _ => panic!("Simulate is not open"),
         }
         h.frames(3);
-        assert_eq!(h.widgets(&note).len(), times, "setup {setup}");
+        assert_eq!(h.widgets(&shown(&note)).len(), times, "setup {setup}");
     }
     h.app.manufacture_workspace.dialog = None;
     // Told to keep the ones it has, it lists them.
@@ -4325,7 +4333,7 @@ fn new_setup_takes_its_origin_from_a_click_on_the_model_or_a_sketch() {
     h.frames(3);
     let trouble = setup_form(&mut h).placed.trouble().unwrap_or_default().to_string();
     assert!(trouble.contains("is not found") && trouble.contains("select it again"), "{trouble}");
-    assert!(h.widget(&trouble).is_some());
+    assert!(h.widget(&shown(&trouble)).is_some());
     let form = SetupForm::edit(&h.app, "setup-1").unwrap();
     assert!(form.accept(&mut h.app).is_some(), "a setup with no zero is not changed");
     press(&mut h, tr("manufacture.origin_select"));
@@ -4390,15 +4398,15 @@ fn pocket_has_its_rows_in_tabs_takes_any_tool_and_picks_only_with_geometry_open(
     h.frames(3);
     let said = |h: &mut Harness| -> Vec<String> {
         let warnings = pocket_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     let about = |said: &[String], words: &str| said.iter().find(|text| text.contains(words)).cloned().unwrap_or_else(|| panic!("{words}: {said:?}"));
     let warnings = said(&mut h);
-    assert!(warnings.iter().all(|text| h.widgets(text).len() == 1), "{warnings:?}");
+    assert!(warnings.iter().all(|text| h.widgets(&shown(text)).len() == 1), "{warnings:?}");
     about(&warnings, "is a ball end mill, not made to cut a pocket");
     press(&mut h, &about(&warnings, "leaves ridges up to"));
     assert!(h.widget(tr("manufacture.face_stepover")).is_some() && h.widget(tr("manufacture.face_spindle_speed")).is_none());
-    press(&mut h, &about(&warnings, "to its finishing pass tool 3 goes straight down"));
+    press(&mut h, &about(&warnings, "To its finishing pass tool 3 goes straight down"));
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
     pocket_form(&mut h).rest = 20.0;
     h.frames(3);
@@ -4466,7 +4474,7 @@ fn slot_has_its_rows_in_tabs_and_takes_any_tool_with_warnings() {
     (slot_form(&mut h).tool, slot_form(&mut h).picked_tool) = (0, true);
     h.frames(3);
     let warnings = slot_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-    let text = solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text);
+    let text = shown(&warnings[0].text);
     assert!(text.contains("is a drill, not made to cut a slot") && h.widgets(&text).len() == 1, "{warnings:?}");
     press(&mut h, &text);
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
@@ -5194,8 +5202,8 @@ fn chamfer_offers_a_drill_and_starts_with_a_chamfer_mill() {
     };
     form_tab(&mut h, "passes");
     let text = warning(&mut h).unwrap();
-    press(&mut h, &text);
-    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widgets(&text).len() == 1);
+    press(&mut h, &shown(&text));
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widgets(&shown(&text)).len() == 1);
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(1)), "{:?}", h.app.status);
     // With a chamfer mill as well (T2) it starts with that, and the drill is there to be picked.
@@ -5319,7 +5327,7 @@ fn engrave_starts_with_a_tool_made_for_it_and_a_click_on_a_warning_opens_its_tab
     panel_menu(&mut h, "MILLING", "cam.op.engrave");
     let warnings = |h: &mut Harness| -> Vec<String> {
         let worked = engrave_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        worked.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        worked.iter().map(|warning| shown(&warning.text)).collect()
     };
     assert_eq!((engrave_form(&mut h).tool, warnings(&mut h)), (1, vec![]));
     let form = engrave_form(&mut h);
@@ -5526,7 +5534,7 @@ fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
     press(&mut h, tr("manufacture.thread_pitch_missing"));
     assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some());
     let why = thread_form(&mut h).worked.trouble().unwrap().to_string();
-    assert!(why.contains("has no thread pitch") && h.widget(&why).is_none(), "{why}");
+    assert!(why.contains("has no thread pitch") && h.widget(&shown(&why)).is_none(), "{why}");
     press(&mut h, "Create");
     assert_eq!(open(&h), "thread");
     // 13 an inch, as it is typed to four places: the size the hole is for, and what to check.
@@ -5538,7 +5546,7 @@ fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
     assert!(h.widget(tr("manufacture.thread_pitch_missing")).is_none());
     let warnings = |h: &mut Harness| -> Vec<String> {
         let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     let said = warnings(&mut h);
     assert!(said.len() == 2 && said[0].contains("not made to mill a thread") && said[1].contains("longer than the pitch"), "{said:?}");
@@ -5668,7 +5676,7 @@ fn thread_mill_says_what_goes_to_the_bottom_of_a_hole_and_where_its_depth_is_fro
     let past = |h: &mut Harness| {
         let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
         let said = warnings.iter().find(|w| w.text.contains("it can hit the bottom and break"));
-        let text = said.map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        let text = said.map(|w| shown(&w.text));
         assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
         text
     };
@@ -5886,7 +5894,7 @@ fn an_operations_form_makes_the_tool_it_needs_and_comes_back_with_it() {
     let form = drill_form(&mut h);
     let warning = form.tools[form.tool].drilling_warning.clone().unwrap_or_default();
     assert!(form.tools.len() == 1 && warning.contains("tool 1 is a face mill, not a drill"), "{warning}");
-    assert!(h.widget(&warning).is_some() && h.widget(tr("manufacture.no_tool_for_drill")).is_none());
+    assert!(h.widget(&shown(&warning)).is_some() && h.widget(tr("manufacture.no_tool_for_drill")).is_none());
     press(&mut h, tr("manufacture.new_tool"));
     let kind = match h.app.manufacture_workspace.dialog.as_ref() {
         Some(Dialog::Tool(form)) => KINDS[form.kind].0,
@@ -6426,7 +6434,7 @@ fn add_tool_the_browser_and_the_library_go_by_the_very_tool_where_two_share_a_nu
     form.kind = KINDS.iter().position(|kind| kind.0 == "spot_drill").unwrap();
     (form.number, form.name) = (5, "Breaking".into());
     h.frames(3);
-    assert!(h.widget(&solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, None).unwrap()).is_some());
+    assert!(h.widget(&shown(&solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, None).unwrap())).is_some());
     press(&mut h, "Create");
     assert_eq!((open(&h), its(&mut h)), ("drill", ("Spotting".to_string(), 2)));
     let ids: Vec<u64> = data(&mut h)["tools"].as_array().unwrap().iter().map(|t| t["id"].as_u64().unwrap()).collect();
@@ -6449,11 +6457,11 @@ fn add_tool_the_browser_and_the_library_go_by_the_very_tool_where_two_share_a_nu
     h.step(&json!({"click": {"chevron": "Tools"}})).unwrap();
     h.frames(3);
     row_menu(&mut h, "T5 Breaking", "manufacture.edit");
-    let shown = (tool_form(&mut h).name.clone(), tool_form(&mut h).number);
-    assert_eq!((open(&h), shown), ("tool", ("Breaking".to_string(), 5)));
+    let opened = (tool_form(&mut h).name.clone(), tool_form(&mut h).number);
+    assert_eq!((open(&h), opened), ("tool", ("Breaking".to_string(), 5)));
     // (Its form warns of the other one, and not of itself.)
     let note = solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, Some(breaking as u32)).unwrap();
-    assert!(note.contains("'Spotting'") && !note.contains("'Breaking'") && h.widget(&note).is_some(), "{note}");
+    assert!(note.contains("'Spotting'") && !note.contains("'Breaking'") && h.widget(&shown(&note)).is_some(), "{note}");
     tool_form(&mut h).name = "Countersink".into();
     press(&mut h, "OK");
     let names = |h: &mut Harness| data(h)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
@@ -6474,7 +6482,7 @@ fn add_tool_the_browser_and_the_library_go_by_the_very_tool_where_two_share_a_nu
     for (called, name) in [(spotting, "Spotting"), (breaking, "Countersink")] {
         click(&mut h, &format!("manufacture:library:tool:{called}"));
         let note = solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, Some(called as u32)).unwrap();
-        assert!(library_form(&mut h).picked == Some(called as u32) && h.widget(&note).is_some(), "{name}: {note}");
+        assert!(library_form(&mut h).picked == Some(called as u32) && h.widget(&shown(&note)).is_some(), "{name}: {note}");
         click(&mut h, "manufacture:library:edit");
         assert_eq!((open(&h), tool_form(&mut h).name.as_str()), ("tool", name));
         tool_form(&mut h).flutes = 4;
@@ -6576,4 +6584,171 @@ fn what_is_typed_or_shown_for_one_tool_is_not_anothers_of_its_number() {
         assert_eq!(unworked(&tools, place, called[last], (false, false), (900.0, 450.0)), expected, "{place} after {last}");
     }
     assert_eq!(unworked(&tools, 0, Some(5), (false, false), (900.0, 450.0)), (0.0, 0.0), "their number is neither's");
+}
+
+#[test]
+fn new_setup_add_tool_and_post_process_say_what_each_row_is_for() {
+    // Each row's name, and its help after a second over the name. Those of a length, a choice, a number and a text are
+    // looked at over their boxes as well, as each is made another way.
+    let mut h = harness();
+    block(&mut h);
+    let look = |h: &mut Harness, rows: &[(&str, &str, Option<&str>)]| {
+        for (row, help, boxed) in rows {
+            let help = tr(help);
+            assert!(help.len() > 10 && !help.starts_with("manufacture."), "{row}: {help}");
+            // Its name and, where the box is called by it too, the box: both, whichever is listed first.
+            let mut places = h.widgets(row);
+            places.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            places.dedup();
+            assert!(!places.is_empty(), "no row {row}");
+            for at in places.into_iter().map(|at| json!(at)).chain(boxed.map(|handle| json!({"handle": handle}))) {
+                h.step(&json!({"move": {"handle": "dialog:Cancel"}})).unwrap();
+                h.frames(60);
+                assert_eq!(h.widgets(help).len(), 0, "{row}, the pointer elsewhere");
+                h.step(&json!({"move": at})).unwrap_or_else(|e| panic!("{row}: {e}"));
+                h.frames(60);
+                assert_eq!(h.widgets(help).len(), 1, "{row}, at {at}");
+            }
+        }
+    };
+    // Add Tool: the rows every tool has, then those that some have.
+    ribbon(&mut h, "cam.tool.create");
+    look(
+        &mut h,
+        &[
+            (tr("manufacture.tool_number"), "manufacture.help_tool_number", Some("dialog:Number")),
+            (tr_label("Name"), "manufacture.help_tool_name", Some("dialog:Name")),
+            (tr_label("Type"), "manufacture.help_tool_type", Some("dialog:Type")),
+            (tr("ui.diameter"), "manufacture.help_tool_diameter", Some("dialog:length:Diameter")),
+            (tr("manufacture.tool_flutes"), "manufacture.help_tool_flutes", None),
+            (tr("manufacture.tool_flute_length"), "manufacture.help_tool_flute_length", None),
+            (tr("manufacture.tool_overall_length"), "manufacture.help_tool_overall_length", None),
+            (tr("manufacture.tool_coolant"), "manufacture.help_tool_coolant", None),
+            (tr("manufacture.tool_rpm"), "manufacture.help_tool_rpm", None),
+            (tr("manufacture.tool_surface_speed"), "manufacture.help_tool_surface_speed", None),
+            (tr("manufacture.tool_chip_load"), "manufacture.help_tool_chip_load", None),
+        ],
+    );
+    for (kind, row, help) in [
+        ("bull_nose_end_mill", "manufacture.tool_corner_radius", "manufacture.help_tool_corner_radius"),
+        ("drill", "manufacture.tool_tip_angle", "manufacture.help_tool_tip_angle"),
+        ("chamfer_mill", "manufacture.tool_tip_flat", "manufacture.help_tool_tip_flat"),
+        ("thread_mill", "manufacture.tool_thread_pitch", "manufacture.help_tool_pitch"),
+    ] {
+        tool_form(&mut h).kind = KINDS.iter().position(|known| known.0 == kind).unwrap();
+        h.frames(3);
+        look(&mut h, &[(tr(row), help, None)]);
+    }
+    press(&mut h, "Cancel");
+    // New Setup: with one body it is named, and with two each has a box.
+    ribbon(&mut h, "cam.setup.create");
+    look(
+        &mut h,
+        &[
+            (tr_label("Name"), "manufacture.help_setup_name", Some("dialog:Name")),
+            (tr("manufacture.setup_machine"), "manufacture.help_setup_machine", None),
+            (tr("manufacture.setup_bodies"), "manufacture.help_setup_bodies", None),
+            (tr("manufacture.setup_stock_side"), "manufacture.help_setup_stock_side", None),
+            (tr("manufacture.setup_stock_top"), "manufacture.help_setup_stock_top", None),
+            (tr("manufacture.setup_stock_bottom"), "manufacture.help_setup_stock_bottom", None),
+            (tr("manufacture.setup_origin"), "manufacture.help_setup_origin", None),
+            (tr("manufacture.setup_work_offset"), "manufacture.help_setup_work_offset", None),
+            (tr("manufacture.setup_clearance"), "manufacture.help_setup_clearance", None),
+            (tr("manufacture.setup_retract"), "manufacture.help_setup_retract", None),
+        ],
+    );
+    press(&mut h, "Create");
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [100, 0, 0], "body_name": "Other"})).unwrap();
+    ribbon(&mut h, "cam.setup.create");
+    look(&mut h, &[("Other", "manufacture.help_setup_bodies", None)]);
+    press(&mut h, "Cancel");
+    // Post Process: the post says what it is itself over its box, where it has something to say.
+    add_mill(&mut h, true);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    ribbon(&mut h, "cam.post");
+    let post = post_form(&mut h).library.posts.iter().position(|post| post.id == "haas_mill").unwrap();
+    post_form(&mut h).post = post;
+    h.frames(3);
+    look(
+        &mut h,
+        &[
+            (tr("manufacture.field_setup"), "manufacture.help_post_setup", None),
+            (tr("ui.units"), "manufacture.help_post_units", None),
+            (tr("manufacture.post_program_number"), "manufacture.help_post_program_number", None),
+            (tr("manufacture.post_program_name"), "manufacture.help_post_program_name", None),
+            (tr("manufacture.post_optional_stop"), "manufacture.help_post_optional_stop", None),
+        ],
+    );
+    // The controller's help is over its name alone.
+    let (help, own) = (tr("manufacture.help_post_controller"), post_form(&mut h).library.posts[post].description.clone());
+    let mut places = h.widgets(tr("manufacture.post_controller"));
+    places.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    places.dedup();
+    assert!(places.len() == 2 && own.len() > 10 && own != help, "{places:?} {own:?}");
+    for (at, said, unsaid) in [(places[0], help, own.as_str()), (places[1], own.as_str(), help)] {
+        h.step(&json!({"move": {"handle": "dialog:Cancel"}})).unwrap();
+        h.frames(60);
+        h.step(&json!({"move": at})).unwrap();
+        h.frames(60);
+        assert_eq!((h.widgets(said).len(), h.widgets(unsaid).len()), (1, 0), "at {at:?}");
+    }
+}
+
+#[test]
+fn the_browser_and_the_simulation_say_what_the_engine_says_as_the_forms_do() {
+    // A hole that was picked and is not on the model: there is no toolpath, and why has lengths in it.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let drill = json!({"picked": [[1, 2, 3]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+    h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    let rest = "is not there now: no hole the setup can drill has its wall or bottom there; pick it again";
+    let in_mm = "X 1.000 mm Y 2.000 mm Z 3.000 mm";
+    let in_both = "X 1.000 mm (0.0394 in) Y 2.000 mm (0.0787 in) Z 3.000 mm (0.1181 in)";
+    for (units, lengths, others) in [("design", in_mm, in_both), ("in", in_both, in_mm)] {
+        h.app.preferences.manufacture_units = units.into();
+        h.frames(3);
+        let why = scene::operation_trouble(&h.app, "op-1").unwrap();
+        assert_eq!(why, format!("operation op-1 (Drill 1): the hole picked at {in_mm} {rest}"));
+        // Under the operation's row in the browser: a sentence, without its id and the name that stands above it.
+        let browser = |lengths: &str| format!("The hole picked at {lengths} {rest}.");
+        assert!(h.widget(&browser(lengths)).is_some() && h.widget(&browser(others)).is_none() && h.widget(&why).is_none(), "{units}");
+        // In the simulation: after the operation's name, and that once.
+        let left_out = |lengths: &str| {
+            let why = format!("the hole picked at {lengths} {rest}");
+            solidcraft_ui_text::format("manufacture.sim_skipped", &[("operation", "Drill 1"), ("why", &why)])
+        };
+        assert_eq!(left_out(in_mm), format!("Drill 1 was left out: the hole picked at {in_mm} {rest}"));
+        assert!(h.widget(&left_out(lengths)).is_none());
+        ribbon(&mut h, "cam.simulate");
+        h.frames(3);
+        assert!(h.widget(&left_out(lengths)).is_some() && h.widget(&left_out(others)).is_none(), "{units}");
+        press(&mut h, "Close");
+    }
+    // With one that can be simulated as well, at the end it is not said that every operation is done; without the
+    // one that was left out, or with it out of the program, it is.
+    let drill = json!({"holes": [[0, 0]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    let (every, but) = (tr("manufacture.sim_tool_done"), tr("manufacture.sim_tool_done_but"));
+    for (command, params, left_out) in [
+        ("cam.op.edit", json!({"id": "op-2", "name": "Drill 2"}), true),
+        ("cam.op.edit", json!({"id": "op-1", "suppressed": true}), false),
+        ("cam.op.edit", json!({"id": "op-1", "suppressed": false}), true),
+        ("cam.op.delete", json!({"id": "op-1"}), false),
+    ] {
+        h.app.run(command, params.clone()).unwrap();
+        ribbon(&mut h, "cam.simulate");
+        h.frames(3);
+        assert_eq!((h.widget(every).is_some(), h.widget(but).is_some()), (!left_out, left_out), "{params}");
+        press(&mut h, "Close");
+    }
+    // Only its own id and name are left out, and only at the start.
+    for (why, short) in [
+        ("operation op-1 (A): no", "no"),
+        ("operation op-2 (A): no", "operation op-2 (A): no"),
+        ("no: operation op-1 (A): no", "no: operation op-1 (A): no"),
+    ] {
+        assert_eq!(beside_its_name(why, "op-1", "A"), short);
+    }
 }

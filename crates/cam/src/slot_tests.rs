@@ -424,7 +424,7 @@ fn slots_that_cannot_be_cut_are_refused_with_the_reason() {
     let stub = slot(straight((0.0, 0.0), (0.1, 0.0), 10.0));
     let e = refused(&one([0.0, 0.0]), &mill(10.0), &[stub]);
     assert!(
-        e.contains("is 0.100 mm from the centre of one end to the other's, so the ramp down 3.5 mm would go along it 668 times: use a steeper ramp"),
+        e.contains("is 0.100 mm from the center of one end to the other's, so the ramp down 3.5 mm would go along it 668 times: use a steeper ramp"),
         "{e}"
     );
     // The points and the slots read for them must agree in number.

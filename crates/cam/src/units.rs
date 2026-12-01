@@ -106,6 +106,27 @@ pub fn tidied(text: &str) -> String {
     out
 }
 
+/// `text` as a sentence: with a capital letter first, unless it starts with something that is no
+/// word (a number, a name in quotes, a command's id), and a full stop last, where it ends with a
+/// letter, a number or the end of a bracket or a quote. Given twice it is the same.
+pub fn sentence(text: &str) -> String {
+    let word = text.split(|c: char| c.is_whitespace()).next().unwrap_or_default();
+    let word = word.trim_end_matches([',', ':', ';', '.']);
+    let plain = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, '\'' | '-'));
+    let mut out = String::with_capacity(text.len() + 1);
+    let mut letters = text.chars();
+    if let Some(first) = letters.next().filter(|_| plain) {
+        out.push(first.to_ascii_uppercase());
+        out.push_str(letters.as_str());
+    } else {
+        out.push_str(text);
+    }
+    if out.chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, ')' | '\'' | '"' | '%')) {
+        out.push('.');
+    }
+    out
+}
+
 /// The number `text` ends with, when it is one on its own (not the end of a name).
 fn last_number(text: &str) -> Option<f64> {
     let from = text.char_indices().rev().take_while(|(_, c)| c.is_ascii_digit() || *c == '.').last()?.0;
@@ -192,6 +213,35 @@ impl From<Tolerance> for f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_said_is_shown_as_a_sentence_and_names_stay_as_they_are() {
+        for (said, shown) in [
+            ("tool 2 is a tap: check it", "Tool 2 is a tap: check it."),
+            ("rest-machining, then", "Rest-machining, then."),
+            ("check the depth. It is 6 mm (0.236 in)", "Check the depth. It is 6 mm (0.236 in)."),
+            ("the body is 'plate'", "The body is 'plate'."),
+            ("Done.", "Done."),
+            ("is it?", "Is it?"),
+            ("choose one:", "Choose one:"),
+            // What is no word stays: a number, a name in quotes, a command, a file, and what starts with an accent.
+            ("2 tools have it", "2 tools have it."),
+            ("'plate' is gone", "'plate' is gone."),
+            ("cam.op.edit: no", "cam.op.edit: no."),
+            ("my_post.json is no post", "my_post.json is no post."),
+            ("élan", "élan."),
+            ("穴がありません。", "穴がありません。"),
+            ("穴がありません", "穴がありません"),
+            ("", ""),
+            (" ", " "),
+            (".", "."),
+        ] {
+            assert_eq!(sentence(said), shown, "{said:?}");
+            assert_eq!(sentence(shown), shown, "given twice: {said:?}");
+        }
+        // With the inches first, the full stop is after them.
+        assert_eq!(sentence(&with_inches("it is 25.4 mm")), "It is 25.4 mm (1.000 in).");
+    }
 
     #[test]
     fn numbers_with_all_their_digits_are_tidied_and_no_others() {

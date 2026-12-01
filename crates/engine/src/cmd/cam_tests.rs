@@ -686,7 +686,7 @@ fn a_contour_with_any_tool_and_one_that_cuts_the_part_free_are_warned_of_everywh
     // Tool 3 is a drill 10 mm across with 40 mm of flutes. The block is 20 high with 1 over it: 21 deep.
     let contour = |bottom: Value| json!({"setup": "setup-1", "tool": 3, "contour": {"rpm": 2000, "feed": 500, "bottom": bottom}});
     let words = [
-        "is a drill, not made to cut a contour",
+        "is a drill, not made to cut along a wall",
         "above its tip: below that it leaves stock on the wall",
         "nothing holds a part that is cut all the way down",
     ];

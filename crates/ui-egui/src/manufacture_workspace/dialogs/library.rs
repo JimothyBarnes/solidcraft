@@ -180,7 +180,8 @@ impl LibraryForm {
                         ui_kit::text(ui, label, ui_kit::Text::Note("manufacture_library_picked"));
                         outline(ui, shape);
                         if let Some(shared) = &shared {
-                            ui_kit::status_line(ui, shared, ui_kit::StatusTone::Warning);
+                            let shared = super::in_units(ui, shared);
+                            ui_kit::status_line(ui, &shared, ui_kit::StatusTone::Warning);
                         }
                     }
                     _ if of > 0 => {
