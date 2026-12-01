@@ -23,6 +23,7 @@ use std::f64::consts::{PI, TAU};
 use solidcore_record::{Vec2, Vec3};
 
 use crate::cycle::{self, CycleMotion};
+use crate::into_part::IntoPart;
 use crate::placement::Bounds;
 use crate::tool::{Tool, ToolKind};
 use crate::toolpath::{ArcGeom, Move, Toolpath};
@@ -559,11 +560,13 @@ impl Piece {
 }
 
 /// What one move of a toolpath has been found to do, as its pieces are passed.
-struct Found {
+struct Found<'a> {
     operation: usize,
     move_index: usize,
     /// How far into the part the toolpath is meant to cut ([`Simulation::cut_into`]).
     allowed: f64,
+    /// The cells it may do so at; all of them when `None`.
+    only: Option<&'a [bool]>,
     /// How much lower than the true move the piece being passed may cut, mm: an arc's chords,
     /// where it is cut as chords.
     slack: f64,
@@ -702,6 +705,13 @@ impl Simulation {
     /// is cut afterwards is judged against the part as it was meant. How far is measured from
     /// the model ([`Simulation::model`]), so passes that are each within it do not add up.
     pub fn cut_into(&mut self, operation: usize, toolpath: &Toolpath, tool: &Tool, into_part: f64) -> Result<CutReport> {
+        self.cut_meant(operation, toolpath, tool, &into_part.into())
+    }
+
+    /// As [`Simulation::cut_into`], where the toolpath may be meant to do so at some edges alone
+    /// ([`IntoPart`]): a cut as deep anywhere else is a gouge.
+    pub fn cut_meant(&mut self, operation: usize, toolpath: &Toolpath, tool: &Tool, meant: &IntoPart) -> Result<CutReport> {
+        let into_part = meant.depth;
         if !(0.0..=MAX_COORDINATE).contains(&into_part) {
             return bad(format!("how far a toolpath may cut into the part must be 0 to {MAX_COORDINATE} mm, not {into_part}"));
         }
@@ -710,6 +720,7 @@ impl Simulation {
         if into_part > 0.0 && self.model.is_none() {
             self.model.clone_from(&self.part);
         }
+        let only = self.model.as_ref().filter(|_| into_part > 0.0).and_then(|model| meant.cells(&self.stock, model));
         let motion = CycleMotion::default();
         let before = (self.removed, self.gouge_count, self.rapid_hit_count, self.body_hit_count);
         let mut plain: Vec<Move> = Vec::new();
@@ -720,7 +731,8 @@ impl Simulation {
                 other => plain.push(other),
             }
             let mut at = from;
-            let mut found = Found { operation, move_index: index, allowed: into_part, slack: 0.0, gouge: None, hit: None, body: None };
+            let mut found =
+                Found { operation, move_index: index, allowed: into_part, only: only.as_deref(), slack: 0.0, gouge: None, hit: None, body: None };
             for step in &plain {
                 match *step {
                     Move::Rapid { to } => self.pass(&Piece::rapid(at, to), &cutter, false, &mut found),
@@ -917,11 +929,12 @@ impl Simulation {
         if edge || under <= 0.0 {
             return;
         }
-        if under > least && below_model > least + found.allowed {
+        let allowed = if found.only.is_none_or(|only| only.get(cell) == Some(&true)) { found.allowed } else { 0.0 };
+        if under > least && below_model > least + allowed {
             if found.gouge.is_none_or(|worst| under > worst.depth) {
                 found.gouge = Some(Gouge { operation, move_index, at, depth: under });
             }
-        } else if found.allowed > 0.0
+        } else if allowed > 0.0
             && let Some(meant) = self.part.as_mut().and_then(|part| part.get_mut(cell))
         {
             // Cut into, as meant: the part is what the cut leaves there.

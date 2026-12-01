@@ -2903,18 +2903,19 @@ fn beside_a_sloping_wall_a_chamfers_tool_is_as_wide_as_it_is_at_each_height() {
 fn a_chamfer_whose_tip_goes_into_what_is_lower_than_its_edge_is_warned_of_everywhere_and_refused_nowhere() {
     // A boss that is `taller` than the base it is on, set in 20 from its edge: the chamfer is 0.5 down its top edge, and
     // the tip `below` that. The base is in its way where it is nearer to the edge than the tip is. The simulation
-    // lets a chamfer cut as deep into the part as it is meant to, 0.5, wherever that is (0018): it finds only what is
-    // cut deeper than that.
+    // finds that too, though it is no deeper than the chamfer (0.5). (Where it is 0.1 deep, the cells' middles may be
+    // as far from the tip, and it is not asked.)
     let lower = "cuts into what is lower than the edge";
     for (below, taller, hits, found_by_simulation) in [
-        (0.5, 0.6, true, false),
-        (0.5, 0.9, true, false),
-        (0.5, 1.1, false, false),
-        (0.5, 5.0, false, false),
-        (2.0, 0.6, true, true),
-        (2.0, 1.9, true, true),
-        (2.0, 2.4, true, false),
-        (2.0, 2.6, false, false),
+        (0.5, 0.6, true, Some(true)),
+        (0.5, 0.9, true, None),
+        (0.5, 1.1, false, Some(false)),
+        (0.5, 5.0, false, Some(false)),
+        (2.0, 0.6, true, Some(true)),
+        (2.0, 1.9, true, Some(true)),
+        (2.0, 2.2, true, Some(true)),
+        (2.0, 2.4, true, None),
+        (2.0, 2.6, false, Some(false)),
     ] {
         let mut s = bossed(20.0, taller);
         for (way, more) in [("outside", json!({})), ("all", json!({"edges": "all"})), ("picked", json!({"edges": "picked", "outside": true}))] {
@@ -2929,9 +2930,9 @@ fn a_chamfer_whose_tip_goes_into_what_is_lower_than_its_edge_is_warned_of_everyw
                 assert_eq!(notes.matches(lower).count(), usize::from(hits), "{what}: {notes}");
                 assert!(!notes.contains(TALLER), "{what}: {notes}");
             }
-            if way == "outside" {
+            if let Some(found) = found_by_simulation.filter(|_| way == "outside") {
                 let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.2}));
-                assert_eq!(sim["gouge_count"].as_u64() > Some(0), found_by_simulation, "{what}: {}", sim["gouges"]);
+                assert_eq!(sim["gouge_count"].as_u64() > Some(0), found, "{what}: {}", sim["gouges"]);
             }
             run(&mut s, "cam.op.delete", json!({"id": id}));
         }

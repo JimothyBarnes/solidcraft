@@ -201,7 +201,7 @@ fn the_simulation_finds_the_chamfer_where_it_was_meant() {
     let d = chamfered(&ChamferOp::default(), &chamfer10()).unwrap();
     // Meant to cut the chamfer's half millimetre into the sharp edge the model has: no gouge.
     let mut sim = block_in_stock();
-    let cut = sim.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap();
+    let cut = sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
     assert_eq!((cut.gouges, cut.rapid_hits), (0, 0));
     // Along the front wall (Y -20) the stock rises at 45 degrees from 0.5 below the top at the
     // wall to the top 0.5 in: over each cell's own centre, exactly.
@@ -252,7 +252,7 @@ fn the_simulation_finds_the_chamfer_where_it_was_meant() {
     // cut as meant and then again 0.3 lower is 0.8 into the edge where 0.5 was meant. The cells
     // within 0.29 of the wall are below what was meant, each 0.3 below what the first pass left.
     let mut twice = block_in_stock();
-    assert_eq!(twice.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap().gouges, 0);
+    assert_eq!(twice.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap().gouges, 0);
     let again = twice.cut_into(1, &lower(0.3), &chamfer10(), d.leg).unwrap();
     assert!(again.gouges >= 8, "{}", again.gouges);
     // (Along the wall exactly 0.3; on the arcs on and off it, where the tool is a hair further
@@ -274,11 +274,57 @@ fn the_simulation_finds_the_chamfer_where_it_was_meant() {
     let pass = Toolpath { start: p(-10.0, -24.7, -0.2), moves: vec![Move::Linear { to: p(10.0, -24.7, -0.2), feed: 500.0 }] };
     let flat = Tool { kind: ToolKind::FlatEndMill, ..chamfer10() };
     let mut after = block_in_stock();
-    after.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap();
+    after.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
     let cut = after.cut(1, &pass, &flat).unwrap();
     assert_eq!((cut.gouges, cut.removed), (0, 0.0));
     let sharp = block_in_stock().cut(0, &pass, &flat).unwrap();
     assert_eq!(sharp.gouges, 1);
+}
+
+#[test]
+fn a_cut_as_deep_as_the_chamfer_is_meant_at_the_edges_it_breaks_alone() {
+    let d = chamfered(&ChamferOp { tip_below: Some(0.5), ..ChamferOp::default() }, &chamfer10()).unwrap();
+    assert!(close(d.offset, 0.5) && close(d.leg, 0.5) && close(d.z, -1.0), "{} {} {}", d.offset, d.leg, d.z);
+    // Across the air from one long side of the block (the one the arcs on and off are not at) something else stands:
+    // up to `z`, 1.2 from the block. The tool's axis is 0.7 from it, where its side is 0.3 below the block's top.
+    let side = if d.entries[0][1] > 0.0 { -1.0 } else { 1.0 };
+    let beside = |z: f64| {
+        let sim = Simulation::new(Bounds { min: p(-36.0, -26.0, -20.0), max: p(36.0, 26.0, 1.0) }, 0.1, 0.01).unwrap();
+        let f = sim.stock.clone();
+        let part = (0..f.nx * f.ny).map(|k| match f.centre(k % f.nx, k / f.nx) {
+            c if c.x.abs() < 30.0 && c.y.abs() < 20.0 => 0.0,
+            c if c.x.abs() < 30.0 && side * c.y > 21.2 && side * c.y < 25.0 => z,
+            _ => -21.0,
+        });
+        sim.with_part(part.collect()).unwrap()
+    };
+    // Its edge at the block's height, a little higher and a little lower: 0.3 to 0.35, and 0.15, of it are cut off,
+    // which is less than the chamfer's half millimetre, and is not meant. Lower than the tool's side there nothing is.
+    for (z, depth) in [(0.0, Some(0.25)), (0.05, Some(0.3)), (-0.1, Some(0.15)), (-0.35, None), (-5.0, None)] {
+        let mut sim = beside(z);
+        let cut = sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
+        assert_eq!(cut.gouges > 0, depth.is_some(), "up to {z}: {:?}", sim.gouges);
+        // The first cell's middle is 0.05 in from its side.
+        let deepest = sim.gouges.iter().map(|g| g.depth).fold(0.0, f64::max);
+        assert!(depth.is_none_or(|depth| (deepest - depth).abs() < 1e-6), "up to {z}: {deepest}");
+        // It is cut all the same, and where that was meant anywhere nothing was said.
+        let mut anywhere = beside(z);
+        assert_eq!(anywhere.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap().gouges, 0, "up to {z}");
+        assert_eq!(anywhere.stock, sim.stock);
+    }
+    // The model may have the chamfer already, as deep as this one or less deep.
+    for has in [0.5, 0.2] {
+        let sim = block_in_stock();
+        let f = sim.stock.clone();
+        let part = sim.part().unwrap().iter().enumerate().map(|(k, height)| {
+            let c = f.centre(k % f.nx, k / f.nx);
+            let inside = (30.0 - c.x.abs()).min(20.0 - c.y.abs());
+            if *height < -1.0 { *height } else { (inside - has).min(0.0) }
+        });
+        let mut sim =
+            Simulation::new(Bounds { min: p(-31.0, -21.0, -20.0), max: p(31.0, 21.0, 0.0) }, 0.1, 0.01).unwrap().with_part(part.collect()).unwrap();
+        assert_eq!(sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap().gouges, 0, "{has}: {:?}", sim.gouges);
+    }
 }
 
 #[test]
@@ -295,7 +341,7 @@ fn a_chamfer_round_an_arc_is_not_a_cut_into_the_part() {
         let part: Vec<f64> =
             (0..f.nx * f.ny).map(|k| if f.centre(k % f.nx, k / f.nx).x.hypot(f.centre(k % f.nx, k / f.nx).y) < 20.0 { 0.0 } else { -21.0 }).collect();
         let mut sim = sim.with_part(part.clone()).unwrap();
-        let cut = sim.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap();
+        let cut = sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
         assert_eq!(cut.gouges, 0, "cells of {cell}: {:?}", sim.gouges.first());
         let deepest = sim.stock.heights.iter().zip(&part).filter(|(_, part)| **part > -20.0).map(|(stock, part)| part - stock).fold(0.0, f64::max);
         assert!(deepest <= d.leg + 1e-9 && deepest > 0.3, "cells of {cell}: the chamfer goes {deepest} down");
@@ -606,7 +652,7 @@ fn a_chamfer_of_all_the_edges_goes_round_inside_an_opening_too() {
     // over each cell's own centre, exactly: at its front wall (Y -8) and its right one (X 2).
     let in_pocket = |x: f64, y: f64| (x > -22.0 && x < 2.0 && y.abs() < 8.0).then_some(-6.0);
     let mut sim = block_with(in_pocket);
-    let cut = sim.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap();
+    let cut = sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
     assert_eq!((cut.gouges, cut.rapid_hits), (0, 0));
     let f = sim.stock.clone();
     let height = |x: f64, y: f64| f.at(((x - f.x) / f.dx - 0.5).round() as usize, ((y - f.y) / f.dy - 0.5).round() as usize).unwrap();
@@ -687,7 +733,7 @@ fn what_stands_in_an_opening_is_chamfered_and_a_hole_is_gone_round_inside() {
         }
     };
     let mut sim = block_with(floor);
-    let cut = sim.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap();
+    let cut = sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap();
     assert_eq!((cut.gouges, cut.rapid_hits), (0, 0));
     let f = sim.stock.clone();
     let height = |x: f64, y: f64| f.at(((x - f.x) / f.dx - 0.5).round() as usize, ((y - f.y) / f.dy - 0.5).round() as usize).unwrap();
