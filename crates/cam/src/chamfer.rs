@@ -17,6 +17,7 @@ use solidcraft_geom::{Loop2Geom, Seg2Geom};
 
 use crate::contour::{CutDirection, MAX_LEAVE, Round, SAME_HEIGHT, apart, bad, cut, go_round, moved_at_least, round, round_within};
 use crate::feeds::op_feeds;
+use crate::into_part::{BrokenEdge, BrokenEdges, IntoPart};
 use crate::offset::{JOINT_TOLERANCE, MAX_OFFSET_SEGMENTS, winding};
 use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
@@ -132,10 +133,19 @@ pub struct Chamfered {
     pub entries: Vec<[f64; 2]>,
     /// The radius of the quarter turns on to each round and off it, mm: 0 where there are none.
     pub leads: Vec<f64>,
+    /// The edges it breaks.
+    pub broken: Vec<BrokenEdge>,
     /// What to check before the program is run.
     pub warnings: Vec<Warning>,
     /// Things worth showing beside the toolpath.
     pub notes: Vec<String>,
+}
+
+impl Chamfered {
+    /// What it is meant to cut into the part: the chamfer, at the edges it breaks.
+    pub fn into_part(&self) -> IntoPart {
+        IntoPart { depth: self.leg, at: Some(BrokenEdges { width: self.width, edges: self.broken.clone() }) }
+    }
 }
 
 /// A closed chain of the part's edges a chamfer of edges picked breaks (decision 0042 of the CAM
@@ -374,6 +384,7 @@ impl ChamferOp {
         let lead = self.lead_radius(tool, &shape);
         let nowhere = (Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 0.0, y: 0.0 });
         let mut rounds: Vec<Round> = moved.iter().map(|region| round(&region.outer, &moved, self.direction, nowhere, lead)).collect::<Result<_>>()?;
+        let mut broken: Vec<BrokenEdge> = outside.iter().map(|l| BrokenEdge { top, wall: l.ccw(), part_inside: true }).collect();
         // Inside each opening: along its wall, and round whatever stands in it.
         let mut narrow = 0;
         for (k, opening) in openings.iter().enumerate() {
@@ -381,6 +392,9 @@ impl ChamferOp {
             let within = moved_at_least(std::slice::from_ref(&air), shape.offset).map_err(|e| Error::BadValue(format!("opening {}: {e}", k + 1)))?;
             if within.is_empty() {
                 narrow += 1;
+            } else {
+                broken.push(BrokenEdge { top, wall: air.outer.clone(), part_inside: false });
+                broken.extend(opening.holes.iter().map(|island| BrokenEdge { top, wall: island.ccw(), part_inside: true }));
             }
             for region in &within {
                 let along = std::iter::once(None).chain((0..region.holes.len()).map(Some));
@@ -402,7 +416,7 @@ impl ChamferOp {
             format!("tool {} does not fit in any opening that is picked: there is nothing to go round", tool.number)
         };
         let rounds: Vec<(Round, f64)> = rounds.into_iter().map(|r| (r, top)).collect();
-        self.cut_rounds(start, tool, placement, material, &shape, lead, &rounds, said, nothing)
+        self.cut_rounds(start, tool, placement, material, &shape, lead, &rounds, broken, said, nothing)
     }
 
     /// The toolpath of a chamfer of edges picked on the model (decision 0042 of the CAM work), from
@@ -441,6 +455,7 @@ impl ChamferOp {
             }
         }
         let mut rounds: Vec<(Round, f64)> = Vec::new();
+        let mut broken: Vec<BrokenEdge> = Vec::new();
         let mut narrow = 0;
         for &top in &tops {
             let here = chains.iter().filter(|c| (c.top - top).abs() <= SAME_HEIGHT);
@@ -453,6 +468,7 @@ impl ChamferOp {
                     ChamferWall::Inside(_) => None,
                 })
                 .collect();
+            broken.extend(outside.iter().map(|region| BrokenEdge { top, wall: region.outer.clone(), part_inside: true }));
             if !outside.is_empty() {
                 let moved = moved_at_least(&outside, -shape.offset).map_err(|e| Error::BadValue(format!("the edges picked at Z {top} mm: {e}")))?;
                 for region in &moved {
@@ -469,6 +485,8 @@ impl ChamferOp {
                     .map_err(|e| Error::BadValue(format!("a rim picked at Z {top} mm: {e}")))?;
                 if within.is_empty() {
                     narrow += 1;
+                } else {
+                    broken.push(BrokenEdge { top, wall: air.outer.clone(), part_inside: false });
                 }
                 rounds.extend(
                     within
@@ -482,7 +500,7 @@ impl ChamferOp {
         let said =
             if narrow > 0 { vec![format!("{narrow} rim(s) picked too narrow for the tool to go round inside left sharp")] } else { Vec::new() };
         let nothing = format!("tool {} does not fit along any edge picked: there is nothing to go round", tool.number);
-        self.cut_rounds(start, tool, placement, material, &shape, lead, &rounds, said, nothing)
+        self.cut_rounds(start, tool, placement, material, &shape, lead, &rounds, broken, said, nothing)
     }
 
     /// The toolpath of `rounds`, each with the Z of the edge it breaks, under one tool change,
@@ -498,6 +516,7 @@ impl ChamferOp {
         shape: &Shape,
         lead: f64,
         rounds: &[(Round, f64)],
+        broken: Vec<BrokenEdge>,
         said: Vec<String>,
         nothing: String,
     ) -> Result<Chamfered> {
@@ -573,6 +592,7 @@ impl ChamferOp {
             round: rounds.iter().map(|(r, _)| r.segs.iter().map(Seg2Geom::length).sum::<f64>()).sum(),
             entries: rounds.iter().map(|(r, _)| [r.entry.x, r.entry.y]).collect(),
             leads: rounds.iter().map(|(r, _)| r.lead()).collect(),
+            broken,
             warnings: Self::warnings(tool, shape),
             notes,
         })

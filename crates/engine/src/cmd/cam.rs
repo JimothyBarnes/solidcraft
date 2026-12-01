@@ -6,9 +6,9 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use solidcraft_cam::{
-    Bounds, BoxAnchor, BoxOffsets, BoxSide, ChamferEdges, ChamferOp, ContourOp, ContourSide, DrillOp, FaceOp, LengthUnit, MANUFACTURE_DATA_OWNER,
-    MANUFACTURE_FORMAT, ManufactureData, Operation, OperationKind, PocketOp, PocketShape, Posted, ProgramContext, ProgramTool, SafeHeights, Setup,
-    SetupKind, Stock, Tool, Toolpath, Wcs, WcsOrientation, WcsOrigin,
+    Bounds, BoxAnchor, BoxOffsets, BoxSide, ChamferEdges, ChamferOp, ContourOp, ContourSide, DrillOp, FaceOp, IntoPart, LengthUnit,
+    MANUFACTURE_DATA_OWNER, MANUFACTURE_FORMAT, ManufactureData, Operation, OperationKind, PocketOp, PocketShape, Posted, ProgramContext,
+    ProgramTool, SafeHeights, Setup, SetupKind, Stock, Tool, Toolpath, Wcs, WcsOrientation, WcsOrigin,
 };
 use solidcraft_cam::{HeightFrom, HeightRef, Heights, measure};
 use solidcraft_doc::plugin_data::DATA;
@@ -1764,9 +1764,10 @@ struct Worked {
     numbers: Value,
     warnings: Vec<Warning>,
     notes: Vec<String>,
-    /// How far the toolpath is meant to cut into the part as the model has it, mm: a chamfer's
-    /// depth on an edge the model may leave sharp. The simulation does not call that a gouge.
-    into_part: f64,
+    /// How far the toolpath is meant to cut into the part as the model has it, and where: a chamfer's
+    /// depth at the edges it breaks, which the model may leave sharp. The simulation does not call
+    /// that a gouge.
+    into_part: IntoPart,
 }
 
 impl Worked {
@@ -1861,7 +1862,7 @@ fn worked_out(
             numbers: Value::Object(Default::default()),
             warnings: Vec::new(),
             notes: Vec::new(),
-            into_part: 0.0,
+            into_part: IntoPart::default(),
         }),
         OperationKind::Drill { drill } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1887,7 +1888,7 @@ fn worked_out(
                 let threaded = super::cam_drill::threaded(&each, tool);
                 warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, tool.geometry.diameter, Some(pitch)));
             }
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: into_part.into() })
         }
         OperationKind::Face { face } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1903,7 +1904,7 @@ fn worked_out(
             let numbers = serde_json::json!({
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "levels": done.levels, "passes": done.passes, "stepover": done.stepover
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
         OperationKind::Contour { contour } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -1965,7 +1966,7 @@ fn worked_out(
                 "stepdown": done.stepdown, "offset": done.offset, "passes": done.passes, "stepover": done.stepover, "round": done.round,
                 "entries": done.entries, "leads": done.leads, "tabs": done.tabs, "tab_top": done.tab_top, "along": along
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
         OperationKind::Pocket { pocket } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2004,7 +2005,7 @@ fn worked_out(
             };
             let rest = pocket.rest.and_then(|width| solidcraft_cam::rest_warning(tool, width, &before()));
             let warnings = done.warnings.into_iter().chain(rest).collect();
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: IntoPart::default() })
         }
         OperationKind::Slot { slot } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2025,7 +2026,7 @@ fn worked_out(
                 "levels": done.levels, "stepdown": done.stepdown, "widths": done.widths, "lengths": done.lengths, "legs": done.legs,
                 "left": done.left
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
         OperationKind::Engrave { engrave } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2044,7 +2045,7 @@ fn worked_out(
                 "width": done.width, "runs": done.runs.len(), "length": done.runs.iter().sum::<f64>()
             });
             // The model has no groove: a cut this deep along the curves is the engraving.
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.depth })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.depth.into() })
         }
         OperationKind::Thread { thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2062,7 +2063,7 @@ fn worked_out(
             let found = holes(s, cmd, setup).unwrap_or_default();
             let mut warnings = done.warnings;
             warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, thread.diameter, None));
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: 0.0 })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: IntoPart::default() })
         }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2138,8 +2139,9 @@ fn worked_out(
                 "leg": done.leg, "offset": done.offset, "round": done.round, "entries": done.entries, "leads": done.leads
             });
             let beside = super::cam_clear::chamfer_warnings(s, cmd, setup, &placement, tool, &done);
+            let into_part = done.into_part();
             let warnings = done.warnings.into_iter().chain(beside).collect();
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: done.leg })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
         }
     }
 }
@@ -2440,7 +2442,7 @@ pub struct PlaybackOperation {
     pub name: String,
     /// Its toolpath, its tool and how far it means to cut into the part as the model has it; or
     /// why it is left out, when its toolpath can't be worked out or its tool can't be shown.
-    ready: std::result::Result<(Toolpath, Tool, f64), String>,
+    ready: std::result::Result<(Toolpath, Tool, IntoPart), String>,
     /// How long its toolpath is, mm: 0 when it is left out.
     pub length: f64,
 }
@@ -2503,11 +2505,11 @@ impl Playback {
                     let cut = if whole || left >= op.length {
                         // Done whole: cut as it is, so that all of them done is the simulation.
                         left -= op.length;
-                        stock.cut_into(index, toolpath, tool, *into_part)
+                        stock.cut_meant(index, toolpath, tool, into_part)
                     } else {
                         let part = toolpath.upto(left).map_err(|e| e.to_string())?;
                         tool_at = Some(ToolAt { operation: index, tool: tool.clone(), at: part.at, along: part.along, minutes: part.minutes });
-                        stock.cut_into(index, &part.toolpath, tool, *into_part)
+                        stock.cut_meant(index, &part.toolpath, tool, into_part)
                     };
                     match cut {
                         Ok(cut) => said(Some(cut), None),
