@@ -16,6 +16,11 @@ fn harness() -> Harness {
     h
 }
 
+/// What the engine says as a form in mm shows it.
+fn shown(said: &str) -> String {
+    solidcraft_engine::cmd::manufacture_sentence(&solidcraft_engine::cmd::manufacture_tidied(said))
+}
+
 /// A 60 x 40 x 20 block to machine.
 fn block(h: &mut Harness) {
     h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0]})).unwrap();
@@ -1334,7 +1339,7 @@ fn drill_says_what_is_missing_and_when_there_is_nothing_to_drill() {
     (form.depth, form.typed_depth) = (28.0, true);
     h.frames(3);
     let warnings = drill_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-    let why = warnings.first().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).unwrap_or_default();
+    let why = warnings.first().map(|warning| shown(&warning.text)).unwrap_or_default();
     assert!(why.contains("of flutes: chips can pack"), "{warnings:?}");
     assert!(h.widget(tr("manufacture.drill_depth")).is_none());
     press(&mut h, &why);
@@ -2093,7 +2098,7 @@ fn drill_shows_the_heights_a_tap_is_kept_to_and_warns_of_a_hole_that_is_not_its_
     let past = "it can hit the bottom and break";
     let said = |h: &mut Harness, words: &str| {
         let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        let text = warnings.iter().find(|w| w.text.contains(words)).map(|w| shown(&w.text));
         assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
         text
     };
@@ -2225,7 +2230,7 @@ fn drill_keeps_a_taps_cycle_and_feed_apart_from_a_drills() {
     let warning = |h: &mut Harness| -> String {
         let warnings = drill_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text)
+        shown(&warnings[0].text)
     };
     form_tab(&mut h, "geometry");
     let said = warning(&mut h);
@@ -2271,7 +2276,7 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
     press(&mut h, tr("manufacture.thread_pitch_missing"));
     assert!(h.widget(tr("manufacture.tool_thread_pitch")).is_some());
     let why = drill_form(&mut h).worked.trouble().unwrap().to_string();
-    assert!(why.contains("goes by its pitch") && h.widget(&solidcraft_engine::cmd::manufacture_tidied(&why)).is_none(), "{why}");
+    assert!(why.contains("goes by its pitch") && h.widget(&shown(&why)).is_none(), "{why}");
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("drill", json!([])));
     // With it the holes are tapped, as deep as with a tap, and what to check is said.
@@ -2288,7 +2293,7 @@ fn drill_takes_the_tap_cycle_with_any_tool_and_asks_for_its_pitch() {
         "{warnings:?}"
     );
     for warning in &warnings {
-        assert_eq!(h.widgets(&solidcraft_engine::cmd::manufacture_tidied(&warning.text)).len(), 1, "{warning:?}");
+        assert_eq!(h.widgets(&shown(&warning.text)).len(), 1, "{warning:?}");
     }
     // A pitch is for the tool it was typed for: another one is asked for its own.
     drill_form(&mut h).tool = 1;
@@ -2860,7 +2865,7 @@ fn face_has_its_rows_in_tabs_and_a_click_on_a_warning_opens_its_tab() {
     // are in view with every tab, the tabs they are about are marked, and a click opens them.
     face_form(&mut h).tool = 0;
     h.frames(3);
-    let said: Vec<String> = warnings(&mut h).iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect();
+    let said: Vec<String> = warnings(&mut h).iter().map(|warning| shown(&warning.text)).collect();
     assert!(said.len() == 2 && said[0].contains("is a drill, not made to face") && said[1].contains("ridges up to 1.000 mm high"), "{said:?}");
     for (tab, _) in rows {
         form_tab(&mut h, tab);
@@ -2901,7 +2906,7 @@ fn contour_and_bore_start_with_an_end_mill_and_take_any_tool_with_warnings() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     let said = |preview: Option<&OperationPreview>| -> Vec<String> {
         let warnings = preview.map(|preview| preview.warnings.as_slice()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     // Round the outside, and then round the inside, where the form picks the widest that fits of those made for it.
     ribbon(&mut h, "cam.op.contour");
@@ -4390,7 +4395,7 @@ fn pocket_has_its_rows_in_tabs_takes_any_tool_and_picks_only_with_geometry_open(
     h.frames(3);
     let said = |h: &mut Harness| -> Vec<String> {
         let warnings = pocket_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     let about = |said: &[String], words: &str| said.iter().find(|text| text.contains(words)).cloned().unwrap_or_else(|| panic!("{words}: {said:?}"));
     let warnings = said(&mut h);
@@ -4466,7 +4471,7 @@ fn slot_has_its_rows_in_tabs_and_takes_any_tool_with_warnings() {
     (slot_form(&mut h).tool, slot_form(&mut h).picked_tool) = (0, true);
     h.frames(3);
     let warnings = slot_form(&mut h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-    let text = solidcraft_engine::cmd::manufacture_tidied(&warnings[0].text);
+    let text = shown(&warnings[0].text);
     assert!(text.contains("is a drill, not made to cut a slot") && h.widgets(&text).len() == 1, "{warnings:?}");
     press(&mut h, &text);
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some());
@@ -5319,7 +5324,7 @@ fn engrave_starts_with_a_tool_made_for_it_and_a_click_on_a_warning_opens_its_tab
     panel_menu(&mut h, "MILLING", "cam.op.engrave");
     let warnings = |h: &mut Harness| -> Vec<String> {
         let worked = engrave_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        worked.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        worked.iter().map(|warning| shown(&warning.text)).collect()
     };
     assert_eq!((engrave_form(&mut h).tool, warnings(&mut h)), (1, vec![]));
     let form = engrave_form(&mut h);
@@ -5538,7 +5543,7 @@ fn thread_mill_takes_any_tool_and_asks_for_the_pitch_of_one_that_has_none() {
     assert!(h.widget(tr("manufacture.thread_pitch_missing")).is_none());
     let warnings = |h: &mut Harness| -> Vec<String> {
         let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
-        warnings.iter().map(|warning| solidcraft_engine::cmd::manufacture_tidied(&warning.text)).collect()
+        warnings.iter().map(|warning| shown(&warning.text)).collect()
     };
     let said = warnings(&mut h);
     assert!(said.len() == 2 && said[0].contains("not made to mill a thread") && said[1].contains("longer than the pitch"), "{said:?}");
@@ -5668,7 +5673,7 @@ fn thread_mill_says_what_goes_to_the_bottom_of_a_hole_and_where_its_depth_is_fro
     let past = |h: &mut Harness| {
         let warnings = thread_form(h).worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
         let said = warnings.iter().find(|w| w.text.contains("it can hit the bottom and break"));
-        let text = said.map(|w| solidcraft_engine::cmd::manufacture_tidied(&w.text));
+        let text = said.map(|w| shown(&w.text));
         assert!(text.iter().all(|text| h.widget(text).is_some()), "{text:?} is not shown");
         text
     };

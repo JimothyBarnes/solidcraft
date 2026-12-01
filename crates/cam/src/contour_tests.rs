@@ -933,7 +933,7 @@ fn any_tool_contours_as_a_flat_one_of_its_size_does_and_goes_straight_down_into_
         for (op, line) in [(&outside, polygon(&BLOCK)), (&inside, circle(12.0))] {
             let (d, flat) = (cut(op, &tool, line.clone()), cut(op, &mill20(), line));
             assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
-            let not_made = said(&d).iter().filter(|text| text.contains("not made to cut a contour")).count();
+            let not_made = said(&d).iter().filter(|text| text.contains("not made to cut along a wall")).count();
             assert_eq!(not_made, usize::from(!WALL_TOOLS.contains(&kind)), "{kind:?}: {:?}", d.warnings);
             if crate::sim::Simulation::cuts_with(&tool).is_ok() {
                 let downs = testing::straight_down(stock, &d.toolpath, &tool);

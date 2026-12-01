@@ -237,7 +237,7 @@ fn along_a_chain_any_tool_goes_where_a_flat_one_does_and_straight_down_into_noth
             let d = along(&tool);
             assert_eq!(d.toolpath, flat.toolpath, "{kind:?}");
             let made = WALL_TOOLS.contains(&kind);
-            assert_eq!(d.warnings.iter().any(|warning| warning.text.contains("not made to cut a contour")), !made, "{:?}", d.warnings);
+            assert_eq!(d.warnings.iter().any(|warning| warning.text.contains("not made to cut along a wall")), !made, "{:?}", d.warnings);
             if crate::sim::Simulation::cuts_with(&tool).is_ok() {
                 let downs = testing::straight_down(stock, &d.toolpath, &tool);
                 let there = downs.iter().any(|(at, _)| near(at.z, -11.0) && at.x.abs() < 31.0 && at.y.abs() < 21.0);

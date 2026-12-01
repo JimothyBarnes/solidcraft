@@ -29,7 +29,7 @@ use solidcraft_ui_text::{tr, tr_label};
 use crate::SolveApp;
 use crate::ui_kit;
 
-use form_tabs::{FORM_CARDS, helped, helped_row};
+use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 
@@ -495,12 +495,13 @@ fn units_memory() -> egui::Id {
     egui::Id::unique("sc_manufacture_units")
 }
 
-/// Something the engine says, which is in mm, as it is shown: with the inches too where the forms
-/// are in inches or feet (decision 0051 of the CAM work).
+/// Something the engine says, which is in mm, as it is shown: a sentence, with the inches too where
+/// the forms are in inches or feet (decision 0051 of the CAM work).
 fn in_units(ui: &egui::Ui, said: &str) -> String {
     let units = ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default();
     let tidy = solidcraft_engine::cmd::manufacture_tidied(said);
-    if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy }
+    let said = if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy };
+    solidcraft_engine::cmd::manufacture_sentence(&said)
 }
 
 /// What a form's parameters would make, worked out again when they or the design change.
@@ -966,7 +967,8 @@ impl ToolForm {
                     });
                 }
                 if let Some((_, Some(taken))) = self.taken.get() {
-                    ui_kit::status_line(ui, taken, ui_kit::StatusTone::Warning);
+                    let taken = in_units(ui, taken);
+                    ui_kit::status_line(ui, &taken, ui_kit::StatusTone::Warning);
                 }
                 refusal(ui, self.error.as_deref());
             });
@@ -979,47 +981,75 @@ impl ToolForm {
 
     fn fields(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
         let (kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
-        ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""));
+        helped(ui, "manufacture.help_tool_number", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""))
+        });
         let usual_name = self.usual_name(units);
-        ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &usual_name);
+        helped_named(ui, tr_label("Name"), "manufacture.help_tool_name", |ui| ui_kit::text_field(ui, &mut self.name, &usual_name));
         let kind = self.kind;
-        ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds);
+        helped(ui, "manufacture.help_tool_type", |ui| ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds));
         if self.kind != kind && !self.typed_flutes {
             self.flutes = self.usual_flutes();
         }
         if self.kind != kind && !self.typed_tip_angle {
             self.tip_angle = self.usual_tip_angle();
         }
-        ui_kit::row(ui, tr("ui.diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals));
+        helped(ui, "manufacture.help_tool_diameter", |ui| {
+            ui_kit::row(ui, tr("ui.diameter"), |ui| ui_kit::length_field(ui, &mut self.diameter, units, decimals))
+        });
         if word(&KINDS, self.kind) == "bull_nose_end_mill" {
-            ui_kit::row(ui, tr("manufacture.tool_corner_radius"), |ui| ui_kit::length_field(ui, &mut self.corner_radius, units, decimals));
+            helped(ui, "manufacture.help_tool_corner_radius", |ui| {
+                ui_kit::row(ui, tr("manufacture.tool_corner_radius"), |ui| ui_kit::length_field(ui, &mut self.corner_radius, units, decimals))
+            });
         }
         if self.pointed() {
-            self.typed_tip_angle |= ui_kit::row(ui, tr("manufacture.tool_tip_angle"), |ui| ui_kit::angle_field(ui, &mut self.tip_angle)).changed();
+            self.typed_tip_angle |= helped(ui, "manufacture.help_tool_tip_angle", |ui| {
+                ui_kit::row(ui, tr("manufacture.tool_tip_angle"), |ui| ui_kit::angle_field(ui, &mut self.tip_angle))
+            })
+            .changed();
         }
         if word(&KINDS, self.kind) == "chamfer_mill" {
-            ui_kit::row(ui, tr("manufacture.tool_tip_flat"), |ui| ui_kit::length_field(ui, &mut self.tip_flat, units, decimals));
+            helped(ui, "manufacture.help_tool_tip_flat", |ui| {
+                ui_kit::row(ui, tr("manufacture.tool_tip_flat"), |ui| ui_kit::length_field(ui, &mut self.tip_flat, units, decimals))
+            });
         }
         if matches!(word(&KINDS, self.kind), "tap" | "thread_mill") {
-            ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals));
+            helped(ui, "manufacture.help_tool_pitch", |ui| {
+                ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals))
+            });
         }
-        if ui_kit::row(ui, tr("manufacture.tool_flutes"), |ui| ui_kit::whole_number_field(ui, &mut self.flutes, 1..=1000, "")).changed() {
+        let flutes = helped(ui, "manufacture.help_tool_flutes", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_flutes"), |ui| ui_kit::whole_number_field(ui, &mut self.flutes, 1..=1000, ""))
+        });
+        if flutes.changed() {
             self.typed_flutes = true;
         }
-        ui_kit::row(ui, tr("manufacture.tool_flute_length"), |ui| ui_kit::length_field(ui, &mut self.flute_length, units, decimals));
-        ui_kit::row(ui, tr("manufacture.tool_overall_length"), |ui| ui_kit::length_field(ui, &mut self.overall_length, units, decimals));
-        ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants);
+        helped(ui, "manufacture.help_tool_flute_length", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_flute_length"), |ui| ui_kit::length_field(ui, &mut self.flute_length, units, decimals))
+        });
+        helped(ui, "manufacture.help_tool_overall_length", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_overall_length"), |ui| ui_kit::length_field(ui, &mut self.overall_length, units, decimals))
+        });
+        helped(ui, "manufacture.help_tool_coolant", |ui| {
+            ui_kit::choice_row(ui, tr("manufacture.tool_coolant"), "manufacture_tool_coolant", &mut self.coolant, &coolants)
+        });
         ui.add_space(6.0);
         ui_kit::text(ui, tr("manufacture.tool_cutting_data"), ui_kit::Text::Heading("manufacture_tool_cutting_data"));
         // One number two ways: typing either sets the other, at the tool's diameter.
         let (mut rpm, mut surface) = (self.speed(), self.surface());
-        if ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm")).changed() {
+        let typed = helped(ui, "manufacture.help_tool_rpm", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_rpm"), |ui| ui_kit::number_field(ui, &mut rpm, 0.0..=MAX_RPM, 10.0, " rpm"))
+        });
+        if typed.changed() {
             self.set_speed(rpm);
         }
-        if ui_kit::row(ui, tr("manufacture.tool_surface_speed"), |ui| surface_speed_field(ui, &mut surface, units)) {
+        if helped_row(ui, "manufacture.tool_surface_speed", "manufacture.help_tool_surface_speed", |ui| surface_speed_field(ui, &mut surface, units))
+        {
             (self.surface_speed, self.typed_rpm) = (surface, false);
         }
-        ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)));
+        helped(ui, "manufacture.help_tool_chip_load", |ui| {
+            ui_kit::row(ui, tr("manufacture.tool_chip_load"), |ui| ui_kit::length_field(ui, &mut self.chip_load, units, decimals.max(3)))
+        });
     }
 }
 
@@ -1554,15 +1584,19 @@ impl SetupForm {
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
-                ui_kit::text_row(ui, tr_label("Name"), &mut self.name, &self.usual_name);
-                ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines);
+                helped_named(ui, tr_label("Name"), "manufacture.help_setup_name", |ui| ui_kit::text_field(ui, &mut self.name, &self.usual_name));
+                helped(ui, "manufacture.help_setup_machine", |ui| {
+                    ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines)
+                });
                 // The bodies it machines: only named where there is nothing to choose between.
                 if let ([(_, true)], [only]) = (self.bodies.as_slice(), bodies.as_slice()) {
-                    ui_kit::value_row(ui, tr("manufacture.setup_bodies"), only);
+                    helped(ui, "manufacture.help_setup_bodies", |ui| ui_kit::value_row(ui, tr("manufacture.setup_bodies"), only));
                 } else if !self.bodies.is_empty() {
                     ui_kit::text(ui, tr("manufacture.setup_bodies"), ui_kit::Text::Heading("manufacture_setup_bodies"));
                     for ((_, on), label) in self.bodies.iter_mut().zip(&bodies) {
-                        self.list_bodies |= ui_kit::checkbox(ui, label, on).changed();
+                        let ticked = ui_kit::checkbox(ui, label, on);
+                        self.list_bodies |= ticked.changed();
+                        ui_kit::BackingTooltipExt::backing_on_hover_text(ticked, tr("manufacture.help_setup_bodies"));
                     }
                     if none {
                         ui_kit::status_line(ui, tr("manufacture.setup_no_body"), ui_kit::StatusTone::Error);
@@ -1572,13 +1606,21 @@ impl SetupForm {
                         self.list_bodies |= ui_kit::icon_label_button(ui, tr("manufacture.setup_bodies_keep"), "cam_setup", true, false).clicked();
                     }
                 }
-                ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals));
-                ui_kit::row(ui, tr("manufacture.setup_stock_top"), |ui| ui_kit::length_field(ui, &mut self.top, units, decimals));
-                ui_kit::row(ui, tr("manufacture.setup_stock_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals));
+                helped(ui, "manufacture.help_setup_stock_side", |ui| {
+                    ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals))
+                });
+                helped(ui, "manufacture.help_setup_stock_top", |ui| {
+                    ui_kit::row(ui, tr("manufacture.setup_stock_top"), |ui| ui_kit::length_field(ui, &mut self.top, units, decimals))
+                });
+                helped(ui, "manufacture.help_setup_stock_bottom", |ui| {
+                    ui_kit::row(ui, tr("manufacture.setup_stock_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
+                });
                 if let Some(size) = &size {
                     ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
                 }
-                ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins);
+                helped(ui, "manufacture.help_setup_origin", |ui| {
+                    ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins)
+                });
                 if ui_kit::icon_label_button(ui, tr("manufacture.origin_select"), "point", true, false).clicked() {
                     (self.selecting, self.not_taken) = (!self.selecting, None);
                 }
@@ -1588,9 +1630,16 @@ impl SetupForm {
                 if let Some(note) = &origin_note {
                     ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
                 }
-                ui_kit::choice_row(ui, tr("manufacture.setup_work_offset"), "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS);
-                ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals));
-                ui_kit::row(ui, tr("manufacture.setup_retract"), |ui| ui_kit::length_field(ui, &mut self.retract, units, decimals));
+                helped(ui, "manufacture.help_setup_work_offset", |ui| {
+                    let label = tr("manufacture.setup_work_offset");
+                    ui_kit::choice_row(ui, label, "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS)
+                });
+                helped(ui, "manufacture.help_setup_clearance", |ui| {
+                    ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals))
+                });
+                helped(ui, "manufacture.help_setup_retract", |ui| {
+                    ui_kit::row(ui, tr("manufacture.setup_retract"), |ui| ui_kit::length_field(ui, &mut self.retract, units, decimals))
+                });
                 if ready {
                     ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_setup_preview_note"));
                 }
@@ -2927,23 +2976,36 @@ impl PostForm {
                     ui_kit::text(ui, tr("manufacture.no_setup"), ui_kit::Text::Note("manufacture_post_missing"));
                     return;
                 }
-                ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_post_setup", &mut self.setup, &setup_labels);
-                let post_row = ui_kit::choice_row(ui, tr("manufacture.post_controller"), "manufacture_post_controller", &mut self.post, &post_labels);
+                helped(ui, "manufacture.help_post_setup", |ui| {
+                    ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_post_setup", &mut self.setup, &setup_labels)
+                });
+                // Over its box, what the post says of itself.
+                let help = tr("manufacture.help_post_controller");
+                let post_row = ui_kit::with_row_label_tooltip(ui, help, |ui| {
+                    ui_kit::choice_row(ui, tr("manufacture.post_controller"), "manufacture_post_controller", &mut self.post, &post_labels)
+                });
                 if let Some(entry) = self.library.posts.get(self.post) {
-                    if !entry.description.is_empty() {
-                        post_row.on_hover_text(&entry.description);
-                    }
+                    let of_its_own = entry.description.as_str();
+                    post_row.on_hover_text(if of_its_own.is_empty() { help } else { of_its_own });
                     if let Some(made) = made_by(entry) {
                         ui_kit::value_row(ui, tr("manufacture.post_made_by"), &made);
                     }
                 }
-                ui_kit::choice_row(ui, tr("ui.units"), "manufacture_post_units", &mut self.units, &units);
-                ui_kit::row(ui, tr("manufacture.post_program_number"), |ui| ui_kit::whole_number_field(ui, &mut self.program_number, 0..=99_999, ""));
+                helped(ui, "manufacture.help_post_units", |ui| {
+                    ui_kit::choice_row(ui, tr("ui.units"), "manufacture_post_units", &mut self.units, &units)
+                });
+                helped(ui, "manufacture.help_post_program_number", |ui| {
+                    let label = tr("manufacture.post_program_number");
+                    ui_kit::row(ui, label, |ui| ui_kit::whole_number_field(ui, &mut self.program_number, 0..=99_999, ""))
+                });
                 let usual_name = self.setups.get(self.setup).map_or("", |s| s.name.as_str());
-                ui_kit::text_row(ui, tr("manufacture.post_program_name"), &mut self.program_name, usual_name);
+                helped_row(ui, "manufacture.post_program_name", "manufacture.help_post_program_name", |ui| {
+                    ui_kit::text_field(ui, &mut self.program_name, usual_name)
+                });
                 // The stop between tools, for the posts that have a word for it.
                 if self.library.posts.get(self.post).is_some_and(|post| post.optional_stop) {
-                    ui_kit::checkbox(ui, tr("manufacture.post_optional_stop"), &mut self.optional_stop);
+                    let stop = ui_kit::checkbox(ui, tr("manufacture.post_optional_stop"), &mut self.optional_stop);
+                    ui_kit::BackingTooltipExt::backing_on_hover_text(stop, tr("manufacture.help_post_optional_stop"));
                 }
                 // The post's own properties, as its maker named them.
                 let properties = self.library.posts.get(self.post).map(|entry| entry.properties.clone()).unwrap_or_default();
