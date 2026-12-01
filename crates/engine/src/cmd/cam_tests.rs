@@ -2935,14 +2935,16 @@ fn a_drill_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowher
     long["geometry"]["tip_angle"] = json!(118.0_f64.to_radians());
     long["geometry"]["flute_length"] = json!(28.0);
     long["holder"] = json!({"stick_out": 30.0, "segments": [{"length": 30.0, "lower_diameter": 40.0, "upper_diameter": 40.0}]});
-    for (what, tool, depth, taller, needs) in [
+    for (what, tool, depth, to, taller, needs) in [
         // A spot drilled 1 deep with the 20 mm chamfer mill: `up + 1` from its axis to its side, and 10 at the most.
-        ("a spot", chamfer20(), 1.0, 25.0, 10.0),
-        ("a spot beside something low", chamfer20(), 1.0, 3.0, 4.0),
-        ("a spot with a wide shank", with_shank(26.0), 1.0, 25.0, 13.0),
+        ("a spot", chamfer20(), 1.0, "tip", 25.0, 10.0),
+        ("a spot beside something low", chamfer20(), 1.0, "tip", 3.0, 4.0),
+        ("a spot with a wide shank", with_shank(26.0), 1.0, "tip", 25.0, 13.0),
+        // To its full diameter, 10 above its tip, it is 10 at the top of its hole already.
+        ("a spot to its full diameter", chamfer20(), 1.0, "full_diameter", 3.0, 10.0),
         // The holder begins 20 above the top of a hole 10 deep.
-        ("a holder", long.clone(), 10.0, 25.0, 20.0),
-        ("a holder above it", long, 10.0, 19.0, 5.0),
+        ("a holder", long.clone(), 10.0, "tip", 25.0, 20.0),
+        ("a holder above it", long, 10.0, "tip", 19.0, 5.0),
     ] {
         for (more, hits) in [(-0.1, true), (0.1, false)] {
             let mut s = walled(taller, &tool);
@@ -2951,7 +2953,7 @@ fn a_drill_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowher
             for (way, holes) in
                 [("picked", json!({"points": [[50.0, 40.0 - away, 10.0]]})), ("typed", json!({"holes": [[0.0, -away]], "top": -1.0 - taller}))]
             {
-                let mut params = json!({"depth": depth, "depth_to": "tip", "cycle": drill});
+                let mut params = json!({"depth": depth, "depth_to": to, "cycle": drill});
                 params.as_object_mut().unwrap().extend(holes.as_object().unwrap().clone());
                 let params = json!({"setup": "setup-1", "tool": 6, "drill": params});
                 let what = format!("{what}, {way}, {more} from {needs}");
@@ -2970,6 +2972,29 @@ fn a_drill_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowher
     let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
     assert!(found.len() == 1 && found[0].text.contains("its axis is 5.000 mm from it"), "{warnings:?}");
     assert!(warned_in(&mut s, "cam.op.drill", &params, words, "several"));
+}
+
+#[test]
+fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
+    // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
+    // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller.
+    for (wide, says) in [(10.0, false), (10.5, false), (9.9, true)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 50, "corner": [0, 0, 0], "body_name": "Block"}));
+        let hole = json!({"diameter": wide, "height": 60, "base": [30, 20, -1], "operation": "cut", "targets": ["Block"]});
+        run(&mut s, "solid.cylinder", hole);
+        let mut tool = with_shank(10.0);
+        tool["kind"] = json!("drill");
+        tool["geometry"]["diameter"] = json!(10.0);
+        tool["geometry"]["tip_angle"] = json!(118.0_f64.to_radians());
+        tool["geometry"]["flute_length"] = json!(60.0);
+        tool["holder"]["stick_out"] = json!(90.0);
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill = json!({"holes": [[0, 0]], "top": -7.0, "depth": 20, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "drill": drill});
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "what stands taller", "its own hole"), says, "a hole of {wide}");
+    }
 }
 
 #[test]
