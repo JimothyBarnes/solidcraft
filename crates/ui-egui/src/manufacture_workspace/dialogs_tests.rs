@@ -6526,3 +6526,45 @@ fn import_tools_ticks_each_tool_by_itself_where_two_share_a_number() {
     import_form(&mut h).picked.insert(0);
     assert_eq!(import_form(&mut h).params()["places"], json!([]), "not even when it is asked for");
 }
+
+#[test]
+fn what_is_typed_or_shown_for_one_tool_is_not_anothers_of_its_number() {
+    // Two taps of 6 mm, both tool 5: of 1 mm and of 0.75 mm. A pitch typed for one of them is not the other's, which
+    // starts with its own, whichever comes first, and it is not there again when its tool is picked again.
+    let mut h = harness();
+    holed(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    for (name, pitch) in [("Coarse", 1.0), ("Fine", 0.75)] {
+        let mut form = ToolForm::new(&h.app);
+        form.kind = KINDS.iter().position(|kind| kind.0 == "tap").unwrap();
+        (form.number, form.name, form.diameter, form.pitch) = (5, name.into(), 6.0, pitch);
+        (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
+        assert!(form.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    }
+    ribbon(&mut h, "cam.op.drill");
+    let pick = |h: &mut Harness, place: usize| {
+        let form = drill_form(h);
+        (form.tool, form.picked_tool) = (place, true);
+        h.frames(3);
+        let form = drill_form(h);
+        (form.pitch, form.typed_pitch, form.params()["drill"]["cycle"]["pitch"].as_f64())
+    };
+    assert_eq!(pick(&mut h, 0), (1.0, false, Some(1.0)));
+    for (from, to, own) in [(0, 1, 0.75), (1, 0, 1.0)] {
+        pick(&mut h, from);
+        (drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch) = (1.25, true);
+        h.frames(3);
+        assert_eq!(pick(&mut h, from), (1.25, true, Some(1.25)), "typed for {from}");
+        assert_eq!(pick(&mut h, to), (own, false, Some(own)), "from {from} to {to}");
+    }
+    // A speed and a feed that were worked out for one are not shown for the other.
+    let mut tools = manufacture_tools(&h.app.session.doc, "drill");
+    tools.iter_mut().for_each(|tool| (tool.fed, tool.rpm) = (true, None));
+    let called: Vec<Option<u64>> = tools.iter().map(|tool| Some(u64::from(tool.reference))).collect();
+    assert!(tools.len() == 2 && tools[0].number == tools[1].number && called[0] != called[1], "{tools:?}");
+    for (place, last, shown) in [(0, 0, true), (0, 1, false), (1, 0, false), (1, 1, true)] {
+        let expected = if shown { (900.0, 450.0) } else { (0.0, 0.0) };
+        assert_eq!(unworked(&tools, place, called[last], (false, false), (900.0, 450.0)), expected, "{place} after {last}");
+    }
+    assert_eq!(unworked(&tools, 0, Some(5), (false, false), (900.0, 450.0)), (0.0, 0.0), "their number is neither's");
+}
