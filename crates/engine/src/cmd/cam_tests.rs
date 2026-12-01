@@ -3355,6 +3355,71 @@ fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wid
 }
 
 #[test]
+fn a_part_far_from_the_origin_is_cut_as_the_same_one_near_it() {
+    use crate::cmd::cam_outline::{cut_faces, reaching_past};
+    use solidcore_record::{Plane, Seg2, Vec3};
+    use solidcraft_geom::Seg2Geom as _;
+    use solidcraft_geom::prelude::*;
+    use solidcraft_kernel::Body;
+    // A base with a boss whose top edges are rounded, a ball on a post, a ring that lies on the base, and a lid that
+    // reaches out past a post under it.
+    let made = |at: Vec3| {
+        let mut s = Session::default();
+        let on = |x: f64, y: f64, z: f64| json!([at.x + x, at.y + y, at.z + z]);
+        run(&mut s, "solid.box", json!({"length": 200, "width": 80, "height": 10, "corner": on(0.0, 0.0, 0.0), "body_name": "Plate"}));
+        let join = |s: &mut Session, size: [f64; 3], corner: Value| {
+            let size = json!({"length": size[0], "width": size[1], "height": size[2], "corner": corner, "operation": "join", "targets": ["Plate"]});
+            run(s, "solid.box", size);
+        };
+        join(&mut s, [30.0, 30.0, 30.0], on(10.0, 10.0, 5.0));
+        let edges = json!([on(25.0, 10.0, 35.0), on(25.0, 40.0, 35.0), on(10.0, 25.0, 35.0), on(40.0, 25.0, 35.0)]);
+        run(&mut s, "solid.fillet", json!({"radius": 3, "edges": edges}));
+        join(&mut s, [4.0, 4.0, 40.0], on(68.0, 38.0, 5.0));
+        run(&mut s, "solid.sphere", json!({"radius": 8, "center": on(70.0, 40.0, 30.0), "operation": "join", "targets": ["Plate"]}));
+        run(&mut s, "solid.torus", json!({"major": 20, "minor": 6, "center": on(120.0, 40.0, 12.0), "operation": "join", "targets": ["Plate"]}));
+        join(&mut s, [10.0, 10.0, 30.0], on(170.0, 30.0, 5.0));
+        join(&mut s, [20.0, 20.0, 5.0], on(165.0, 25.0, 34.0));
+        s
+    };
+    let away = Vec3 { x: 1200.0, y: -700.0, z: 300.0 };
+    let (near, far) = (made(Vec3::ZERO), made(away));
+    let of = |s: &Session| s.world_state().unwrap().bodies.iter().find(|b| b.name == "Plate").unwrap().body.clone();
+    let (near, far) = (of(&near), of(&far));
+    let plane = |at: Vec3, z: f64| Plane { origin: Vec3 { x: at.x, y: at.y, z: at.z + z }, x: Vec3::X, y: Vec3::Y };
+    for z in [10.5, 14.0, 20.0, 27.0, 33.5, 36.0] {
+        let cut = |body: &Body, at: Vec3| cut_faces(body, &plane(at, z)).unwrap().unwrap();
+        let (here, there) = (cut(&near, Vec3::ZERO), cut(&far, away));
+        assert!((here.reach - there.reach).abs() < 1e-7 && here.kept.face_count() == there.kept.face_count(), "{z}");
+        let (a, b) = (here.kept.exact_bounds().unwrap(), there.kept.exact_bounds().unwrap());
+        assert!(a.min.dist(b.min - away) < 1e-7 && a.max.dist(b.max - away) < 1e-7, "{z}: {a:?} {b:?}");
+        // The same rings of the same kinds of edges, wherever each of them begins.
+        let edges = |above: &crate::cmd::cam_outline::Above| {
+            let mut edges: Vec<(bool, [f64; 4])> = Vec::new();
+            for seg in above.faces.iter().flatten().flat_map(|ring| &ring.segs) {
+                let (a, b) = (seg.point_at(0.0), seg.point_at(1.0));
+                edges.push((matches!(seg, Seg2::Line { .. }), [a.x, a.y, b.x, b.y]));
+            }
+            edges.sort_by(|a, b| a.1.map(|v| (v * 1e4).round()).partial_cmp(&b.1.map(|v| (v * 1e4).round())).unwrap());
+            edges
+        };
+        let (a, b) = (edges(&here), edges(&there));
+        assert!(!a.is_empty() && a.len() == b.len(), "{z}: {} and {}", a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            assert!(a.0 == b.0 && a.1.iter().zip(b.1).all(|(a, b)| (a - b).abs() < 1e-7), "{z}: {a:?} {b:?}");
+        }
+        // What reaches out past the section there is found at both: at 10.5 the ball and the lid do, and at 36, in the
+        // lid, nothing does.
+        let outlines = |above: &crate::cmd::cam_outline::Above| above.faces.iter().filter_map(|face| face.first().cloned()).collect::<Vec<_>>();
+        let past = |body: &Body, at: Vec3, loops: &[solidcore_record::Loop2]| {
+            reaching_past(&[("Plate", body)], &plane(at, z), loops).unwrap().map(str::to_string)
+        };
+        let found = (past(&near, Vec3::ZERO, &outlines(&here)), past(&far, away, &outlines(&there)));
+        assert_eq!(found.0, found.1, "{z}");
+        assert!(!(z == 10.5 && found.0.is_none()) && !(z == 36.0 && found.0.is_some()), "{z}: {found:?}");
+    }
+}
+
+#[test]
 fn a_ball_between_two_of_the_heights_the_part_is_read_at_is_not_missed() {
     // A post 4 x 4 and 105 tall on a base whose top is at Z -106, with a ball 12 across round it. With the tip at Z -101
     // the part is read every 8.333 mm further up, at Z -59.333 and -51, and the ball's middle is halfway, at Z -55.167: it
