@@ -4155,6 +4155,15 @@ fn a_program_says_what_the_simulation_leaves_out_and_finds_with_the_bodies_that_
     run(&mut s, "cam.op.drill", drill(5, json!({"type": "tap", "pitch": 1.0})));
     let tapped = found_everywhere(&mut s, "and a tap");
     assert!(tapped.len() == 2 && tapped[0] == cut[0] && tapped[1].contains("Drill 2 was not simulated: "), "{tapped:?}");
+    // With another tap it is left out for that one, and nothing else is another.
+    let mut other = tap6();
+    (other["number"], other["length_offset"], other["diameter_offset"]) = (json!(8), json!(8), json!(8));
+    run(&mut s, "cam.tool.create", json!({"tool": other}));
+    run(&mut s, "cam.op.edit", json!({"id": "op-2", "tool": 8}));
+    let again = found_everywhere(&mut s, "another tap");
+    assert!(again.len() == 2 && again[0] == cut[0] && again[1].contains("Drill 2 was not simulated: ") && again[1] != tapped[1], "{again:?}");
+    run(&mut s, "cam.op.edit", json!({"id": "op-2", "tool": 5}));
+    assert_eq!(found_everywhere(&mut s, "the first tap"), tapped);
     // The setup lists no bodies. With another one shown its stock and its zero are others, and the hole is in the air
     // between the two. Hidden, it is as it was; and shown again.
     run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 20, "corner": [200, 0, 0], "body_name": "Far"}));
@@ -4164,6 +4173,47 @@ fn a_program_says_what_the_simulation_leaves_out_and_finds_with_the_bodies_that_
     assert_eq!(found_everywhere(&mut s, "one of them hidden"), tapped);
     show(&mut s, "Far", true);
     assert_eq!(found_everywhere(&mut s, "shown again"), both);
+}
+
+#[test]
+fn a_program_tells_what_to_check_from_what_is_only_worth_knowing() {
+    // A drill faster than the mill turns, whose speed is brought down: worth knowing. A hole that the model does not
+    // have, and an end mill that drills: to check.
+    let mut s = drilling();
+    let mut fast = run(&mut s, "cam.data", json!({}))["data"]["tools"].as_array().unwrap().iter().find(|t| t["number"] == 3).cloned().unwrap();
+    fast["cutting_data"][0]["surface_speed"] = json!(900.0);
+    run(&mut s, "cam.tool.edit", json!({"number": 3, "tool": fast}));
+    run(
+        &mut s,
+        "cam.op.drill",
+        json!({"setup": "setup-1", "tool": 3, "drill": {"holes": [[0, 0]], "depth": 5, "cycle": {"type": "drill", "dwell": 0}}}),
+    );
+    let worked = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let noted = worked["notes"].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(noted.len(), 1, "{noted:?}");
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
+    let form = crate::cmd::manufacture_program(&s, &json!({"setup": "setup-1", "post": "haas_mill"})).unwrap();
+    let lines = |key: &str| posted[key].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    let (notes, warnings) = (lines("notes"), lines("warnings"));
+    assert_eq!((&form.notes, &form.warnings), (&notes, &warnings));
+    assert!(warnings.iter().all(|warning| notes.contains(warning)), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.starts_with("The simulation found 1 move(s) that cut into the part")), "{warnings:?}");
+    assert!(notes.iter().any(|n| n.contains(&noted[0])) && !warnings.iter().any(|w| w.contains(&noted[0])), "{noted:?}: {warnings:?}");
+    // A crash that its operation warns of, and one that says nothing to check.
+    let mut s = walled(25.0, &chamfer20());
+    run(
+        &mut s,
+        "cam.op.drill",
+        json!({"setup": "setup-1", "tool": 6, "drill": {"points": [[50, 35, 10]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}}}),
+    );
+    let warnings = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["warnings"].to_string();
+    for words in [
+        "hits what stands taller than the top of its hole",
+        "is a chamfer mill, not a drill",
+        "The simulation found 1 move(s) that cut into the part",
+    ] {
+        assert_eq!(warnings.matches(words).count(), 1, "{words}: {warnings}");
+    }
 }
 
 #[test]

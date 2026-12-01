@@ -1069,6 +1069,8 @@ pub struct CamPosted {
     /// The largest position difference read-back accepted, mm.
     pub tolerance_mm: f64,
     pub notes: Vec<String>,
+    /// Those of the notes to check before the program is run.
+    pub warnings: Vec<String>,
     /// The file the program was written to, when a path was given.
     pub path: Option<String>,
 }

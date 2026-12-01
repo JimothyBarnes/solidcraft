@@ -3137,7 +3137,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
 fn post(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.post";
     let p: CamPostParams = parse(CMD, "parameters", p)?;
-    let (posted, notes) = posted_program(s, CMD, &p)?;
+    let (posted, notes, warnings) = posted_program(s, CMD, &p)?;
     if let Some(path) = &p.path {
         write_file(CMD, path, posted.text.as_bytes(), p.overwrite, "the program")?;
     }
@@ -3151,6 +3151,7 @@ fn post(s: &mut Session, p: &Value) -> Result<Value> {
             machine_retracts: posted.read_back.machine_retracts,
             tolerance_mm: posted.tolerance,
             notes: notes.into_iter().chain(posted.notes).collect(),
+            warnings,
             path: p.path,
         },
     )
@@ -3162,8 +3163,10 @@ pub struct ProgramPreview {
     pub lines: usize,
     /// The moves written, each read back and matched with its toolpath.
     pub moves: usize,
-    /// What the operations and the post had to say.
+    /// What the operations, the simulation and the post had to say.
     pub notes: Vec<String>,
+    /// Those of the notes to check before the program is run.
+    pub warnings: Vec<String>,
 }
 
 /// The program `cam.post` would write from `params`, without writing a file: for Post Process
@@ -3172,8 +3175,9 @@ pub struct ProgramPreview {
 pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<ProgramPreview, String> {
     const CMD: &str = "cam.preview";
     let p: CamPostParams = parse(CMD, "parameters", given(params)).map_err(said)?;
-    let (posted, notes) = posted_program(s, CMD, &p).map_err(said)?;
+    let (posted, notes, warnings) = posted_program(s, CMD, &p).map_err(said)?;
     Ok(ProgramPreview {
+        warnings,
         lines: posted.text.lines().count(),
         moves: posted.written.moves.len(),
         notes: notes.into_iter().chain(posted.notes).collect(),
@@ -3205,7 +3209,8 @@ fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
 
 /// A setup's program as `p` asks for it, read back, and what its operations had to say. It
 /// writes no file.
-fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, Vec<String>)> {
+/// A setup's program, what there is to say of it, and what of that is to be checked before it is run.
+fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, Vec<String>, Vec<String>)> {
     let d = load(s, cmd)?;
     let setup = d.setups.iter().find(|x| x.id == p.setup).ok_or_else(|| bad(cmd, format!("the design has no setup '{}'", p.setup)))?;
     let post = super::cam_posts::named(cmd, &p.post)?;
@@ -3218,6 +3223,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let mut program: Option<Toolpath> = None;
     let mut placed = None;
     let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().chain(super::cam_bodies::note(s, setup)).collect();
+    let mut only_noted: Vec<String> = Vec::new();
     // A post whose words for the length offset name the tool calls its number.
     let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
     if post.tool_length_offset.as_deref().is_some_and(|words| words.contains("{tool}")) {
@@ -3231,7 +3237,9 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
         let start = program.as_ref().map(|all| all.moves.iter().fold(all.start, |at, m| m.end(at)));
         let worked = work(s, cmd, &d, setup, op, start, &mut placed)?;
-        notes.extend(worked.said().into_iter().map(|n| format!("operation {} ({}): {n}", op.id, op.name)));
+        let of_this = |n: String| format!("operation {} ({}): {n}", op.id, op.name);
+        notes.extend(worked.said().into_iter().map(of_this));
+        only_noted.extend(worked.notes.iter().cloned().map(of_this));
         let toolpath = &worked.toolpath;
         cut.push(PlaybackOperation::new(op, ready_to_cut(toolpath.clone(), d.tool(op.tool), worked.into_part.clone())));
         starts.push((program.as_ref().map_or(0, |all| all.moves.len()), op.name.clone()));
@@ -3284,7 +3292,8 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     };
     let mut posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
     posted.notes = in_units(std::mem::take(&mut posted.notes), units);
-    Ok((posted, in_units(notes, units)))
+    let warnings = notes.iter().filter(|note| !only_noted.contains(note)).cloned().collect();
+    Ok((posted, in_units(notes, units), in_units(warnings, units)))
 }
 
 #[cfg(test)]
