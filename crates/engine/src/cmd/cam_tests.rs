@@ -2975,6 +2975,19 @@ fn a_drill_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowher
 }
 
 #[test]
+fn each_hole_is_looked_at_from_its_own_top_whichever_is_drilled_first() {
+    // On top of the boss nothing is taller; on the base, 20 from the boss there is room, and 5 from it there is not.
+    let (on_top, far, near) = ([50.0, 60.0, 35.0], [50.0, 20.0, 10.0], [50.0, 35.0, 10.0]);
+    for (points, hits) in [([on_top, far], false), ([far, on_top], false), ([on_top, near], true), ([near, on_top], true)] {
+        let mut s = walled(25.0, &chamfer20());
+        let drill = json!({"points": points, "depth": 1.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "drill": drill});
+        let what = format!("{points:?}");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "what stands taller", &what), hits, "{what}");
+    }
+}
+
+#[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
     // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller.
@@ -3039,6 +3052,8 @@ fn the_simulation_lets_a_chamfer_cut_into_the_part_only_at_the_edge_it_breaks() 
         // Round the base: a boss 0.4 taller, 0.6 in. The tool's axis is 1.1 from it, where its side is 0.1 above the
         // edge: it goes 0.3 into the boss's top. It is 1.4 wide there, so that 1.2 in is enough.
         ("something a little taller", 0.6, 0.4, half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]})), true),
+        // One 0.2 taller is cut 0.4 deep at most, 0.3 in, which is nearer than the chamfer is wide.
+        ("something taller within the chamfer's width", 0.3, 0.2, half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]})), true),
         ("something a little taller, further in", 1.2, 0.4, half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]})), false),
         ("nothing near", 20.0, 5.0, half_wide(json!({})), false),
     ] {

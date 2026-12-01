@@ -312,6 +312,30 @@ fn a_cut_as_deep_as_the_chamfer_is_meant_at_the_edges_it_breaks_alone() {
         assert_eq!(anywhere.cut_into(0, &d.toolpath, &chamfer10(), d.leg).unwrap().gouges, 0, "up to {z}");
         assert_eq!(anywhere.stock, sim.stock);
     }
+    // Nor is it meant across the block's top, far from its edges, where the block is at the edge's height and on the
+    // part's side of it.
+    let across = Toolpath {
+        start: p(-10.0, 0.0, 5.0),
+        moves: vec![Move::Linear { to: p(-10.0, 0.0, -0.3), feed: 100.0 }, Move::Linear { to: p(10.0, 0.0, -0.3), feed: 100.0 }],
+    };
+    assert!(block_in_stock().cut_meant(0, &across, &chamfer10(), &d.into_part()).unwrap().gouges > 0);
+    assert_eq!(block_in_stock().cut_into(0, &across, &chamfer10(), d.leg).unwrap().gouges, 0);
+    // With its tip at the chamfer's lower edge the tool's axis goes along the wall itself: 0.2 across the air its side is
+    // 0.3 below the top. What stands there is nearer than the chamfer is wide, and at the edge's height.
+    let d = chamfered(&ChamferOp { tip_below: Some(0.0), ..ChamferOp::default() }, &chamfer10()).unwrap();
+    assert!(close(d.offset, 0.0) && close(d.z, -0.5), "{} {}", d.offset, d.z);
+    let side = if d.entries[0][1] > 0.0 { -1.0 } else { 1.0 };
+    let sim = Simulation::new(Bounds { min: p(-36.0, -26.0, -20.0), max: p(36.0, 26.0, 1.0) }, 0.1, 0.01).unwrap();
+    let f = sim.stock.clone();
+    let part = (0..f.nx * f.ny).map(|k| match f.centre(k % f.nx, k / f.nx) {
+        c if c.x.abs() < 30.0 && c.y.abs() < 20.0 => 0.0,
+        c if c.x.abs() < 25.0 && side * c.y > 20.2 && side * c.y < 25.0 => 0.0,
+        _ => -21.0,
+    });
+    let mut sim = sim.with_part(part.collect()).unwrap();
+    assert!(sim.cut_meant(0, &d.toolpath, &chamfer10(), &d.into_part()).unwrap().gouges > 0);
+    let deepest = sim.gouges.iter().map(|g| g.depth).fold(0.0, f64::max);
+    assert!((deepest - 0.25).abs() < 1e-6, "{deepest}: {:?}", sim.gouges);
     // The model may have the chamfer already, as deep as this one or less deep.
     for has in [0.5, 0.2] {
         let sim = block_in_stock();
