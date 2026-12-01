@@ -2989,6 +2989,47 @@ fn each_hole_is_looked_at_from_its_own_top_whichever_is_drilled_first() {
     }
 }
 
+/// A 10 mm end mill (6) with a shank `shank` across from the top of its flutes, 15 above its tip, and a holder `across`
+/// across from `stick_out` above it.
+fn held(shank: f64, stick_out: f64, across: f64) -> Value {
+    let mut tool = mill10();
+    (tool["number"], tool["length_offset"], tool["diameter_offset"]) = (json!(6), json!(6), json!(6));
+    (tool["geometry"]["flute_length"], tool["geometry"]["shoulder_length"]) = (json!(15.0), json!(0.0));
+    (tool["geometry"]["shank_diameter"], tool["geometry"]["overall_length"]) = (json!(shank), json!(150.0));
+    tool["holder"] = json!({"stick_out": stick_out, "segments": [{"length": 40.0, "lower_diameter": across, "upper_diameter": across}]});
+    tool
+}
+
+#[test]
+fn a_shank_or_a_holder_that_hits_the_part_beside_a_pocket_is_warned_of_everywhere_and_refused_nowhere() {
+    // A base 100 x 80 x 10 and a wall on it from Y 70 on, 60 taller. A pocket 40 x 20 and 4 deep in the base goes up to
+    // Y 60, and so the axis of a 10 mm tool in it up to Y 55, 15 from the wall. (What the simulation says of a shank or a
+    // holder may be of stock that is not cut. This is of the part itself, and does not know the stock.)
+    let words = "its shank or holder hits the part";
+    for (what, tool, hits) in [
+        ("a wide holder", held(10.0, 20.0, 60.0), true),
+        ("a holder just too wide", held(10.0, 20.0, 30.2), true),
+        ("a holder just narrow enough", held(10.0, 20.0, 29.8), false),
+        // Its tip is 4 below the base: the holder begins as high as the wall's top with a stick-out of 64.
+        ("a wide holder just below the wall's top", held(10.0, 63.9, 60.0), true),
+        ("a wide holder just above the wall's top", held(10.0, 64.1, 60.0), false),
+        ("a shank just too wide", held(30.2, 100.0, 60.0), true),
+        ("a shank just narrow enough", held(29.8, 100.0, 60.0), false),
+        // As wide as the cutter, and beside the pocket's own walls, which are lower than the flutes' top.
+        ("a shank as wide as the cutter", held(10.0, 100.0, 60.0), false),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [0.0, 70.0, 5.0], [100.0, 10.0, 65.0], "join");
+        boxed(&mut s, [30.0, 40.0, 6.0], [40.0, 20.0, 20.0], "cut");
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        // The WCS is in the middle of the stock's top, 1 above the wall's.
+        let params = json!({"setup": "setup-1", "tool": 6, "pocket": {"pockets": [[0, 10]], "top": -61.0}});
+        assert_eq!(warned_in(&mut s, "cam.op.pocket", &params, words, what), hits, "{what}");
+    }
+}
+
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
