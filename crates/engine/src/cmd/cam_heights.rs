@@ -112,7 +112,7 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
             }
         }
         let from = |at: Vec2| plane.to_world(at) + up * (top + 1.0);
-        let together = |at: &[Vec2]| body.first_face_distances(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
+        let together = |at: &[Vec2]| body.fire_rays(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
         let one = |at: Vec2, by: f64| body.fire_ray(from(Vec2 { x: at.x + by, y: at.y + by }), -up).map(|hit| hit.map(|hit| hit.depth));
         for cells in under.chunks(TOGETHER) {
             let at: Vec<Vec2> = cells.iter().map(|(_, at)| *at).collect();
@@ -326,27 +326,19 @@ mod tests {
                     (0..=nx).flat_map(|i| (0..=ny).map(move |j| Vec3 { x: step * i as f64 - 2.0 + off, y: step * j as f64 - 2.0 + off, z: 30.0 })),
                 );
             }
-            let together = body.first_face_distances(&at, down);
+            let together = body.fire_rays(&at, down);
             let together = together.unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(together.len(), at.len());
             let (mut hits, mut refused) = (0, 0);
             for (at, depth) in at.iter().zip(&together) {
                 match body.fire_ray(*at, down) {
+                    // The same solve: the very same depth, also through a seam, where the first face met is none
+                    // (`Body::raycast_face`) though the part is there.
                     Ok(hit) => {
                         hits += usize::from(hit.is_some());
-                        let same = match (hit.map(|hit| hit.depth), *depth) {
-                            (Some(one), Some(depth)) => (one - depth).abs() <= 1e-9,
-                            (one, depth) => one.is_none() && depth.is_none(),
-                        };
-                        assert!(
-                            same,
-                            "{what}, at {} {}: {:?} and together {depth:?}",
-                            at.x,
-                            at.y,
-                            body.fire_ray(*at, down).unwrap().map(|hit| hit.depth)
-                        );
+                        assert_eq!(*depth, hit.map(|hit| hit.depth), "{what}, at {} {}", at.x, at.y);
                     }
-                    // One ray gives up at the tip of a point: together they answer it, as one beside it does.
+                    // One ray has an error at a tip, which has no normal. Together they answer it, as one beside it does.
                     Err(_) => {
                         refused += 1;
                         let beside = Vec3 { x: at.x + BESIDE, y: at.y + BESIDE, z: at.z };
@@ -355,7 +347,6 @@ mod tests {
                     }
                 }
             }
-            eprintln!("{what}: {} rays, {hits} hits, {refused} refused one at a time", at.len());
             assert!(hits > 5000 && refused < 10, "{what}: {hits} and {refused}");
         }
     }
@@ -404,12 +395,12 @@ mod tests {
         let st = s.world_state().unwrap();
         let body = &st.bodies[0].body;
         let (at, down) = (Vec3 { x: 5.0, y: 5.0, z: 30.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
-        assert_eq!(body.first_face_distances(&[], down).unwrap(), vec![]);
-        assert_eq!(body.first_face_distances(&[at], down).unwrap(), vec![Some(20.0)]);
+        assert_eq!(body.fire_rays(&[], down).unwrap(), vec![]);
+        assert_eq!(body.fire_rays(&[at], down).unwrap(), vec![Some(20.0)]);
         for bad in [f64::NAN, f64::INFINITY] {
-            assert!(body.first_face_distances(&[at, Vec3 { x: bad, ..at }], down).is_err());
-            assert!(body.first_face_distances(&[at], Vec3 { x: bad, ..down }).is_err());
+            assert!(body.fire_rays(&[at, Vec3 { x: bad, ..at }], down).is_err());
+            assert!(body.fire_rays(&[at], Vec3 { x: bad, ..down }).is_err());
         }
-        assert!(body.first_face_distances(&[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
+        assert!(body.fire_rays(&[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
     }
 }
