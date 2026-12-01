@@ -184,25 +184,18 @@ fn fill(heights: &mut [f64], field: &HeightField, outlines: &[Vec<Vec2>], height
 /// The box (in the body's coordinates) that holds all of face `face` of `body`, where that can be
 /// told; `None` where it can't.
 /// - A sphere or a torus: by its own size.
-/// - A flat face: by its edges ([`hold_edges`]), which it lies within.
-/// - A cylinder or a cone: by its edges, and by how wide it is as far along its axis as they go. A
-///   face of it goes no further along that than its edges do, but for a cone's tip, which is held.
+/// - A flat face, a cylinder and a cone: by its edges ([`hold_edges`]), and a cone by its tip. Each
+///   place of it lies on a straight line in it that ends at its edges, or at that tip.
 /// - Any other: by the control points of its surface ([`hold_net`]).
 fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
     let mut held = Held::default();
     match solidcraft_kernel::face_surface(body, face) {
         Some(FaceSurface::Sphere { center, radius }) => held.hold(center, radius),
         Some(FaceSurface::Torus { center, major, minor, .. }) => held.hold(center, major + minor),
-        Some(FaceSurface::Plane { .. }) => hold_edges(body, face, &mut held)?,
-        Some(FaceSurface::Cylinder { origin, axis, radius }) => {
+        Some(FaceSurface::Plane { .. } | FaceSurface::Cylinder { .. }) => hold_edges(body, face, &mut held)?,
+        Some(FaceSurface::Cone { apex, .. }) => {
             hold_edges(body, face, &mut held)?;
-            let (from, to) = held.along(origin, axis.vec())?;
-            [from, to].iter().for_each(|far| held.hold(origin + axis.vec() * *far, radius.abs()));
-        }
-        Some(FaceSurface::Cone { apex, axis, half_angle }) => {
-            hold_edges(body, face, &mut held)?;
-            let (from, to) = held.along(apex, axis.vec())?;
-            [from.min(0.0), to.max(0.0)].iter().for_each(|far| held.hold(apex + axis.vec() * *far, (far * half_angle.tan()).abs()));
+            held.hold(apex, 0.0);
         }
         None => {
             let face = body.record().faces.get(face)?;
@@ -282,18 +275,6 @@ impl Held {
     fn hold(&mut self, centre: Vec3, reach: f64) {
         self.lo = Vec3 { x: self.lo.x.min(centre.x - reach), y: self.lo.y.min(centre.y - reach), z: self.lo.z.min(centre.z - reach) };
         self.hi = Vec3 { x: self.hi.x.max(centre.x + reach), y: self.hi.y.max(centre.y + reach), z: self.hi.z.max(centre.z + reach) };
-    }
-
-    /// How far from `origin` along `axis` the box reaches, the one way and the other.
-    fn along(&self, origin: Vec3, axis: Vec3) -> Option<(f64, f64)> {
-        let [lo, hi] = self.around()?;
-        let corners = (0..8).map(|k| Vec3 {
-            x: if k & 1 == 0 { lo.x } else { hi.x },
-            y: if k & 2 == 0 { lo.y } else { hi.y },
-            z: if k & 4 == 0 { lo.z } else { hi.z },
-        });
-        let far = corners.map(|corner| (corner - origin).dot(axis));
-        Some(far.fold((f64::INFINITY, f64::NEG_INFINITY), |(least, most), far| (least.min(far), most.max(far))))
     }
 
     fn around(&self) -> Option<[Vec3; 2]> {
@@ -455,11 +436,17 @@ mod tests {
     #[test]
     fn the_heights_over_a_face_that_bulges_out_past_its_edges_are_those_of_one_ray_at_a_time() {
         // A loft that stands, whose side's edges are no further than 5 from its middle but for its seam, and its belly
-        // 10. One that lies, and a cone that does.
+        // 10. One that lies, and cones that do, one with a point.
         let standing = lofted([([20.0, 15.0, 10.0], 10.0), ([20.0, 15.0, 17.0], 20.0), ([20.0, 15.0, 24.0], 10.0)], false);
         let lying = lofted([([8.0, 15.0, 17.0], 8.0), ([20.0, 15.0, 17.0], 16.0), ([32.0, 15.0, 17.0], 8.0)], true);
         let cone = json!({"diameter": 14, "top_diameter": 6, "height": 24, "base": [8, 15, 14], "axis": [1, 0, 0], "operation": "join"});
-        for (what, s) in [("a loft", standing), ("a loft that lies", lying), ("a cone that lies", plate(&[("solid.cone", cone)]))] {
+        let pointed = json!({"diameter": 14, "top_diameter": 0, "height": 24, "base": [8, 15, 14], "axis": [1, 0, 0], "operation": "join"});
+        for (what, s) in [
+            ("a loft", standing),
+            ("a loft that lies", lying),
+            ("a cone that lies", plate(&[("solid.cone", cone)])),
+            ("a cone with a point that lies", plate(&[("solid.cone", pointed)])),
+        ] {
             let st = s.world_state().unwrap();
             let body = &st.bodies[0].body;
             let field = HeightField::flat(Vec2 { x: -2.0, y: -2.0 }, Vec2 { x: 42.0, y: 32.0 }, 0.5, 0.0).unwrap();
