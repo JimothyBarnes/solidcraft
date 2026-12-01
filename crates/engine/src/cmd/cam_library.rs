@@ -8,7 +8,7 @@ use solidcraft_cam::{TOOL_LIBRARY_FORMAT, Tool, ToolLibrary};
 
 use super::CommandSpec;
 use super::cam::{load, store};
-use super::cam_tools::{SHARED_NUMBERS, sharing_note};
+use super::cam_tools::sharing_note;
 use crate::schema::cam::{
     CamLibraryExportParams, CamLibraryExported, CamLibraryImportParams, CamLibraryImported, CamLibraryReadParams, CamLibraryTool,
     CamLibraryToolStatus, CamLibraryTools,
@@ -204,9 +204,6 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
         match is {
             Is::Same => same.push(number),
             Is::New | Is::Beside => {
-                if !SHARED_NUMBERS && data.tools.iter().any(|t| t.number == number) {
-                    return Err(bad(CMD, format!("the design already has a tool {number}")));
-                }
                 written.push(data.tools.len());
                 data.add_tool(tool).map_err(|e| bad(CMD, e.to_string()))?;
                 added.push(number);

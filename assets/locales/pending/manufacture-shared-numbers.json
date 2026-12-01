@@ -1,0 +1,34 @@
+{
+  "en": {
+    "manufacture.library_beside": "another tool has this number (tick to add this one too)",
+    "manufacture.library_unclear": "could be any of several tools in the design: not imported"
+  },
+  "ar": {
+    "manufacture.library_beside": "أداة أخرى لها هذا الرقم (حدِّدها لإضافتها أيضًا)",
+    "manufacture.library_unclear": "قد تكون أيًّا من عدة أدوات في التصميم: لن تُستورد"
+  },
+  "he": {
+    "manufacture.library_beside": "לכלי אחר יש את המספר הזה (סמן כדי להוסיף גם אותו)",
+    "manufacture.library_unclear": "יכול להיות כל אחד מכמה כלים בתכן: לא ייובא"
+  },
+  "ja": {
+    "manufacture.library_beside": "この番号の工具が他にあります（チェックで追加）",
+    "manufacture.library_unclear": "デザイン内の複数の工具に該当する可能性があるため、読み込みません"
+  },
+  "vi": {
+    "manufacture.library_beside": "dao khác đã có số này (đánh dấu để thêm cả dao này)",
+    "manufacture.library_unclear": "có thể là một trong nhiều dao trong thiết kế: không nhập"
+  },
+  "zh": {
+    "manufacture.library_beside": "另一把刀具已使用此编号（勾选以同时添加）",
+    "manufacture.library_unclear": "可能对应设计中的多把刀具：不导入"
+  },
+  "de": {
+    "manufacture.library_beside": "ein anderes Werkzeug hat diese Nummer (ankreuzen, um auch dieses hinzuzufügen)",
+    "manufacture.library_unclear": "könnte eines von mehreren Werkzeugen der Konstruktion sein: wird nicht importiert"
+  },
+  "ko": {
+    "manufacture.library_beside": "다른 공구가 이 번호를 사용 중(선택하면 이 공구도 추가)",
+    "manufacture.library_unclear": "디자인의 여러 공구 중 하나일 수 있어 가져오지 않음"
+  }
+}

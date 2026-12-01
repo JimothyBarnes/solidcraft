@@ -1113,6 +1113,8 @@ impl ImportForm {
             .map(|t| {
                 let status = tr(match t.status {
                     CamLibraryToolStatus::New => "manufacture.library_new",
+                    CamLibraryToolStatus::Beside => "manufacture.library_beside",
+                    CamLibraryToolStatus::Unclear => "manufacture.library_unclear",
                     CamLibraryToolStatus::Same => "manufacture.library_same",
                     CamLibraryToolStatus::Differs => "manufacture.library_differs",
                 });

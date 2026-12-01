@@ -2,10 +2,6 @@
 //! program takes them for one cutter. Which tool is meant is found by `ManufactureData::tool` alone.
 use solidcraft_cam::{ManufactureData, Tool};
 
-/// Whether tools may share a number. Not in the app yet: its forms still find a tool by its
-/// number, and could take another one of that number.
-pub(super) const SHARED_NUMBERS: bool = cfg!(test);
-
 /// The most tools a note names.
 const MOST_NAMED: usize = 8;
 

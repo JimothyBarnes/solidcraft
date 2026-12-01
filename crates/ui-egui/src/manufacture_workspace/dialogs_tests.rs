@@ -588,6 +588,7 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
 #[test]
 fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_first() {
     let tool = |diameter: f64, drills: bool, fed: bool| ToolChoice {
+        reference: 1,
         number: 1,
         name: String::new(),
         diameter,
@@ -6264,4 +6265,116 @@ fn post_process_without_a_post_folder_offers_the_posts_built_in() {
     press(&mut h, tr("manufacture.post_add"));
     assert!(!h.app.file_picker_busy() && open(&h) == "post");
     press(&mut h, "Cancel");
+}
+
+/// The tool that the form gives its command.
+fn tool_sent(dialog: &Dialog) -> Option<u64> {
+    let params = match dialog {
+        Dialog::Face(form) => form.params(),
+        Dialog::Contour(form) => form.params(),
+        Dialog::Pocket(form) => form.params(),
+        Dialog::Chamfer(form) => form.params(),
+        Dialog::Drill(form) => form.params(),
+        Dialog::Bore(form) => form.params(),
+        Dialog::Slot(form) => form.params(),
+        Dialog::Engrave(form) => form.params(),
+        Dialog::Thread(form) => form.params(),
+        _ => Value::Null,
+    };
+    params["tool"].as_u64()
+}
+
+/// Picks the tool at `place` in the form's list.
+fn pick_tool(dialog: &mut Dialog, place: usize) {
+    match dialog {
+        Dialog::Face(form) => form.tool = place,
+        Dialog::Contour(form) => form.tool = place,
+        Dialog::Pocket(form) => form.tool = place,
+        Dialog::Chamfer(form) => form.tool = place,
+        Dialog::Drill(form) => form.tool = place,
+        Dialog::Bore(form) => form.tool = place,
+        Dialog::Slot(form) => form.tool = place,
+        Dialog::Engrave(form) => form.tool = place,
+        Dialog::Thread(form) => form.tool = place,
+        _ => panic!("no form with a tool"),
+    }
+}
+
+/// Adds a chamfer mill, which every operation takes, with `number`, and gives what it is called by.
+fn add_numbered(h: &mut Harness, number: u32, name: &str, diameter: f64) -> u64 {
+    let mut form = ToolForm::new(&h.app);
+    form.kind = KINDS.iter().position(|kind| kind.0 == "chamfer_mill").unwrap();
+    (form.number, form.name, form.diameter) = (number, name.into(), diameter);
+    (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
+    let tool = form.params("mm")["tool"].clone();
+    h.app.run("cam.tool.create", json!({"tool": tool})).unwrap()["reference"].as_u64().unwrap()
+}
+
+#[test]
+fn every_form_takes_and_keeps_the_very_tool_where_two_share_a_number() {
+    // Tool 1, the first in every list, and two more that are both tool 5, in either order.
+    for names in [["Spotting", "Breaking"], ["Breaking", "Spotting"]] {
+        let mut h = harness();
+        block(&mut h);
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+        add_numbered(&mut h, 1, "Neither", 8.0);
+        for name in names {
+            add_numbered(&mut h, 5, name, 6.0);
+        }
+        let fives: Vec<(String, u64)> = data(&mut h)["tools"].as_array().unwrap()[1..]
+            .iter()
+            .map(|t| (t["name"].as_str().unwrap().to_string(), t["id"].as_u64().unwrap()))
+            .collect();
+        // A new operation has the tool picked in its form's list, and the one just made with New tool.
+        let forms: [fn(&SolveApp) -> Dialog; 9] = [
+            |app| Dialog::Face(FaceForm::new(app)),
+            |app| Dialog::Contour(ContourForm::new(app)),
+            |app| Dialog::Pocket(PocketForm::new(app)),
+            |app| Dialog::Chamfer(ChamferForm::new(app)),
+            |app| Dialog::Drill(DrillForm::new(app)),
+            |app| Dialog::Bore(BoreForm::new(app)),
+            |app| Dialog::Slot(SlotForm::new(app)),
+            |app| Dialog::Engrave(EngraveForm::new(app)),
+            |app| Dialog::Thread(ThreadForm::new(app)),
+        ];
+        let mut wrong = Vec::new();
+        for (k, form) in forms.iter().enumerate() {
+            for (place, (name, called)) in fives.iter().enumerate() {
+                let mut dialog = form(&h.app);
+                pick_tool(&mut dialog, place + 1);
+                if tool_sent(&dialog) != Some(*called) {
+                    wrong.push(format!("form {k}: {name} picked, and {:?} sent for {called}", tool_sent(&dialog)));
+                }
+                let mut dialog = form(&h.app);
+                dialog.tool_made(&h.app, *called as u32);
+                if tool_sent(&dialog) != Some(*called) {
+                    wrong.push(format!("form {k}: {name} made, and {:?} sent for {called}", tool_sent(&dialog)));
+                }
+            }
+        }
+        // A saved operation's form has its tool, and gives it back.
+        for (command, key, what) in [
+            ("cam.op.face", "face", json!({})),
+            ("cam.op.contour", "contour", json!({})),
+            ("cam.op.bore", "contour", json!({"openings": [[0, 0]]})),
+            ("cam.op.pocket", "pocket", json!({"pockets": [[0, 0]]})),
+            ("cam.op.chamfer", "chamfer", json!({})),
+            ("cam.op.drill", "drill", json!({"holes": [[0, 0]], "depth": 1, "cycle": {"type": "drill", "dwell": 0}})),
+            ("cam.op.slot", "slot", json!({"slots": [[0, 0]]})),
+            ("cam.op.engrave", "engrave", json!({"sketch": "Sketch1", "depth": 0.2})),
+            ("cam.op.thread", "thread", json!({"holes": [[0, 0]], "diameter": 10, "depth": 5, "pitch": 1})),
+        ] {
+            for (name, called) in &fives {
+                let made = h.app.run(command, json!({"setup": "setup-1", "tool": called, key: what})).unwrap();
+                let id = made["id"].as_str().unwrap().to_string();
+                edit(&mut h.app, &Target::Operation(id.clone()));
+                let sent = h.app.manufacture_workspace.dialog.take().as_ref().and_then(tool_sent);
+                if sent != Some(*called) {
+                    wrong.push(format!("{command} with {name}: its form has {sent:?} for {called} ({:?})", h.app.status));
+                }
+                h.app.run("cam.op.delete", json!({"id": id})).unwrap();
+            }
+        }
+        assert!(wrong.is_empty(), "{names:?}:\n{}", wrong.join("\n"));
+    }
 }

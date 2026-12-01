@@ -14,7 +14,7 @@ use solidcraft_cam::{HeightFrom, HeightRef, Heights, measure};
 use solidcraft_doc::plugin_data::DATA;
 use solidcraft_geom::{Loop2Geom as _, PlaneGeom as _, Region2Geom as _, Seg2Geom as _};
 
-use super::cam_tools::{SHARED_NUMBERS, shared_notes, sharing_note};
+use super::cam_tools::{shared_notes, sharing_note};
 use super::{CommandSpec, cam_origin};
 use crate::plugin::storage::{self, StorageCaller};
 use crate::schema::cam::{
@@ -223,9 +223,6 @@ fn tool_create(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamToolCreateParams = parse(CMD, "parameters", p)?;
     let tool: Tool = parse(CMD, "tool", &p.tool)?;
     let mut d = load(s, CMD)?;
-    if !SHARED_NUMBERS && d.tools.iter().any(|t| t.number == tool.number) {
-        return Err(bad(CMD, format!("the design already has a tool {}", tool.number)));
-    }
     let number = tool.number;
     let reference = d.add_tool(tool).map_err(|e| bad(CMD, e.to_string()))?;
     store(s, CMD, &d)?;
@@ -244,9 +241,6 @@ fn tool_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut d = load(s, CMD)?;
     let number = tool.number;
     let reference = d.change_tool(p.number, tool).map_err(|e| bad(CMD, e.to_string()))?;
-    if !SHARED_NUMBERS && d.tool(reference).is_ok_and(|tool| d.sharing(tool).next().is_some()) {
-        return Err(bad(CMD, format!("the design already has a tool {number}")));
-    }
     store(s, CMD, &d)?;
     reply(CMD, tool_written(&d, number, reference))
 }
