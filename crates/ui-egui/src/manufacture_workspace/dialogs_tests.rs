@@ -6459,7 +6459,16 @@ fn add_tool_the_browser_and_the_library_go_by_the_very_tool_where_two_share_a_nu
     let names = |h: &mut Harness| data(h)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!((open(&h), names(&mut h)), ("none", vec!["Spotting".to_string(), "Countersink".to_string()]), "{:?}", h.app.status);
     row_menu(&mut h, "T5 Spotting", "cam.tool.delete");
-    assert_eq!(names(&mut h).len(), 2, "an operation has it");
+    assert!(names(&mut h).len() == 2 && h.app.status.as_ref().is_some_and(|s| s.2 && s.0.contains("uses tool")), "{:?}", h.app.status);
+    // One that no operation has is deleted, and it alone, though it is neither the first nor the last of its number.
+    let spare = add_numbered(&mut h, 5, "Spare", 7.0);
+    add_numbered(&mut h, 5, "Other", 8.0);
+    h.frames(3);
+    row_menu(&mut h, "T5 Spare", "cam.tool.delete");
+    assert_eq!(names(&mut h), ["Spotting", "Countersink", "Other"], "{:?}", h.app.status);
+    assert!(data(&mut h)["tools"].as_array().unwrap().iter().all(|t| t["id"].as_u64() != Some(spare)));
+    row_menu(&mut h, "T5 Other", "cam.tool.delete");
+    assert_eq!(names(&mut h), ["Spotting", "Countersink"], "{:?}", h.app.status);
     // The library: each picked and changed by itself, with what its number means, and the other one left alone.
     ribbon(&mut h, "cam.tool.list");
     for (called, name) in [(spotting, "Spotting"), (breaking, "Countersink")] {
