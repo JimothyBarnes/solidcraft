@@ -2859,6 +2859,149 @@ fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
     }
 }
 
+/// A base 100 x 80 x 10 and on it a boss `taller` than its top, from Y 40 of the model on, with `tool` (6) and a setup
+/// whose WCS is in the middle of both.
+fn walled(taller: f64, tool: &Value) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    boxed(&mut s, [20.0, 40.0, 5.0], [60.0, 40.0, 5.0 + taller], "join");
+    run(&mut s, "cam.tool.create", json!({"tool": tool}));
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    s
+}
+
+/// Whether making `params` warns in these words, of the tool: the same in its form, its toolpath, the program and the
+/// sheet, each once or not at all.
+fn warned_in(s: &mut Session, command: &str, params: &Value, words: &str, what: &str) -> bool {
+    let warnings = crate::cmd::manufacture_preview(s, command, params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+    assert!(!warnings.iter().any(|w| w.text.contains("could not be looked at")), "{what}: {warnings:?}");
+    let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
+    assert!(found.len() <= 1 && found.iter().all(|w| w.about == About::Tool), "{what}: {warnings:?}");
+    let id = run(s, command, params.clone())["id"].clone();
+    for notes in notes_everywhere(s, &id) {
+        assert_eq!(notes.matches(words).count(), found.len(), "{what}: {notes}");
+    }
+    run(s, "cam.op.delete", json!({"id": id}));
+    found.len() == 1
+}
+
+/// `chamfer20()` with a shank this wide from the top of its flutes, 15 above its tip.
+fn with_shank(wide: f64) -> Value {
+    let mut tool = chamfer20();
+    tool["geometry"]["shank_diameter"] = json!(wide);
+    tool
+}
+
+#[test]
+fn an_engraving_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowhere() {
+    let words = "hits what stands taller than the surface";
+    // 0.2 deep: `up` above the surface the tool is `up + 0.2` from its axis to its side, 10 at the most; and where its
+    // shank is 26 across, 13 from 14.8 up.
+    for (taller, shank, needs) in [(25.0, 20.0, 10.0), (3.0, 20.0, 3.2), (25.0, 26.0, 13.0), (14.0, 26.0, 10.0)] {
+        for (more, hits) in [(-0.1, true), (0.1, false)] {
+            let mut s = walled(taller, &with_shank(shank));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10}));
+            run(&mut s, "sketch.line", json!({"points": [[30, 40.0 - needs - more], [70, 40.0 - needs - more]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            let sketch = crate::cmd::manufacture_sketches(&s, "setup-1").unwrap()[0].name.clone();
+            let params = json!({"setup": "setup-1", "tool": 6, "engrave": {"sketch": sketch, "depth": 0.2}});
+            let what = format!("{taller} taller, a shank of {shank}, {more} from {needs}");
+            assert_eq!(warned_in(&mut s, "cam.op.engrave", &params, words, &what), hits, "{what}");
+        }
+    }
+    // On the boss itself nothing is taller; and the simulation finds the cut into the boss where it is warned of.
+    for (y, offset, hits) in [(35.0, 10.0, true), (28.0, 10.0, false), (60.0, 35.0, false)] {
+        let mut s = walled(25.0, &chamfer20());
+        run(&mut s, "sketch.create", json!({"plane": "XY", "offset": offset}));
+        run(&mut s, "sketch.line", json!({"points": [[30, y], [70, y]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let sketch = crate::cmd::manufacture_sketches(&s, "setup-1").unwrap()[0].name.clone();
+        let params = json!({"setup": "setup-1", "tool": 6, "engrave": {"sketch": sketch, "depth": 0.2}});
+        assert_eq!(warned_in(&mut s, "cam.op.engrave", &params, words, "engraved"), hits, "at Y {y}");
+        run(&mut s, "cam.op.engrave", params);
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.25}));
+        assert_eq!(sim["gouge_count"].as_u64() > Some(0), hits, "at Y {y}: {}", sim["gouges"]);
+    }
+}
+
+#[test]
+fn a_drill_that_hits_something_taller_is_warned_of_everywhere_and_refused_nowhere() {
+    let words = "hits what stands taller than the top of its hole";
+    let drill = json!({"type": "drill", "dwell": 0});
+    // A drill of 10, its holder 40 across from 30 above its tip.
+    let mut long = with_shank(10.0);
+    long["kind"] = json!("drill");
+    long["geometry"]["diameter"] = json!(10.0);
+    long["geometry"]["tip_angle"] = json!(118.0_f64.to_radians());
+    long["geometry"]["flute_length"] = json!(28.0);
+    long["holder"] = json!({"stick_out": 30.0, "segments": [{"length": 30.0, "lower_diameter": 40.0, "upper_diameter": 40.0}]});
+    for (what, tool, depth, taller, needs) in [
+        // A spot drilled 1 deep with the 20 mm chamfer mill: `up + 1` from its axis to its side, and 10 at the most.
+        ("a spot", chamfer20(), 1.0, 25.0, 10.0),
+        ("a spot beside something low", chamfer20(), 1.0, 3.0, 4.0),
+        ("a spot with a wide shank", with_shank(26.0), 1.0, 25.0, 13.0),
+        // The holder begins 20 above the top of a hole 10 deep.
+        ("a holder", long.clone(), 10.0, 25.0, 20.0),
+        ("a holder above it", long, 10.0, 19.0, 5.0),
+    ] {
+        for (more, hits) in [(-0.1, true), (0.1, false)] {
+            let mut s = walled(taller, &tool);
+            let away = needs + more;
+            // As a point picked on the base's top, and as one typed in the WCS, which is 1 above the boss's top.
+            for (way, holes) in
+                [("picked", json!({"points": [[50.0, 40.0 - away, 10.0]]})), ("typed", json!({"holes": [[0.0, -away]], "top": -1.0 - taller}))]
+            {
+                let mut params = json!({"depth": depth, "depth_to": "tip", "cycle": drill});
+                params.as_object_mut().unwrap().extend(holes.as_object().unwrap().clone());
+                let params = json!({"setup": "setup-1", "tool": 6, "drill": params});
+                let what = format!("{what}, {way}, {more} from {needs}");
+                assert_eq!(warned_in(&mut s, "cam.op.drill", &params, words, &what), hits, "{what}");
+            }
+            // On top of the boss nothing is taller.
+            let on_top = json!({"setup": "setup-1", "tool": 6, "drill": {"points": [[50.0, 60.0, 10.0 + taller]], "depth": depth, "depth_to": "tip", "cycle": drill}});
+            assert!(!warned_in(&mut s, "cam.op.drill", &on_top, words, "on top"));
+        }
+    }
+    // Of several holes the one with the least room is named, and one hole that hits is enough.
+    let mut s = walled(25.0, &chamfer20());
+    let both = json!({"points": [[50.0, 20.0, 10.0], [50.0, 33.0, 10.0], [50.0, 60.0, 35.0], [50.0, 35.0, 10.0]], "depth": 1.0, "depth_to": "tip", "cycle": drill});
+    let params = json!({"setup": "setup-1", "tool": 6, "drill": both});
+    let warnings = crate::cmd::manufacture_preview(&s, "cam.op.drill", &params).unwrap().warnings;
+    let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(words)).collect();
+    assert!(found.len() == 1 && found[0].text.contains("its axis is 5.000 mm from it"), "{warnings:?}");
+    assert!(warned_in(&mut s, "cam.op.drill", &params, words, "several"));
+}
+
+#[test]
+fn a_drill_that_fits_its_own_counterbore_is_not_warned_of_something_taller() {
+    // A hole of 10 through the block with a counterbore of 22, 6 deep. The drill is 10 all the way up, then one with a
+    // shank of 26 from 28 above its tip, which is past the counterbore's floor and wider than it.
+    for (shank, hits) in [(10.0, false), (26.0, true)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 50, "corner": [0, 0, 0], "body_name": "Block"}));
+        for (diameter, from) in [(10.0, -1.0), (22.0, 44.0)] {
+            let hole = json!({"diameter": diameter, "height": 60, "base": [30, 20, from], "operation": "cut", "targets": ["Block"]});
+            run(&mut s, "solid.cylinder", hole);
+        }
+        let mut tool = with_shank(shank);
+        tool["kind"] = json!("drill");
+        tool["geometry"]["diameter"] = json!(10.0);
+        tool["geometry"]["tip_angle"] = json!(118.0_f64.to_radians());
+        tool["geometry"]["flute_length"] = json!(28.0);
+        tool["holder"]["stick_out"] = json!(90.0);
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        // From the counterbore's floor, 6 below the block's top, 40 deep: the shank goes 12 below that floor.
+        let drill = json!({"holes": [[0, 0]], "top": -7.0, "depth": 40, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "drill": drill});
+        assert_eq!(
+            warned_in(&mut s, "cam.op.drill", &params, "hits what stands taller than the top of its hole", "a counterbore"),
+            hits,
+            "a shank of {shank}"
+        );
+    }
+}
+
 #[test]
 fn the_simulation_lets_a_chamfer_cut_into_the_part_only_at_the_edge_it_breaks() {
     // A chamfer 0.5 wide and 0.5 down, its tip 1 below the edge. All that is cut where it should not be is less deep than
