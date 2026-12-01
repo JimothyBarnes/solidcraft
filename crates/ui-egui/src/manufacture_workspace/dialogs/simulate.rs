@@ -131,6 +131,8 @@ impl SimForm {
                 let (number, time) = (tool.tool.number.to_string(), minutes_seconds(tool.minutes));
                 solidcraft_ui_text::format("manufacture.sim_tool_value", &[("tool", &number), ("operation", operation), ("time", &time)])
             }
+            // At the end: of all of them, or of those that were not left out.
+            None if shown.0.operations.iter().any(|operation| operation.skipped.is_some()) => tr("manufacture.sim_tool_done_but").to_string(),
             None => tr("manufacture.sim_tool_done").to_string(),
         });
         let (mut shown_to, mut play) = (self.along.unwrap_or(length), None);
