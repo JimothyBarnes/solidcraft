@@ -24,7 +24,7 @@ pub struct CamData {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolCreateParams {
-    /// A tool as in a tool library file; its number must be free in the design.
+    /// A tool as in a tool library file. Another tool may have its number: that is noted.
     pub tool: Value,
 }
 
@@ -32,9 +32,9 @@ pub struct CamToolCreateParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolEditParams {
-    /// The number of the tool to replace.
+    /// The number of the tool to replace, or its id where its number is shared.
     pub number: u32,
-    /// The new tool; operations using `number` must still find a tool by that number.
+    /// The new tool, which keeps the old one's id and operations, also with another number.
     pub tool: Value,
 }
 
@@ -42,6 +42,7 @@ pub struct CamToolEditParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CamToolDeleteParams {
+    /// Its number, or its id where its number is shared.
     pub number: u32,
 }
 
@@ -49,8 +50,13 @@ pub struct CamToolDeleteParams {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CamToolWritten {
     pub number: u32,
+    /// What commands call the tool by from now on: its number, or its id where its number is or
+    /// has been shared. None for a tool that was deleted.
+    pub reference: Option<u32>,
     /// How many tools the design has now.
     pub tools: usize,
+    /// What to check, where other tools have its number.
+    pub notes: Vec<String>,
 }
 
 /// List the design's tools.
@@ -66,6 +72,8 @@ pub struct CamToolListParams {
 /// One of the design's tools, as a list shows it; lengths in mm.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 pub struct ToolRow {
+    /// What commands call it by: its number, or its id where its number is or has been shared.
+    pub reference: u32,
     pub number: u32,
     pub name: String,
     /// Its kind as a tool file names it (`flat_end_mill`).
@@ -1095,21 +1103,28 @@ pub struct CamLibraryReadParams {
     pub path: String,
 }
 
-/// How a library tool compares with the design's tool of the same number.
+/// What a library tool is to the design's tools. Its number alone makes it none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CamLibraryToolStatus {
     /// The design has no tool of that number.
     New,
+    /// The design has other tools of that number, of another kind or with another name and
+    /// geometry: importing adds it beside them.
+    Beside,
     /// The design's copy is the same.
     Same,
     /// The design's copy differs: importing with `replace` updates it.
     Differs,
+    /// It could be any of several of the design's tools: importing it is refused.
+    Unclear,
 }
 
 /// One tool of a library.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CamLibraryTool {
+    /// Where it is in the library, from 0: several may have one number.
+    pub place: usize,
     pub number: u32,
     pub name: String,
     pub kind: Value,
@@ -1133,6 +1148,10 @@ pub struct CamLibraryImportParams {
     /// The tool numbers to copy; default all.
     #[serde(default)]
     pub numbers: Option<Vec<u32>>,
+    /// The places in the library of the tools to copy, as `cam.library.read` lists them; default
+    /// all. With `numbers` too, only what both name.
+    #[serde(default)]
+    pub places: Option<Vec<usize>>,
     /// Update design tools that differ from the library's. Default false: a difference is refused.
     #[serde(default)]
     pub replace: bool,
@@ -1144,4 +1163,6 @@ pub struct CamLibraryImported {
     pub added: Vec<u32>,
     pub updated: Vec<u32>,
     pub same: Vec<u32>,
+    /// What to check, where tools that were added or updated share their number.
+    pub notes: Vec<String>,
 }

@@ -128,6 +128,10 @@ pub struct Overrides {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tool {
+    /// Its own id, where its number is or has been shared in its design, which gives it
+    /// ([`crate::ManufactureData::add_tool`]): none in a library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u32>,
     /// The tool number (pocket) on the machine.
     pub number: u32,
     pub name: String,
@@ -415,7 +419,9 @@ pub struct ToolLibrary {
 impl ToolLibrary {
     /// Reads and checks a library: the format, every tool, and that no two share a number.
     pub fn from_json(json: &str) -> Result<ToolLibrary> {
-        let lib: ToolLibrary = serde_json::from_str(json).map_err(|e| Error::BadValue(format!("tool library: {e}")))?;
+        let mut lib: ToolLibrary = serde_json::from_str(json).map_err(|e| Error::BadValue(format!("tool library: {e}")))?;
+        // A tool copied from a design by hand may have its id, which means nothing outside of it.
+        lib.tools.iter_mut().for_each(|t| t.id = None);
         lib.validate()?;
         Ok(lib)
     }
@@ -433,10 +439,11 @@ impl ToolLibrary {
         if self.tools.len() > MAX_TOOLS || self.name.chars().count() > 200 {
             return Err(Error::BadValue(format!("tool library: at most {MAX_TOOLS} tools and a name of at most 200 characters")));
         }
-        for (i, t) in self.tools.iter().enumerate() {
+        // Tools may share a number, and have no id: that is for a design to give.
+        for t in &self.tools {
             t.validate()?;
-            if self.tools.iter().take(i).any(|u| u.number == t.number) {
-                return Err(Error::BadValue(format!("tool library: tool number {} is used twice", t.number)));
+            if t.id.is_some() {
+                return Err(Error::BadValue(format!("tool library: tool {} has an id of a design", t.number)));
             }
         }
         Ok(())

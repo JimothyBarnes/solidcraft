@@ -18,6 +18,7 @@
 mod chamfer;
 mod contour;
 mod cycle;
+mod design_tools;
 mod drill;
 mod engrave;
 mod face;
@@ -52,6 +53,7 @@ pub use contour::{
     DEFAULT_TAB_HEIGHT, DEFAULT_TAB_WIDTH, MAX_CONTOUR_LEVELS, MAX_CONTOUR_OPENINGS, MAX_CONTOUR_PASSES, MAX_TABS, Tabs, WALL_TOOLS,
 };
 pub use cycle::{CycleMotion, DrillCycle, G98Rule, MAX_CYCLE_DISTANCE, MAX_PECKS, MIN_HOLE_DEPTH, MIN_PECK, PeckRetract};
+pub use design_tools::FIRST_TOOL_ID;
 pub use drill::{Between, DepthTo, DrillOp, Drilled, HoleAt, HoleOrder, MAX_HOLES, drilling_warning};
 pub use engrave::{DEFAULT_ENGRAVE_DEPTH, ENGRAVING_TOOLS, EngraveOp, Engraved, MAX_ENGRAVE_PIECES, MIN_ENGRAVE_DEPTH};
 pub use face::{DEFAULT_FACE_CLEAR, DEFAULT_FACE_STEPOVER, FACING_TOOLS, FaceOp, FacePattern, Faced, MAX_FACE_LEVELS, MAX_FACE_PASSES};

@@ -23,6 +23,7 @@ fn close(a: f64, b: f64) -> bool {
 /// 0.05 mm a tooth, plunging at half): 200 000 / (20 π) rev/min, 0.2 mm a revolution.
 fn mill20() -> Tool {
     Tool {
+        id: None,
         number: 4,
         name: "20 mm flat end mill".into(),
         kind: ToolKind::FlatEndMill,

@@ -5,6 +5,7 @@ use crate::toolpath::Coolant;
 /// A 10 mm, 3-flute flat end mill with no cutting data and a speed of its own, 5000 rev/min.
 fn own_speed() -> Tool {
     Tool {
+        id: None,
         number: 1,
         name: "10 mm flat end mill".into(),
         kind: ToolKind::FlatEndMill,

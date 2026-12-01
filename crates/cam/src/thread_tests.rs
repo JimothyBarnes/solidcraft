@@ -20,6 +20,7 @@ fn close(a: f64, b: f64) -> bool {
 /// down at half).
 fn thread_mill() -> Tool {
     Tool {
+        id: None,
         number: 8,
         name: "7 mm thread mill, pitch 1.5".into(),
         kind: ToolKind::ThreadMill,

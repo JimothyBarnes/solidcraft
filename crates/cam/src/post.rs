@@ -440,6 +440,11 @@ pub struct ProgramContext {
     /// in the order they are first taken, and named on the line that changes to it; a tool that
     /// is not here is changed to without a word.
     pub tools: Vec<ProgramTool>,
+    /// Where operations start, as `(index, place)`, in order: from move `index` of the toolpath on,
+    /// the number of the tool at `place` in `tools` means that one. It tells apart tools that share
+    /// a number (decision 0050 of the CAM work). Where it does not, such a number names none
+    /// of them: never the first.
+    pub cuts_with: Vec<(usize, usize)>,
     /// Values for the post's properties, by id; a property not here has its default.
     pub properties: BTreeMap<String, serde_json::Value>,
 }
@@ -454,6 +459,7 @@ impl Default for ProgramContext {
             optional_stop: true,
             comments: Vec::new(),
             tools: Vec::new(),
+            cuts_with: Vec::new(),
             properties: BTreeMap::new(),
         }
     }
@@ -842,8 +848,9 @@ struct Writer<'a> {
     tool_changes: usize,
     /// What is still to be said, by the index of the move it goes before.
     comments: BTreeMap<usize, Vec<&'a str>>,
-    /// The tools the program can name, by number.
-    tools: BTreeMap<u32, &'a ProgramTool>,
+    /// The number of the tool in the spindle, and where in the context's tools the one is that
+    /// the program has named for it.
+    in_spindle: Option<(u32, Option<usize>)>,
     /// Whether the machine's position is known: not at the program start (the machine is
     /// wherever it was) nor after a tool change. Until it is, the next move must be a rapid,
     /// and it writes all three axes.
@@ -874,10 +881,6 @@ impl<'a> Writer<'a> {
         for (index, text) in &ctx.comments {
             comments.entry(*index).or_default().push(text.as_str());
         }
-        let mut tools = BTreeMap::new();
-        for tool in &ctx.tools {
-            tools.entry(tool.number).or_insert(tool);
-        }
         Ok(Self {
             post,
             ctx,
@@ -895,7 +898,7 @@ impl<'a> Writer<'a> {
             pending_offset: None,
             tool_changes: 0,
             comments,
-            tools,
+            in_spindle: None,
             position_known: false,
             cycle: None,
             settings: post.settings(&ctx.properties)?,
@@ -923,6 +926,11 @@ impl<'a> Writer<'a> {
     /// Writes each of `comments`, cleaned already, on a line of its own. The line that moves
     /// next says how it moves, whatever the line before the comments said: an operation read
     /// from its name down starts with a line that is whole.
+    /// Whether an operation starts at move `index`.
+    fn starts(&self, index: usize) -> bool {
+        self.ctx.cuts_with.iter().any(|(start, _)| *start == index)
+    }
+
     fn say(&mut self, comments: &[String]) {
         for comment in comments {
             self.emit(format!("({comment})"));
@@ -932,10 +940,22 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// A tool's name as a comment holds it, cut to `room` characters: `None` for a tool the
-    /// program was told nothing of, and for a name with nothing a comment can hold.
-    fn tool_name(&self, tool: u32, room: usize) -> Option<String> {
-        let name: String = self.comment_text(&self.tools.get(&tool)?.name).chars().take(room).collect();
+    /// Where in the context's tools the one is that tool `number` means at move `index`: the
+    /// operation's own there, or the only one with that number. `None` for a tool the program was
+    /// told nothing of, and where it could be any of several.
+    fn tool_at(&self, index: usize, number: u32) -> Option<usize> {
+        let tools = &self.ctx.tools;
+        let own = self.ctx.cuts_with.iter().rev().find(|(start, _)| *start <= index).map(|(_, place)| *place);
+        own.filter(|place| tools.get(*place).is_some_and(|t| t.number == number)).or_else(|| {
+            let mut all = tools.iter().enumerate().filter(|(_, t)| t.number == number).map(|(place, _)| place);
+            all.next().filter(|_| all.next().is_none())
+        })
+    }
+
+    /// The name of the tool at `place` as a comment holds it, cut to `room` characters: `None` for
+    /// no tool, and for a name with nothing a comment can hold.
+    fn tool_name(&self, place: Option<usize>, room: usize) -> Option<String> {
+        let name: String = self.comment_text(&self.ctx.tools.get(place?)?.name).chars().take(room).collect();
         let name = name.trim_end();
         (!name.is_empty()).then(|| name.to_string())
     }
@@ -943,15 +963,15 @@ impl<'a> Writer<'a> {
     /// A tool's line in the list at the program's start: its number, its name and the diameter
     /// it cuts, in the program's units. A long name gives way: the number and the diameter are
     /// what a wrong tool is caught by.
-    fn tool_line(&self, tool: u32) -> Option<String> {
-        let known = *self.tools.get(&tool)?;
+    fn tool_line(&self, place: usize) -> Option<String> {
+        let known = self.ctx.tools.get(place)?;
         let room = self.post.comments.max_length.saturating_sub(2);
-        let head = format!("T{tool}");
+        let head = format!("T{}", known.number);
         let diameter =
             if known.diameter > 0.0 && known.diameter <= MAX_COORDINATE { format!("DIA {}", self.length(known.diameter).0) } else { String::new() };
         // "T1 NAME - DIA 20.": a space, and " - " where there is a diameter.
         let taken = head.len() + 1 + if diameter.is_empty() { 0 } else { diameter.len() + 3 };
-        let name = self.tool_name(tool, room.saturating_sub(taken)).unwrap_or_default();
+        let name = self.tool_name(Some(place), room.saturating_sub(taken)).unwrap_or_default();
         let line = match (name.is_empty(), diameter.is_empty()) {
             (false, false) => format!("{head} {name} - {diameter}"),
             (false, true) => format!("{head} {name}"),
@@ -992,12 +1012,16 @@ impl<'a> Writer<'a> {
             let c = self.comment_text(text);
             self.emit(format!("({c})"));
         }
-        // The tools the program takes, in the order it first takes them (decision 0029).
-        let mut listed = BTreeSet::new();
-        for m in &toolpath.moves {
-            if let Move::ToolChange { tool } = *m
-                && listed.insert(tool)
-                && let Some(line) = self.tool_line(tool)
+        // The tools the program takes, in the order it first takes them (decision 0029): at its
+        // tool changes, and where an operation goes on with another tool of the same number.
+        let (mut listed, mut number) = (BTreeSet::new(), None);
+        for (index, m) in toolpath.moves.iter().enumerate() {
+            let change = if let Move::ToolChange { tool } = *m { Some(tool) } else { None };
+            number = change.or(number);
+            if (change.is_some() || self.starts(index))
+                && let Some(place) = number.and_then(|number| self.tool_at(index, number))
+                && listed.insert(place)
+                && let Some(line) = self.tool_line(place)
             {
                 self.emit(format!("({line})"));
             }
@@ -1058,7 +1082,7 @@ impl<'a> Writer<'a> {
         let first_after_change = !self.position_known;
         // What is said before this move, as a comment holds it: never in the middle of a
         // canned cycle, so one is ended for it. A text with nothing to say ends nothing.
-        let said: Vec<String> = self
+        let mut said: Vec<String> = self
             .comments
             .remove(&index)
             .unwrap_or_default()
@@ -1066,6 +1090,16 @@ impl<'a> Writer<'a> {
             .map(|text| self.comment_text(text))
             .filter(|text| !text.is_empty())
             .collect();
+        // An operation that goes on with another tool of the number in the spindle has no change
+        // to it to be named at.
+        if !matches!(m, Move::ToolChange { .. })
+            && self.starts(index)
+            && let Some((number, named)) = self.in_spindle
+            && let Some(place) = self.tool_at(index, number).filter(|place| Some(*place) != named)
+        {
+            said.extend(self.tool_line(place));
+            self.in_spindle = Some((number, Some(place)));
+        }
         if !said.is_empty() || !matches!(m, Move::Drill { .. }) {
             self.end_cycle();
         }
@@ -1147,7 +1181,9 @@ impl<'a> Writer<'a> {
                 // A long name is cut: the line is no longer than a comment alone may be.
                 let line = format!("T{tool} M6");
                 let room = self.post.comments.max_length.saturating_sub(line.len() + 3);
-                match self.tool_name(tool, room) {
+                let place = self.tool_at(index, tool);
+                self.in_spindle = Some((tool, place));
+                match self.tool_name(place, room) {
                     Some(name) => self.emit(format!("{line} ({name})")),
                     None => self.emit(line),
                 }

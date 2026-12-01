@@ -13,6 +13,7 @@ fn p(x: f64, y: f64, z: f64) -> Vec3 {
 /// kind has them.
 fn tool(kind: ToolKind, diameter: f64, corner_radius: f64, tip_degrees: f64) -> Tool {
     Tool {
+        id: None,
         number: 1,
         name: "test tool".into(),
         kind,

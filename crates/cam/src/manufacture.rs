@@ -161,7 +161,8 @@ pub struct Operation {
     /// Stable within the design (`op-1`, …): commands and the toolpath cache refer to it.
     pub id: String,
     pub name: String,
-    /// The tool number, one of the design's tools.
+    /// One of the design's tools, by its reference ([`Tool::reference`]): its number, or its id
+    /// where it has one.
     pub tool: u32,
     pub suppressed: bool,
     /// Its heights, where they are not its own (decision 0037 of the CAM work).
@@ -208,12 +209,15 @@ pub struct ManufactureData {
     pub format: u32,
     /// The design's copies of tools (a library may differ: the UI offers to update them).
     pub tools: Vec<Tool>,
+    /// The last id given to a tool, where one was: none is given again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tool_id: Option<u32>,
     pub setups: Vec<Setup>,
 }
 
 impl Default for ManufactureData {
     fn default() -> Self {
-        Self { format: MANUFACTURE_FORMAT, tools: Vec::new(), setups: Vec::new() }
+        Self { format: MANUFACTURE_FORMAT, tools: Vec::new(), last_tool_id: None, setups: Vec::new() }
     }
 }
 
@@ -267,12 +271,7 @@ impl ManufactureData {
         if self.tools.len() > MAX_DESIGN_TOOLS || self.setups.len() > MAX_SETUPS {
             return Err(Error::BadValue(format!("at most {MAX_DESIGN_TOOLS} tools and {MAX_SETUPS} setups")));
         }
-        for (i, t) in self.tools.iter().enumerate() {
-            t.validate()?;
-            if self.tools.iter().take(i).any(|u| u.number == t.number) {
-                return Err(Error::BadValue(format!("tool number {} is used twice in the design", t.number)));
-            }
-        }
+        self.check_tools()?;
         let operations: usize = self.setups.iter().map(|s| s.operations.len()).sum();
         if operations > MAX_OPERATIONS {
             return Err(Error::BadValue(format!("at most {MAX_OPERATIONS} operations")));
@@ -352,7 +351,7 @@ impl ManufactureData {
             if let Some(heights) = &op.heights {
                 heights.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?;
             }
-            let Some(tool) = self.tools.iter().find(|t| t.number == op.tool) else {
+            let Some(tool) = self.tools.iter().find(|t| t.reference() == op.tool) else {
                 return Err(Error::BadValue(format!("{what}: tool {} is not one of the design's tools", op.tool)));
             };
             match &op.operation {

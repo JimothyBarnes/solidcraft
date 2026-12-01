@@ -1326,12 +1326,11 @@ fn refusals_name_the_problem_and_change_nothing() {
     let before = run(&mut s, "cam.data", json!({}));
     let undo = s.undo.len();
     let cases = [
-        ("cam.tool.create", json!({"tool": tool(1)}), "already has a tool 1"),
         ("cam.tool.create", json!({"tool": {"number": 2}}), "tool:"),
         ("cam.tool.delete", json!({"number": 1}), "uses tool 1"),
         ("cam.tool.delete", json!({"number": 9}), "no tool 9"),
-        ("cam.tool.edit", json!({"number": 1, "tool": tool(5)}), "not one of the design's tools"),
-        ("cam.op.manual", json!({"setup": "setup-1", "tool": 9, "toolpath": bracket()}), "not one of the design's tools"),
+        ("cam.tool.edit", json!({"number": 9, "tool": tool(5)}), "no tool 9"),
+        ("cam.op.manual", json!({"setup": "setup-1", "tool": 9, "toolpath": bracket()}), "no tool 9"),
         ("cam.op.manual", json!({"setup": "nope", "tool": 1, "toolpath": bracket()}), "no setup 'nope'"),
         (
             "cam.op.manual",
@@ -2412,6 +2411,221 @@ fn a_thread_mill_at_the_bottom_of_its_hole_is_warned_of_everywhere_and_refused_n
     }
 }
 
+/// A 10 mm chamfer mill and a 6 mm spot drill, both tool 5 and each with a speed and feed of its own, in that order
+/// or the other, and the drill of `drilling()`, tool 3. Their references are 100000 and 100001, as they are made.
+fn two_fives(chamfer_first: bool) -> (Session, u64, u64) {
+    let of = |name: &str, kind: &str, diameter: f64, rpm: f64, feed: f64| {
+        json!({
+            "number": 5, "name": name, "kind": kind,
+            "geometry": {"diameter": diameter, "corner_radius": 0.0, "flute_length": 15.0, "shoulder_length": 0.0, "overall_length": 60.0,
+                         "shank_diameter": diameter, "tip_angle": std::f64::consts::FRAC_PI_2, "tip_diameter": 0.0, "thread_pitch": 0.0},
+            "flutes": 2, "holder": {"stick_out": 30.0, "segments": []}, "length_offset": 5, "diameter_offset": 5, "coolant": "flood",
+            "cutting_data": [], "overrides": {"rpm": rpm, "feed": feed}
+        })
+    };
+    let chamfer = of("Chamfer mill", "chamfer_mill", 10.0, 3000.0, 450.0);
+    let spot = of("Spot drill", "spot_drill", 6.0, 1200.0, 75.0);
+    let mut s = drilling();
+    for tool in if chamfer_first { [&chamfer, &spot] } else { [&spot, &chamfer] } {
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+    }
+    let (first, second) = (100_000, 100_001);
+    if chamfer_first { (s, first, second) } else { (s, second, first) }
+}
+
+#[test]
+fn operations_whose_tools_share_a_number_each_cut_with_their_own() {
+    // The spot drill spots a hole at 1200 rpm and 75 mm/min, and the chamfer mill one at 3000 and 225: straight down a
+    // tool that is no drill goes at half its feed of 450. In both orders of the tools and of the operations, one after the other and with the drill, tool 3, between them.
+    let hole = |tool: u64, x: f64| {
+        let drill = json!({"holes": [[x, 0]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        json!({"setup": "setup-1", "tool": tool, "drill": drill})
+    };
+    let note = "2 tools have the number 5 (";
+    for (chamfer_first, spot_first, between) in (0..8).map(|k| (k & 1 == 0, k & 2 == 0, k & 4 == 0)) {
+        let what = format!("{chamfer_first} {spot_first} {between}");
+        let (mut s, chamfer, spot) = two_fives(chamfer_first);
+        let order = if spot_first {
+            [(spot, "SPOT DRILL", "S1200 M3", "F75."), (chamfer, "CHAMFER MILL", "S3000 M3", "F225.")]
+        } else {
+            [(chamfer, "CHAMFER MILL", "S3000 M3", "F225."), (spot, "SPOT DRILL", "S1200 M3", "F75.")]
+        };
+        let mut ids = Vec::new();
+        for (k, (tool, ..)) in order.iter().enumerate() {
+            let params = hole(*tool, 10.0 * k as f64);
+            // Its form says it as well, before it is made.
+            let preview = crate::cmd::manufacture_preview(&s, "cam.op.drill", &params).unwrap();
+            assert_eq!(
+                preview.warnings.iter().filter(|w| w.about == About::Tool && w.text.starts_with(note)).count(),
+                1,
+                "{what}: {:?}",
+                preview.warnings
+            );
+            ids.push(run(&mut s, "cam.op.drill", params)["id"].clone());
+            if between && k == 0 {
+                run(&mut s, "cam.op.drill", hole(3, 20.0));
+            }
+        }
+        // Each one's numbers are its own tool's.
+        for (id, (tool, _, speed, feed)) in ids.iter().zip(order) {
+            let worked = run(&mut s, "cam.op.toolpath", json!({"id": id}));
+            let said = (format!("S{} M3", worked["numbers"]["rpm"]), format!("F{}.", worked["numbers"]["feed"].as_f64().unwrap()));
+            assert_eq!((said.0.replace(".0", ""), said.1), (speed.to_string(), feed.to_string()), "{what}: {tool}");
+            assert_eq!(worked["notes"].to_string().matches(note).count(), 1, "{what}: {}", worked["notes"]);
+        }
+        // The program: each tool listed and named, the speed and the feed of each with it, and the note once.
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        let text = posted["text"].as_str().unwrap();
+        assert_eq!(posted["notes"].to_string().matches(note).count(), 1, "{what}: {}", posted["notes"]);
+        let (start, first) = text.split_once("T5 M6 (").unwrap();
+        for (name, diameter) in [("CHAMFER MILL", "10."), ("SPOT DRILL", "6.")] {
+            assert_eq!(start.matches(&format!("(T5 {name} - DIA {diameter})")).count(), 1, "{what}: {text}");
+        }
+        assert!(first.starts_with(order[0].1), "{what}: {text}");
+        let second = if between { "T5 M6 (".to_string() + order[1].1 } else { format!("(T5 {} - DIA", order[1].1) };
+        let (one, two) = first.split_once(&second).unwrap_or_else(|| panic!("{what}: no {second}: {text}"));
+        assert_eq!((text.matches("T5 M6").count(), text.matches("T3 M6").count()), if between { (2, 1) } else { (1, 0) }, "{what}: {text}");
+        for (part, own, other) in [(one, order[0], order[1]), (two, order[1], order[0])] {
+            assert!(part.contains(own.2) && part.contains(&format!(" {}", own.3)), "{what}: {} is not in {part}", own.2);
+            assert!(!part.contains(other.2) && !part.contains(&format!(" {}\n", other.3)), "{what}: {} is in {part}", other.2);
+        }
+        // The sheet: each tool's row, each operation with the name of its own, and the note once.
+        let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
+        let html = sheet["html"].as_str().unwrap();
+        assert_eq!((sheet["tools"].as_u64(), sheet["notes"].to_string().matches(note).count()), (Some(2 + u64::from(between)), 1), "{what}");
+        let rows: Vec<&str> = html.lines().filter(|line| line.contains(">5<br>")).collect();
+        let name = |tool: u64| if tool == spot { ">5<br>Spot drill</td>" } else { ">5<br>Chamfer mill</td>" };
+        assert!(rows.len() == 2 && rows[0].contains(name(order[0].0)) && rows[1].contains(name(order[1].0)), "{what}: {rows:?}");
+        // The simulation cuts with each one's own shape: a point of 90 degrees 1 deep takes the same of both, so
+        // neither is left out, and nothing is hit.
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+        assert!(
+            sim["operations"].as_array().unwrap().iter().all(|op| op["skipped"].is_null() && op["removed"].as_f64() > Some(0.0)),
+            "{what}: {sim:#}"
+        );
+        // With one of the operations out of the program there is nothing to say of it.
+        run(&mut s, "cam.op.edit", json!({"id": ids[0], "suppressed": true}));
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+        let text = posted["text"].as_str().unwrap();
+        assert!(!posted["notes"].to_string().contains(note) && !text.contains(order[0].1) && text.contains(order[1].1), "{what}: {text}");
+    }
+}
+
+#[test]
+fn rest_machining_and_the_simulation_go_by_an_operations_own_tool_where_two_share_a_number() {
+    // A flat and a ball end mill 20 across, both tool 4, made in either order.
+    let mut ball = mill20();
+    (ball["kind"], ball["geometry"]["corner_radius"]) = (json!("ball_end_mill"), json!(10.0));
+    for (flat_first, with_flat) in [(true, true), (true, false), (false, true), (false, false)] {
+        let what = format!("flat made first: {flat_first}, cut with the flat one: {with_flat}");
+        let both = |s: &mut Session| {
+            for tool in if flat_first { [mill20(), ball.clone()] } else { [ball.clone(), mill20()] } {
+                run(s, "cam.tool.create", json!({"tool": tool}));
+            }
+            if flat_first == with_flat { 100_000 } else { 100_001 }
+        };
+        // Rest machining with the 10 mm tool 2 after one of them: the ball leaves up to 10 mm, which tool 2 would go
+        // down into, and that is to be said; the flat one leaves nothing.
+        let mut s = plate();
+        boxed(&mut s, [20.0, 20.0, 14.0], [60.0, 40.0, 6.0], "cut");
+        let tool = both(&mut s);
+        let pocket = |tool: u32, more: Value| {
+            let mut pocket = json!({"pockets": [[0, 0]], "rpm": 2000, "feed": 500});
+            pocket.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            json!({"setup": "setup-1", "tool": tool, "pocket": pocket})
+        };
+        run(&mut s, "cam.op.pocket", pocket(tool, json!({})));
+        let words = "takes tool 4 to have cleared its whole width, but its end is not flat: it can leave up to 10.000 mm";
+        let preview = crate::cmd::manufacture_preview(&s, "cam.op.pocket", &pocket(2, json!({"rest": 20}))).unwrap();
+        assert_eq!(preview.warnings.iter().filter(|w| w.text.contains(words)).count(), usize::from(!with_flat), "{what}: {:?}", preview.warnings);
+        assert!(preview.warnings.iter().all(|w| !w.text.contains("no operation before it")), "{what}: {:?}", preview.warnings);
+        let id = run(&mut s, "cam.op.pocket", pocket(2, json!({"rest": 20})))["id"].clone();
+        for notes in notes_everywhere(&mut s, &id) {
+            assert_eq!(notes.matches(words).count(), usize::from(!with_flat), "{what}: {notes}");
+        }
+        // Straight down 10 into the stock: the flat one takes a cylinder, and the ball half a ball. (The cells within
+        // 0.75 of one from the tool's edge keep the part: of 0.5 that is 7% of the cylinder, and of 0.1 1.4%.)
+        let mut s = drilling();
+        let tool = both(&mut s);
+        let drill = json!({"holes": [[0, 0]], "depth": 9, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 2000, "feed": 100});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "drill": drill}));
+        let removed = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.1}))["operations"][0]["removed"].as_f64().unwrap();
+        let expected = std::f64::consts::PI * if with_flat { 1000.0 } else { 2000.0 / 3.0 };
+        assert!((removed - expected).abs() < 0.03 * expected, "{what}: {removed}, by hand {expected}");
+    }
+}
+
+#[test]
+fn a_shared_number_names_no_tool_to_any_command_and_operations_follow_theirs() {
+    let (mut s, chamfer, spot) = two_fives(true);
+    let drill = json!({"holes": [[0, 0]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+    let id = run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": spot, "drill": drill}))["id"].clone();
+    let before = run(&mut s, "cam.data", json!({}));
+    let tool = before["data"]["tools"][1].clone();
+    // Every command that takes a tool, and every form's preview: with the number of both it is refused with their ids,
+    // as it is from a form that was open before the number was shared, and nothing is changed.
+    let refusal = "2 tools have the number 5: give the id of the one that is meant, 100000 for 'Chamfer mill', 100001 for 'Spot drill'";
+    let on = |key: &str, value: Value| json!({"setup": "setup-1", "tool": 5, key: value});
+    for (command, params) in [
+        ("cam.tool.edit", json!({"number": 5, "tool": tool})),
+        ("cam.tool.delete", json!({"number": 5})),
+        ("cam.op.manual", on("toolpath", bracket())),
+        ("cam.op.drill", on("drill", drill.clone())),
+        ("cam.op.face", on("face", json!({}))),
+        ("cam.op.contour", on("contour", json!({}))),
+        ("cam.op.bore", on("contour", json!({}))),
+        ("cam.op.pocket", on("pocket", json!({"pockets": [[0, 0]]}))),
+        ("cam.op.chamfer", on("chamfer", json!({}))),
+        ("cam.op.slot", on("slot", json!({"slots": [[0, 0]]}))),
+        ("cam.op.engrave", on("engrave", json!({"sketch": "Sketch 1", "depth": 0.2}))),
+        ("cam.op.thread", on("thread", json!({"holes": [[0, 0]], "diameter": 10, "depth": 5, "pitch": 1}))),
+        ("cam.op.edit", json!({"id": id, "tool": 5})),
+    ] {
+        let why = refused(&mut s, command, params.clone());
+        assert!(why.contains(refusal), "{command}: {why}");
+        assert_eq!(run(&mut s, "cam.data", json!({})), before, "{command}");
+        if !command.starts_with("cam.tool") && !["cam.op.manual", "cam.op.edit"].contains(&command) {
+            let why = crate::cmd::manufacture_preview(&s, command, &params).err().unwrap_or_default();
+            assert!(why.contains(refusal), "{command}'s preview: {why}");
+        }
+    }
+    assert!(crate::cmd::manufacture_rims(&s, &on("chamfer", json!({}))).is_err_and(|why| why.contains(refusal)));
+    // The lists have both, each with what calls it and with its own operations.
+    let rows = run(&mut s, "cam.tool.list", json!({"search": "t5"}));
+    let of = |row: &Value| (row["reference"].as_u64(), row["name"].as_str().unwrap().to_string(), row["operations"].as_u64());
+    let listed: Vec<_> = rows["tools"].as_array().unwrap().iter().map(of).collect();
+    assert_eq!(listed, [(Some(chamfer), "Chamfer mill".into(), Some(0)), (Some(spot), "Spot drill".into(), Some(1))]);
+    let offered: Vec<_> = crate::cmd::manufacture_tools(&s.doc, "drill").into_iter().map(|t| (t.reference, t.number)).collect();
+    assert_eq!(offered, [(3, 3), (100_000, 5), (100_001, 5)]);
+    // The operation goes over to the other one by its id. Then that one gets the number of the drill, tool 3, and
+    // keeps its id and the operation; the drill gets an id, and the spot drill is found by its number again.
+    let has = |s: &mut Session| run(s, "cam.data", json!({}))["data"]["setups"][0]["operations"][0]["tool"].as_u64();
+    run(&mut s, "cam.op.edit", json!({"id": id, "tool": chamfer}));
+    assert_eq!(has(&mut s), Some(chamfer));
+    let mut moved = before["data"]["tools"][1].clone();
+    moved["number"] = json!(3);
+    let done = run(&mut s, "cam.tool.edit", json!({"number": chamfer, "tool": moved}));
+    assert_eq!((done["number"].as_u64(), done["reference"].as_u64(), has(&mut s)), (Some(3), Some(chamfer), Some(chamfer)));
+    assert!(done["notes"][0].as_str().unwrap().starts_with("2 tools have the number 3 ("), "{done}");
+    run(&mut s, "cam.op.edit", json!({"id": id, "tool": 5}));
+    assert_eq!(has(&mut s), Some(spot));
+    assert!(refused(&mut s, "cam.op.edit", json!({"id": id, "tool": 3})).contains("2 tools have the number 3"));
+    // One undo puts back a number, the ids it took and the operations together.
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    s.execute("edit.undo", &json!({})).unwrap();
+    assert_eq!(run(&mut s, "cam.data", json!({})), before);
+    // A tool in use keeps its operation with a number that no other has, with no id, and can't be deleted by either.
+    let mut s = drilling();
+    run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 3, "drill": drill}));
+    let mut renumbered = drill10();
+    renumbered["number"] = json!(8);
+    let done = run(&mut s, "cam.tool.edit", json!({"number": 3, "tool": renumbered}));
+    assert_eq!((done["reference"].as_u64(), has(&mut s), done["notes"].as_array().unwrap().len()), (Some(8), Some(8), 0));
+    assert!(refused(&mut s, "cam.tool.delete", json!({"number": 8})).contains("uses tool 8"));
+    assert!(!run(&mut s, "cam.data", json!({}))["data"].to_string().contains("\"id\":100"));
+}
+
 /// A 10 mm chamfer mill, 90 degrees at its point, as tool 6, with data for aluminium.
 fn chamfer10() -> Value {
     json!({
@@ -3268,7 +3482,7 @@ fn the_designs_tools_are_listed_by_number_and_searched_by_words() {
     assert_eq!((numbers(&all), all["of"].as_u64()), (vec![2, 3, 4], Some(3)));
     assert_eq!(
         all["tools"][2],
-        json!({"number": 4, "name": "20 mm flat end mill", "kind": "flat_end_mill", "diameter": 20.0, "flutes": 4, "flute_length": 30.0,
+        json!({"reference": 4, "number": 4, "name": "20 mm flat end mill", "kind": "flat_end_mill", "diameter": 20.0, "flutes": 4, "flute_length": 30.0,
                "overall_length": 100.0, "stick_out": 50.0, "operations": 1})
     );
     assert_eq!((all["tools"][0]["operations"].as_u64(), all["tools"][1]["kind"].as_str()), (Some(0), Some("drill")));

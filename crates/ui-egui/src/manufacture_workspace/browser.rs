@@ -122,7 +122,10 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         if open {
             for (place, op) in setup.operations.iter().enumerate() {
                 let key = format!("manufacture:browser:op:{}", op.id);
-                let label = format!("{} (T{})", op.name, op.tool);
+                // Its tool's number, and its name where that is not enough to say which it is.
+                let tool = data.tool(op.tool).ok();
+                let which = tool.filter(|tool| data.sharing(tool).next().is_some()).map(|tool| format!(" {}", tool.name)).unwrap_or_default();
+                let label = format!("{} (T{}{which})", op.name, tool.map_or(op.tool, |tool| tool.number));
                 let entries = || operation_menu(&op.id, op.suppressed, place, setup.operations.len(), &duplicate);
                 // An operation left out of the program is listed faintly.
                 let eye = drawn.contains(&op.id.as_str()).then(|| super::toolpath_visible(app, &op.id));
@@ -145,11 +148,11 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         let tools = Row { icon: "library", label: &label, name: true, ..Row::default() };
         if branch(app, rows, "manufacture:browser:tools", tools, false, NodeMenu::None).0 {
             for tool in &data.tools {
-                let key = format!("manufacture:browser:tool:{}", tool.number);
+                let key = format!("manufacture:browser:tool:{}", tool.reference());
                 let label = format!("T{} {}", tool.number, tool.name);
-                let entries = || menu("cam.tool.delete", json!({"number": tool.number}));
+                let entries = || menu("cam.tool.delete", json!({"number": tool.reference()}));
                 let out = row(rows, &key, Row { depth: 1, icon: "cam_tool", label: &label, name: true, ..Row::default() }, NodeMenu::Items(&entries));
-                asked(out.events, || Target::Tool(tool.number), &mut asks);
+                asked(out.events, || Target::Tool(tool.reference()), &mut asks);
             }
         }
     }

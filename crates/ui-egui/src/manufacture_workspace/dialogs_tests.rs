@@ -341,16 +341,18 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     let made = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
     assert_eq!((made["numbers"]["rpm"].as_f64(), made["numbers"]["feed"].as_f64()), (Some(5000.0), Some(1200.0)));
 
-    // A tool number that is taken: the command's refusal stays in the form until the number is free.
+    // A tool number that is taken is warned of as it is typed, and no longer when it is another one.
     ribbon(&mut h, "cam.tool.create");
     assert_eq!(tool_form(&mut h).number, 2, "the first free number");
+    let taken = |h: &Harness| solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 1, None).unwrap();
     tool_form(&mut h).number = 1;
-    press(&mut h, "Create");
-    assert_eq!(open(&h), "tool");
-    let why = tool_form(&mut h).error.clone().unwrap_or_default();
-    assert!(why.contains("the design already has a tool 1"), "{why:?}");
-    assert!(h.widget(&why).is_some());
+    h.frames(3);
+    let note = taken(&h);
+    assert!(note.starts_with("The number 1 is also the number of '") && note.contains("calls H1 for all of them"), "{note}");
+    assert!(h.widget(&note).is_some());
     tool_form(&mut h).number = 7;
+    h.frames(3);
+    assert!(h.widget(&note).is_none());
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["tools"].as_array().map(Vec::len)), ("none", Some(2)));
 }
@@ -588,6 +590,8 @@ fn a_tool_has_one_set_of_numbers_that_every_operation_starts_from() {
 #[test]
 fn of_tools_as_wide_a_form_starts_with_a_drill_then_one_with_a_feed_then_the_first() {
     let tool = |diameter: f64, drills: bool, fed: bool| ToolChoice {
+        reference: 1,
+        kind: String::new(),
         number: 1,
         name: String::new(),
         diameter,
@@ -1622,8 +1626,8 @@ fn tools_go_out_to_a_library_file_and_back_in() {
     import_form(&mut h).path = path.clone();
     h.frames(3);
     let form = import_form(&mut h);
-    assert_eq!((form.library().map(|l| l.tools.len()), form.picked.iter().copied().collect::<Vec<_>>()), (Some(2), vec![1, 2]));
-    assert_eq!(form.params(), json!({"path": path, "numbers": [1, 2], "replace": false}));
+    assert_eq!((form.library().map(|l| l.tools.len()), form.picked.iter().copied().collect::<Vec<_>>()), (Some(2), vec![0, 1]));
+    assert_eq!(form.params(), json!({"path": path, "places": [0, 1], "replace": false}));
     assert!(h.widget("T1 10 mm Flat end mill, Ø10.00 mm: new").is_some() && h.widget("T2 6 mm Drill, Ø6.00 mm: new").is_some());
     press(&mut h, "Import");
     assert_eq!((open(&h), data(&mut h)["tools"].as_array().map(Vec::len)), ("none", Some(2)));
@@ -1647,10 +1651,10 @@ fn tools_go_out_to_a_library_file_and_back_in() {
     import_form(&mut h).path = path.clone();
     h.frames(3);
     let form = import_form(&mut h);
-    assert_eq!(form.params(), json!({"path": path, "numbers": [], "replace": false}));
+    assert_eq!(form.params(), json!({"path": path, "places": [], "replace": false}));
     assert!(h.widget(&format!("T2 6 mm Drill, Ø6.00 mm: {}", tr("manufacture.library_differs"))).is_some());
-    import_form(&mut h).picked.insert(2);
-    assert_eq!(import_form(&mut h).params(), json!({"path": path, "numbers": [2], "replace": true}));
+    import_form(&mut h).picked.insert(1);
+    assert_eq!(import_form(&mut h).params(), json!({"path": path, "places": [1], "replace": true}));
     press(&mut h, "Import");
     assert_eq!((open(&h), data(&mut h)["tools"][1]["flutes"].as_u64()), ("none", Some(2)));
     assert_eq!(status(&h), Some((solidcraft_ui_text::format("manufacture.library_imported", &[("added", "0"), ("updated", "1")]), false)));
@@ -3518,7 +3522,7 @@ fn the_tool_library_lists_searches_sorts_and_changes_the_designs_tools() {
     assert_eq!(open(&h), "import");
     import_form(&mut h).path = file.to_string_lossy().to_string();
     h.frames(3);
-    assert_eq!(import_form(&mut h).picked.iter().copied().collect::<Vec<_>>(), vec![2]);
+    assert_eq!(import_form(&mut h).picked.iter().copied().collect::<Vec<_>>(), vec![1]);
     press(&mut h, "Import");
     assert_eq!((open(&h), listed(&h)), ("library", vec![1, 2, 3]), "{:?}", h.app.status);
     click(&mut h, "manufacture:library:import");
@@ -6264,4 +6268,312 @@ fn post_process_without_a_post_folder_offers_the_posts_built_in() {
     press(&mut h, tr("manufacture.post_add"));
     assert!(!h.app.file_picker_busy() && open(&h) == "post");
     press(&mut h, "Cancel");
+}
+
+/// The tool that the form gives its command.
+fn tool_sent(dialog: &Dialog) -> Option<u64> {
+    let params = match dialog {
+        Dialog::Face(form) => form.params(),
+        Dialog::Contour(form) => form.params(),
+        Dialog::Pocket(form) => form.params(),
+        Dialog::Chamfer(form) => form.params(),
+        Dialog::Drill(form) => form.params(),
+        Dialog::Bore(form) => form.params(),
+        Dialog::Slot(form) => form.params(),
+        Dialog::Engrave(form) => form.params(),
+        Dialog::Thread(form) => form.params(),
+        _ => Value::Null,
+    };
+    params["tool"].as_u64()
+}
+
+/// Picks the tool at `place` in the form's list.
+fn pick_tool(dialog: &mut Dialog, place: usize) {
+    match dialog {
+        Dialog::Face(form) => form.tool = place,
+        Dialog::Contour(form) => form.tool = place,
+        Dialog::Pocket(form) => form.tool = place,
+        Dialog::Chamfer(form) => form.tool = place,
+        Dialog::Drill(form) => form.tool = place,
+        Dialog::Bore(form) => form.tool = place,
+        Dialog::Slot(form) => form.tool = place,
+        Dialog::Engrave(form) => form.tool = place,
+        Dialog::Thread(form) => form.tool = place,
+        _ => panic!("no form with a tool"),
+    }
+}
+
+/// Adds a chamfer mill, which every operation takes, with `number`, and gives what it is called by.
+fn add_numbered(h: &mut Harness, number: u32, name: &str, diameter: f64) -> u64 {
+    let mut form = ToolForm::new(&h.app);
+    form.kind = KINDS.iter().position(|kind| kind.0 == "chamfer_mill").unwrap();
+    (form.number, form.name, form.diameter) = (number, name.into(), diameter);
+    (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
+    let tool = form.params("mm")["tool"].clone();
+    h.app.run("cam.tool.create", json!({"tool": tool})).unwrap()["reference"].as_u64().unwrap()
+}
+
+#[test]
+fn every_form_takes_and_keeps_the_very_tool_where_two_share_a_number() {
+    // Tool 1, the first in every list, and two more that are both tool 5, in either order.
+    for names in [["Spotting", "Breaking"], ["Breaking", "Spotting"]] {
+        let mut h = harness();
+        block(&mut h);
+        h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+        add_numbered(&mut h, 1, "Neither", 8.0);
+        for name in names {
+            add_numbered(&mut h, 5, name, 6.0);
+        }
+        let fives: Vec<(String, u64)> = data(&mut h)["tools"].as_array().unwrap()[1..]
+            .iter()
+            .map(|t| (t["name"].as_str().unwrap().to_string(), t["id"].as_u64().unwrap()))
+            .collect();
+        // A new operation has the tool picked in its form's list, and the one just made with New tool.
+        let forms: [fn(&SolveApp) -> Dialog; 9] = [
+            |app| Dialog::Face(FaceForm::new(app)),
+            |app| Dialog::Contour(ContourForm::new(app)),
+            |app| Dialog::Pocket(PocketForm::new(app)),
+            |app| Dialog::Chamfer(ChamferForm::new(app)),
+            |app| Dialog::Drill(DrillForm::new(app)),
+            |app| Dialog::Bore(BoreForm::new(app)),
+            |app| Dialog::Slot(SlotForm::new(app)),
+            |app| Dialog::Engrave(EngraveForm::new(app)),
+            |app| Dialog::Thread(ThreadForm::new(app)),
+        ];
+        let mut wrong = Vec::new();
+        for (k, form) in forms.iter().enumerate() {
+            for (place, (name, called)) in fives.iter().enumerate() {
+                let mut dialog = form(&h.app);
+                pick_tool(&mut dialog, place + 1);
+                if tool_sent(&dialog) != Some(*called) {
+                    wrong.push(format!("form {k}: {name} picked, and {:?} sent for {called}", tool_sent(&dialog)));
+                }
+                let mut dialog = form(&h.app);
+                dialog.tool_made(&h.app, *called as u32);
+                if tool_sent(&dialog) != Some(*called) {
+                    wrong.push(format!("form {k}: {name} made, and {:?} sent for {called}", tool_sent(&dialog)));
+                }
+            }
+        }
+        // A saved operation's form has its tool, and gives it back.
+        for (command, key, what) in [
+            ("cam.op.face", "face", json!({})),
+            ("cam.op.contour", "contour", json!({})),
+            ("cam.op.bore", "contour", json!({"openings": [[0, 0]]})),
+            ("cam.op.pocket", "pocket", json!({"pockets": [[0, 0]]})),
+            ("cam.op.chamfer", "chamfer", json!({})),
+            ("cam.op.drill", "drill", json!({"holes": [[0, 0]], "depth": 1, "cycle": {"type": "drill", "dwell": 0}})),
+            ("cam.op.slot", "slot", json!({"slots": [[0, 0]]})),
+            ("cam.op.engrave", "engrave", json!({"sketch": "Sketch1", "depth": 0.2})),
+            ("cam.op.thread", "thread", json!({"holes": [[0, 0]], "diameter": 10, "depth": 5, "pitch": 1})),
+        ] {
+            for (name, called) in &fives {
+                let made = h.app.run(command, json!({"setup": "setup-1", "tool": called, key: what})).unwrap();
+                let id = made["id"].as_str().unwrap().to_string();
+                edit(&mut h.app, &Target::Operation(id.clone()));
+                let sent = h.app.manufacture_workspace.dialog.take().as_ref().and_then(tool_sent);
+                if sent != Some(*called) {
+                    wrong.push(format!("{command} with {name}: its form has {sent:?} for {called} ({:?})", h.app.status));
+                }
+                h.app.run("cam.op.delete", json!({"id": id})).unwrap();
+            }
+        }
+        assert!(wrong.is_empty(), "{names:?}:\n{}", wrong.join("\n"));
+    }
+}
+
+#[test]
+fn a_form_opens_with_its_operations_own_tool_or_not_at_all() {
+    let mut h = harness();
+    faced(&mut h);
+    let tools = manufacture_tools(&h.app.session.doc, "face");
+    assert_eq!((kept_tool(&tools, 1), kept_tool(&[], 1).is_err()), (Ok(0), true));
+    for reference in [0, 2, 100_000] {
+        assert!(kept_tool(&tools, reference).unwrap_err().contains(&format!("tool {reference} is not in the list")));
+    }
+    // Lists tell tools apart as far as it takes: by the name, then by the kind, then by which of those alike it is.
+    let tool = |name: &str, kind: &str| ToolChoice { name: name.into(), kind: kind.into(), ..tools[0].clone() };
+    let labels = tool_labels(&[tool("A", "drill"), tool("B", "drill"), tool("B", "tap"), tool("C", "drill"), tool("C", "drill"), tool("B", "x_y")]);
+    let (drill, tap) = (library::LibraryForm::kind_label("drill"), library::LibraryForm::kind_label("tap"));
+    let expected =
+        ["T1 A", &format!("T1 B ({drill})"), &format!("T1 B ({tap})"), &format!("T1 C ({drill}) (1)"), &format!("T1 C ({drill}) (2)"), "T1 B (x y)"];
+    assert_eq!(labels, expected);
+}
+
+#[test]
+fn add_tool_the_browser_and_the_library_go_by_the_very_tool_where_two_share_a_number() {
+    let mut h = harness();
+    block(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let spotting = add_numbered(&mut h, 5, "Spotting", 6.0);
+    assert_eq!(spotting, 5, "alone with its number it is called by that");
+    let drill = json!({"holes": [[0, 0]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 2000, "feed": 100});
+    h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 5, "drill": drill})).unwrap();
+    h.frames(3);
+    let its = |h: &mut Harness| {
+        let data = data(h);
+        let called = &data["setups"][0]["operations"][0]["tool"];
+        let tools = data["tools"].as_array().unwrap();
+        let own = tools.iter().find(|t| t.get("id").unwrap_or(&t["number"]) == called).unwrap();
+        (own["name"].as_str().unwrap().to_string(), tools.len())
+    };
+    // From Drill's form, New tool makes another tool 5, which is warned of and made: it is the form's, and no other.
+    panel_or_ribbon_drill(&mut h);
+    form_tab(&mut h, "tool");
+    press(&mut h, tr("manufacture.new_tool"));
+    assert_eq!(open(&h), "tool");
+    let form = tool_form(&mut h);
+    form.kind = KINDS.iter().position(|kind| kind.0 == "spot_drill").unwrap();
+    (form.number, form.name) = (5, "Breaking".into());
+    h.frames(3);
+    assert!(h.widget(&solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, None).unwrap()).is_some());
+    press(&mut h, "Create");
+    assert_eq!((open(&h), its(&mut h)), ("drill", ("Spotting".to_string(), 2)));
+    let ids: Vec<u64> = data(&mut h)["tools"].as_array().unwrap().iter().map(|t| t["id"].as_u64().unwrap()).collect();
+    let (spotting, breaking) = (ids[0], ids[1]);
+    assert_eq!(drill_form(&mut h).params()["tool"].as_u64(), Some(breaking));
+    press(&mut h, "Cancel");
+    // The browser says which tool 5 the operation has. Its form, changed and accepted, keeps it.
+    assert!(h.step(&json!({"click": {"browser": "Drill 1 (T5 Spotting)"}})).is_ok());
+    for depth in [2.0, 3.0] {
+        row_menu(&mut h, "Drill 1 (T5 Spotting)", "manufacture.edit");
+        assert_eq!((open(&h), drill_form(&mut h).params()["tool"].as_u64()), ("drill", Some(spotting)));
+        assert!(h.widget("T5 Spotting").is_some() || on_any_tab(&mut h, "T5 Spotting"));
+        (drill_form(&mut h).depth, drill_form(&mut h).typed_depth) = (depth, true);
+        h.frames(3);
+        press(&mut h, "OK");
+        assert_eq!((open(&h), its(&mut h).0.as_str()), ("none", "Spotting"), "{:?}", h.app.status);
+        assert_eq!(data(&mut h)["setups"][0]["operations"][0]["operation"]["drill"]["depth"].as_f64(), Some(depth));
+    }
+    // The browser's rows: each one's own form, and its own Delete.
+    h.step(&json!({"click": {"chevron": "Tools"}})).unwrap();
+    h.frames(3);
+    row_menu(&mut h, "T5 Breaking", "manufacture.edit");
+    let shown = (tool_form(&mut h).name.clone(), tool_form(&mut h).number);
+    assert_eq!((open(&h), shown), ("tool", ("Breaking".to_string(), 5)));
+    // (Its form warns of the other one, and not of itself.)
+    let note = solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, Some(breaking as u32)).unwrap();
+    assert!(note.contains("'Spotting'") && !note.contains("'Breaking'") && h.widget(&note).is_some(), "{note}");
+    tool_form(&mut h).name = "Countersink".into();
+    press(&mut h, "OK");
+    let names = |h: &mut Harness| data(h)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((open(&h), names(&mut h)), ("none", vec!["Spotting".to_string(), "Countersink".to_string()]), "{:?}", h.app.status);
+    row_menu(&mut h, "T5 Spotting", "cam.tool.delete");
+    assert!(names(&mut h).len() == 2 && h.app.status.as_ref().is_some_and(|s| s.2 && s.0.contains("uses tool")), "{:?}", h.app.status);
+    // One that no operation has is deleted, and it alone, though it is neither the first nor the last of its number.
+    let spare = add_numbered(&mut h, 5, "Spare", 7.0);
+    add_numbered(&mut h, 5, "Other", 8.0);
+    h.frames(3);
+    row_menu(&mut h, "T5 Spare", "cam.tool.delete");
+    assert_eq!(names(&mut h), ["Spotting", "Countersink", "Other"], "{:?}", h.app.status);
+    assert!(data(&mut h)["tools"].as_array().unwrap().iter().all(|t| t["id"].as_u64() != Some(spare)));
+    row_menu(&mut h, "T5 Other", "cam.tool.delete");
+    assert_eq!(names(&mut h), ["Spotting", "Countersink"], "{:?}", h.app.status);
+    // The library: each picked and changed by itself, with what its number means, and the other one left alone.
+    ribbon(&mut h, "cam.tool.list");
+    for (called, name) in [(spotting, "Spotting"), (breaking, "Countersink")] {
+        click(&mut h, &format!("manufacture:library:tool:{called}"));
+        let note = solidcraft_engine::cmd::manufacture_number_note(&h.app.session.doc, 5, Some(called as u32)).unwrap();
+        assert!(library_form(&mut h).picked == Some(called as u32) && h.widget(&note).is_some(), "{name}: {note}");
+        click(&mut h, "manufacture:library:edit");
+        assert_eq!((open(&h), tool_form(&mut h).name.as_str()), ("tool", name));
+        tool_form(&mut h).flutes = 4;
+        press(&mut h, "OK");
+        assert_eq!(open(&h), "library");
+    }
+    click(&mut h, &format!("manufacture:library:tool:{breaking}"));
+    click(&mut h, "manufacture:library:delete");
+    assert_eq!((names(&mut h), its(&mut h).0.as_str()), (vec!["Spotting".to_string()], "Spotting"), "{:?}", library_form(&mut h).error);
+    press(&mut h, "Close");
+    // Alone with its number again it is said by that.
+    assert!(h.step(&json!({"click": {"browser": "Drill 1 (T5)"}})).is_ok());
+}
+
+/// Opens Drill's form as a new operation.
+fn panel_or_ribbon_drill(h: &mut Harness) {
+    ribbon(h, "cam.op.drill");
+    assert_eq!(open(h), "drill");
+}
+
+#[test]
+fn import_tools_ticks_each_tool_by_itself_where_two_share_a_number() {
+    let mut h = harness();
+    // A file with two tools 5, and a design with another one: neither is taken for it.
+    add_numbered(&mut h, 5, "Spotting", 6.0);
+    add_numbered(&mut h, 5, "Breaking", 10.0);
+    let file = h.dir.join("fives.json").to_string_lossy().to_string();
+    h.app.run("cam.library.export", json!({"path": file})).unwrap();
+    let mut h = harness();
+    add_numbered(&mut h, 5, "Mine", 8.0);
+    h.app.start("cam.library.import");
+    h.frames(3);
+    import_form(&mut h).path = file.clone();
+    h.frames(3);
+    let line = |name: &str, diameter: &str| format!("T5 {name}, Ø{diameter} mm: {}", tr("manufacture.library_beside"));
+    assert!(h.widget(&line("Spotting", "6.00")).is_some() && h.widget(&line("Breaking", "10.00")).is_some());
+    assert_eq!(import_form(&mut h).params(), json!({"path": file, "places": [], "replace": false}), "none is added unasked");
+    // The second one alone is ticked, and is the one that comes in.
+    press(&mut h, &line("Breaking", "10.00"));
+    assert_eq!(import_form(&mut h).params(), json!({"path": file, "places": [1], "replace": false}));
+    press(&mut h, "Import");
+    let names = |h: &mut Harness| data(h)["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((open(&h), names(&mut h)), ("none", vec!["Mine".to_string(), "Breaking".to_string()]), "{:?}", h.app.status);
+    assert!(h.app.status.as_ref().is_some_and(|s| !s.2 && s.0.contains("2 tools have the number 5 (")), "{:?}", h.app.status);
+    // One that could be either of two is said to be, and can't be ticked.
+    let twins = ["8.5", "9.5"].map(|diameter| add_numbered(&mut h, 6, "Twin", diameter.parse().unwrap()));
+    assert_ne!(twins[0], twins[1]);
+    let mut other = data(&mut h)["tools"][2].clone();
+    other.as_object_mut().unwrap().remove("id");
+    (other["geometry"]["diameter"], other["geometry"]["shank_diameter"]) = (json!(7.5), json!(7.5));
+    std::fs::write(&file, json!({"format": 1, "name": "Twins", "tools": [other]}).to_string()).unwrap();
+    h.app.start("cam.library.import");
+    h.frames(3);
+    import_form(&mut h).path = file.clone();
+    h.frames(3);
+    let line = format!("T6 Twin, Ø7.50 mm: {}", tr("manufacture.library_unclear"));
+    assert!(h.widget(&line).is_some(), "{:?}", import_form(&mut h).library().map(|l| format!("{:?}", l.tools)));
+    import_form(&mut h).picked.insert(0);
+    assert_eq!(import_form(&mut h).params()["places"], json!([]), "not even when it is asked for");
+}
+
+#[test]
+fn what_is_typed_or_shown_for_one_tool_is_not_anothers_of_its_number() {
+    // Two taps of 6 mm, both tool 5: of 1 mm and of 0.75 mm. A pitch typed for one of them is not the other's, which
+    // starts with its own, whichever comes first, and it is not there again when its tool is picked again.
+    let mut h = harness();
+    holed(&mut h);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    for (name, pitch) in [("Coarse", 1.0), ("Fine", 0.75)] {
+        let mut form = ToolForm::new(&h.app);
+        form.kind = KINDS.iter().position(|kind| kind.0 == "tap").unwrap();
+        (form.number, form.name, form.diameter, form.pitch) = (5, name.into(), 6.0, pitch);
+        (form.flutes, form.tip_angle) = (form.usual_flutes(), form.usual_tip_angle());
+        assert!(form.accept(&mut h.app).is_none(), "{:?}", h.app.status);
+    }
+    ribbon(&mut h, "cam.op.drill");
+    let pick = |h: &mut Harness, place: usize| {
+        let form = drill_form(h);
+        (form.tool, form.picked_tool) = (place, true);
+        h.frames(3);
+        let form = drill_form(h);
+        (form.pitch, form.typed_pitch, form.params()["drill"]["cycle"]["pitch"].as_f64())
+    };
+    assert_eq!(pick(&mut h, 0), (1.0, false, Some(1.0)));
+    for (from, to, own) in [(0, 1, 0.75), (1, 0, 1.0)] {
+        pick(&mut h, from);
+        (drill_form(&mut h).pitch, drill_form(&mut h).typed_pitch) = (1.25, true);
+        h.frames(3);
+        assert_eq!(pick(&mut h, from), (1.25, true, Some(1.25)), "typed for {from}");
+        assert_eq!(pick(&mut h, to), (own, false, Some(own)), "from {from} to {to}");
+    }
+    // A speed and a feed that were worked out for one are not shown for the other.
+    let mut tools = manufacture_tools(&h.app.session.doc, "drill");
+    tools.iter_mut().for_each(|tool| (tool.fed, tool.rpm) = (true, None));
+    let called: Vec<Option<u64>> = tools.iter().map(|tool| Some(u64::from(tool.reference))).collect();
+    assert!(tools.len() == 2 && tools[0].number == tools[1].number && called[0] != called[1], "{tools:?}");
+    for (place, last, shown) in [(0, 0, true), (0, 1, false), (1, 0, false), (1, 1, true)] {
+        let expected = if shown { (900.0, 450.0) } else { (0.0, 0.0) };
+        assert_eq!(unworked(&tools, place, called[last], (false, false), (900.0, 450.0)), expected, "{place} after {last}");
+    }
+    assert_eq!(unworked(&tools, 0, Some(5), (false, false), (900.0, 450.0)), (0.0, 0.0), "their number is neither's");
 }

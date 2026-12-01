@@ -831,6 +831,80 @@ fn a_program_lists_its_tools_and_names_its_operations_and_its_tool_changes() {
 }
 
 #[test]
+fn a_program_names_each_operations_own_tool_where_tools_share_a_number() {
+    // A chamfer mill and a spot drill, both tool 5, and an end mill, tool 2. An operation for each, as the engine puts
+    // a setup's together: with a change to its tool, and no change left to the tool that is in the spindle.
+    let tools = vec![
+        ProgramTool { number: 5, name: "Chamfer mill".into(), diameter: 12.0 },
+        ProgramTool { number: 5, name: "Spot drill".into(), diameter: 6.0 },
+        ProgramTool { number: 2, name: "End mill".into(), diameter: 10.0 },
+    ];
+    let program = |order: &[usize]| {
+        let on = Move::Spindle { rpm: 1000.0, direction: SpindleDirection::Clockwise };
+        let (mut moves, mut marks) = (Vec::new(), Vec::new());
+        for (k, place) in order.iter().enumerate() {
+            let x = 10.0 * k as f64;
+            marks.push(moves.len());
+            moves.extend([Move::ToolChange { tool: tools[*place].number }, on, Move::Rapid { to: p(x, 0.0, 10.0) }]);
+            moves.extend([Move::Linear { to: p(x, 0.0, -1.0), feed: 100.0 }, Move::Rapid { to: p(x, 0.0, 10.0) }, Move::SpindleStop]);
+        }
+        let (toolpath, at) = Toolpath { start: p(0.0, 0.0, 50.0), moves }.without_needless_changes_marked(&marks);
+        let comments: Vec<(usize, String)> = at.iter().zip(1..).map(|(at, k)| (*at, format!("Operation {k}"))).collect();
+        let cuts_with: Vec<(usize, usize)> = at.iter().copied().zip(order.iter().copied()).collect();
+        let context = ProgramContext { comments, tools: tools.clone(), cuts_with, ..ctx() };
+        let posted = Post::builtin("haas_mill").unwrap().write(&toolpath, &context).unwrap();
+        assert_eq!(posted.written.moves, toolpath.moves, "{}", posted.text);
+        // What is said makes no difference to the moves.
+        let bare = Post::builtin("haas_mill").unwrap().write(&toolpath, &ctx()).unwrap();
+        assert_eq!(posted.read_back, bare.read_back);
+        // The lines that name a tool, and the operations' own.
+        let kept = |line: &&str| ["(T", "T5", "T2", "(OPERATION"].iter().any(|start| line.starts_with(start));
+        posted.text.lines().filter(kept).map(str::to_string).collect::<Vec<_>>()
+    };
+    let (chamfer, spot, end) = ("(T5 CHAMFER MILL - DIA 12.)", "(T5 SPOT DRILL - DIA 6.)", "(T2 END MILL - DIA 10.)");
+    // One after the other there is no change: the second is named where its operation starts.
+    assert_eq!(program(&[0, 1]), [chamfer, spot, "(OPERATION 1)", "T5 M6 (CHAMFER MILL)", "(OPERATION 2)", spot]);
+    assert_eq!(program(&[1, 0]), [spot, chamfer, "(OPERATION 1)", "T5 M6 (SPOT DRILL)", "(OPERATION 2)", chamfer]);
+    // With another tool between them each is named at the change to it.
+    let between = |first: &str, second: &str, changes: [&str; 2]| {
+        [first, end, second, "(OPERATION 1)", changes[0], "(OPERATION 2)", "T2 M6 (END MILL)", "(OPERATION 3)", changes[1]].map(str::to_string)
+    };
+    assert_eq!(program(&[0, 2, 1]), between(chamfer, spot, ["T5 M6 (CHAMFER MILL)", "T5 M6 (SPOT DRILL)"]));
+    assert_eq!(program(&[1, 2, 0]), between(spot, chamfer, ["T5 M6 (SPOT DRILL)", "T5 M6 (CHAMFER MILL)"]));
+    // Back and forth each is named each time, listed once, and not named again by the next operation that keeps it.
+    assert_eq!(
+        program(&[0, 1, 1, 0]),
+        [chamfer, spot, "(OPERATION 1)", "T5 M6 (CHAMFER MILL)", "(OPERATION 2)", spot, "(OPERATION 3)", "(OPERATION 4)", chamfer]
+    );
+    assert_eq!(program(&[2, 2]), [end, "(OPERATION 1)", "T2 M6 (END MILL)", "(OPERATION 2)"]);
+}
+
+#[test]
+fn which_tool_cuts_is_said_only_where_tools_share_a_number() {
+    // A program of tools that share no number is the same, told which tool each operation has or not, whatever it is told.
+    let tp = three_operations();
+    for post in ["haas_mill", "fanuc_mill", "rs274"] {
+        let post = Post::builtin(post).unwrap();
+        let before = post.write(&tp, &named()).unwrap().text;
+        let hostile = vec![(0, 0), (5, 7), (5, usize::MAX), (usize::MAX, 1), (3, 2)];
+        for cuts_with in [vec![(0, 1), (5, 1), (9, 0)], vec![(9, 0), (0, 1)], hostile] {
+            assert_eq!(post.write(&tp, &ProgramContext { cuts_with: cuts_with.clone(), ..named() }).unwrap().text, before, "{cuts_with:?}");
+        }
+    }
+    // In a canned cycle that goes on with another tool of the number in the spindle, the cycle ends before it is named.
+    let hole = |x: f64| Move::Drill { to: p(x, 0.0, -5.0), r: 2.0, retract: 2.0, cycle: crate::DrillCycle::Drill { dwell: 0.0 }, feed: 100.0 };
+    let on = Move::Spindle { rpm: 1000.0, direction: SpindleDirection::Clockwise };
+    let moves =
+        vec![Move::ToolChange { tool: 5 }, on, Move::Rapid { to: p(0.0, 0.0, 10.0) }, Move::Rapid { to: p(0.0, 0.0, 2.0) }, hole(0.0), hole(5.0)];
+    let moves = [moves, vec![Move::Rapid { to: p(5.0, 0.0, 10.0) }, Move::SpindleStop]].concat();
+    let tp = Toolpath { start: p(0.0, 0.0, 50.0), moves };
+    let tools = ["First", "Second"].map(|name| ProgramTool { number: 5, name: name.into(), diameter: 3.0 }).to_vec();
+    let posted = Post::builtin("haas_mill").unwrap().write(&tp, &ProgramContext { tools, cuts_with: vec![(0, 0), (5, 1)], ..ctx() }).unwrap();
+    assert!(posted.text.contains("\nG80\n(T5 SECOND - DIA 3.)\n"), "{}", posted.text);
+    assert_eq!(posted.written.moves, tp.moves);
+}
+
+#[test]
 fn a_comment_holds_only_what_a_control_takes_as_one() {
     let tp = three_operations();
     let haas = Post::builtin("haas_mill").unwrap();
@@ -896,9 +970,9 @@ fn a_tools_line_keeps_its_number_and_its_diameter_whatever_its_name() {
     let text = written(vec![tool("20 mm Flat end mill", 20.0)], LengthUnit::Millimetre);
     assert!(text.contains("\nT1 M6 (20 MM FLAT END MILL)\n") && text.contains("\nT2 M6\n"), "{text}");
     assert!(written(vec![tool("刃", 6.0)], LengthUnit::Millimetre).contains("\nT1 M6\n"));
-    // Told twice of a tool, a program takes the first.
-    let twice = written(vec![tool("First", 1.0), tool("Second", 2.0)], LengthUnit::Millimetre);
-    assert!(twice.contains("(T1 FIRST - DIA 1.)") && !twice.contains("SECOND"), "{twice}");
+    // Told of two tools with one number, and not which of them is meant, a program names neither.
+    let twice = written(vec![tool("Alpha", 1.0), tool("Beta", 2.0)], LengthUnit::Millimetre);
+    assert!(!twice.contains("ALPHA") && !twice.contains("BETA") && !twice.contains("(T1") && twice.contains("\nT1 M6\n"), "{twice}");
 }
 
 #[test]

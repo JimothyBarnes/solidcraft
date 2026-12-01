@@ -14,6 +14,7 @@ use solidcraft_cam::{HeightFrom, HeightRef, Heights, measure};
 use solidcraft_doc::plugin_data::DATA;
 use solidcraft_geom::{Loop2Geom as _, PlaneGeom as _, Region2Geom as _, Seg2Geom as _};
 
+use super::cam_tools::{shared_notes, sharing_note};
 use super::{CommandSpec, cam_origin};
 use crate::plugin::storage::{self, StorageCaller};
 use crate::schema::cam::{
@@ -193,6 +194,7 @@ pub fn manufacture_tool_rows(d: &ManufactureData, search: &str) -> Vec<crate::sc
             words.iter().all(|word| text.contains(word.as_str()))
         })
         .map(|tool| crate::schema::cam::ToolRow {
+            reference: tool.reference(),
             number: tool.number,
             name: tool.name.clone(),
             kind: kind_words(&tool.kind).replace(' ', "_"),
@@ -201,10 +203,10 @@ pub fn manufacture_tool_rows(d: &ManufactureData, search: &str) -> Vec<crate::sc
             flute_length: tool.geometry.flute_length,
             overall_length: tool.geometry.overall_length,
             stick_out: tool.holder.stick_out,
-            operations: d.setups.iter().flat_map(|setup| &setup.operations).filter(|op| op.tool == tool.number).count(),
+            operations: d.setups.iter().flat_map(|setup| &setup.operations).filter(|op| op.tool == tool.reference()).count(),
         })
         .collect();
-    rows.sort_by_key(|row| row.number);
+    rows.sort_by_key(|row| (row.number, row.reference));
     rows
 }
 
@@ -221,13 +223,15 @@ fn tool_create(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamToolCreateParams = parse(CMD, "parameters", p)?;
     let tool: Tool = parse(CMD, "tool", &p.tool)?;
     let mut d = load(s, CMD)?;
-    if d.tools.iter().any(|t| t.number == tool.number) {
-        return Err(bad(CMD, format!("the design already has a tool {}", tool.number)));
-    }
     let number = tool.number;
-    d.tools.push(tool);
+    let reference = d.add_tool(tool).map_err(|e| bad(CMD, e.to_string()))?;
     store(s, CMD, &d)?;
-    reply(CMD, CamToolWritten { number, tools: d.tools.len() })
+    reply(CMD, tool_written(&d, number, reference))
+}
+
+/// What a command that made or changed the tool called `reference` replies.
+fn tool_written(d: &ManufactureData, number: u32, reference: u32) -> CamToolWritten {
+    CamToolWritten { number, reference: Some(reference), tools: d.tools.len(), notes: sharing_note(d, reference).into_iter().collect() }
 }
 
 fn tool_edit(s: &mut Session, p: &Value) -> Result<Value> {
@@ -235,27 +239,20 @@ fn tool_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamToolEditParams = parse(CMD, "parameters", p)?;
     let tool: Tool = parse(CMD, "tool", &p.tool)?;
     let mut d = load(s, CMD)?;
-    let slot = d.tools.iter_mut().find(|t| t.number == p.number).ok_or_else(|| bad(CMD, format!("the design has no tool {}", p.number)))?;
     let number = tool.number;
-    *slot = tool;
+    let reference = d.change_tool(p.number, tool).map_err(|e| bad(CMD, e.to_string()))?;
     store(s, CMD, &d)?;
-    reply(CMD, CamToolWritten { number, tools: d.tools.len() })
+    reply(CMD, tool_written(&d, number, reference))
 }
 
 fn tool_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.tool.delete";
     let p: CamToolDeleteParams = parse(CMD, "parameters", p)?;
     let mut d = load(s, CMD)?;
-    if let Some(op) = d.setups.iter().flat_map(|x| &x.operations).find(|o| o.tool == p.number) {
-        return Err(bad(CMD, format!("operation {} ({}) uses tool {}", op.id, op.name, p.number)));
-    }
-    let before = d.tools.len();
-    d.tools.retain(|t| t.number != p.number);
-    if d.tools.len() == before {
-        return Err(bad(CMD, format!("the design has no tool {}", p.number)));
-    }
+    let number = d.tool(p.number).map_err(|e| bad(CMD, e.to_string()))?.number;
+    d.remove_tool(p.number).map_err(|e| bad(CMD, e.to_string()))?;
     store(s, CMD, &d)?;
-    reply(CMD, CamToolWritten { number: p.number, tools: d.tools.len() })
+    reply(CMD, CamToolWritten { number, reference: None, tools: d.tools.len(), notes: Vec::new() })
 }
 
 /// The usual vise setup's defaults (see `CamSetupCreateParams`).
@@ -1337,12 +1334,12 @@ fn chamfer_edges(s: &Session, params: &Value) -> std::result::Result<ChamferEdge
     let chamfer = ChamferOp { edges: ChamferEdges::All, outside: false, openings: Vec::new(), ..chamfer };
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
-    let tool = d.tools.iter().find(|t| t.number == number).ok_or_else(|| format!("the design has no tool {number}"))?;
+    let tool = d.tool(number).map_err(|e| e.to_string())?;
     let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let op = Operation {
         id: String::new(),
         name: String::new(),
-        tool: number,
+        tool: tool.reference(),
         suppressed: false,
         heights,
         operation: OperationKind::Manual { toolpath: Toolpath::default() },
@@ -1558,17 +1555,11 @@ fn op_manual(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CamOpManualParams = parse(CMD, "parameters", p)?;
     let toolpath: Toolpath = parse(CMD, "toolpath", &p.toolpath)?;
     let mut d = load(s, CMD)?;
+    let tool = d.tool(p.tool).map_err(|e| bad(CMD, e.to_string()))?.reference();
     let id = next_id("op", d.setups.iter().flat_map(|x| &x.operations).map(|o| o.id.as_str()));
     let setup = d.setups.iter_mut().find(|x| x.id == p.setup).ok_or_else(|| bad(CMD, format!("the design has no setup '{}'", p.setup)))?;
     let name = p.name.unwrap_or_else(|| format!("Hand-made toolpath {}", setup.operations.len() + 1));
-    setup.operations.push(Operation {
-        id: id.clone(),
-        name,
-        tool: p.tool,
-        suppressed: false,
-        heights: None,
-        operation: OperationKind::Manual { toolpath },
-    });
+    setup.operations.push(Operation { id: id.clone(), name, tool, suppressed: false, heights: None, operation: OperationKind::Manual { toolpath } });
     let operations = setup.operations.len();
     store(s, CMD, &d)?;
     reply(CMD, CamOpWritten { id, setup: p.setup, operations })
@@ -1751,6 +1742,7 @@ fn add_operation(s: &mut Session, cmd: &str, word: &str, p: &Value) -> Result<Va
     let (setup_id, name, tool, operation) = proposed(cmd, p)?;
     let heights = proposed_heights(cmd, p)?;
     let mut d = load(s, cmd)?;
+    let tool = d.tool(tool).map_err(|e| bad(cmd, e.to_string()))?.reference();
     let id = next_id("op", d.setups.iter().flat_map(|x| &x.operations).map(|o| o.id.as_str()));
     let setup = d.setups.iter_mut().find(|x| x.id == setup_id).ok_or_else(|| bad(cmd, format!("the design has no setup '{setup_id}'")))?;
     let name = name.unwrap_or_else(|| format!("{word} {}", setup.operations.len() + 1));
@@ -1794,7 +1786,7 @@ fn tool_and_placement<'a>(
     op: &Operation,
     placed: &mut Option<Placement>,
 ) -> Result<(&'a Tool, Placement)> {
-    let tool = d.tools.iter().find(|t| t.number == op.tool).ok_or_else(|| bad(cmd, of(op, format!("the design has no tool {}", op.tool))))?;
+    let tool = d.tool(op.tool).map_err(|e| bad(cmd, of(op, e)))?;
     let placement = match placed {
         Some(p) => *p,
         None => {
@@ -2008,7 +2000,7 @@ fn worked_out(
             // Rest machining goes by the tools that cut in the setup before it.
             let before = || {
                 let earlier = setup.operations.iter().take_while(|o| o.id != op.id).filter(|o| !o.suppressed);
-                earlier.filter_map(|o| d.tools.iter().find(|t| t.number == o.tool)).collect::<Vec<_>>()
+                earlier.filter_map(|o| d.tool(o.tool).ok()).collect::<Vec<_>>()
             };
             let rest = pocket.rest.and_then(|width| solidcraft_cam::rest_warning(tool, width, &before()));
             let warnings = done.warnings.into_iter().chain(rest).collect();
@@ -2187,8 +2179,12 @@ pub(super) fn write_file(cmd: &str, path: &str, bytes: &[u8], overwrite: bool, w
 /// One of the design's tools for a form to offer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolChoice {
+    /// What a command calls it by: its number, or its id where its number is or has been shared.
+    pub reference: u32,
     pub number: u32,
     pub name: String,
+    /// Its kind as a tool file names it (`flat_end_mill`).
+    pub kind: String,
     /// Its cutting diameter, mm.
     pub diameter: f64,
     /// Its flutes, 1 or more: the teeth its feed a tooth is for.
@@ -2229,8 +2225,10 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         .iter()
         .filter(|t| can(t))
         .map(|t| ToolChoice {
+            reference: t.reference(),
             number: t.number,
             name: t.name.clone(),
+            kind: kind_words(&t.kind).replace(' ', "_"),
             diameter: t.geometry.diameter,
             flutes: t.flutes.max(1),
             // To Drill a thread mill is a tool like any other, and only a tap has a pitch to cut at.
@@ -2349,6 +2347,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
     let heights = proposed_heights(command, given(params)).map_err(said)?;
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == setup_id).ok_or_else(|| format!("the design has no setup '{setup_id}'"))?;
+    let tool = d.tool(tool).map_err(|e| e.to_string())?.reference();
     // No id: it is not one of the design's operations yet.
     let op = Operation { id: String::new(), name: name.unwrap_or_default(), tool, suppressed: false, heights, operation };
     let mut placed = None;
@@ -2356,6 +2355,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
     let placement = placed.ok_or_else(|| "the setup was not placed on the model".to_string())?;
     let stats = worked.toolpath.stats().map_err(|e| e.to_string())?;
     let number = |key: &str| worked.numbers.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+    let sharing = sharing_note(&d, tool).map(|text| Warning { about: About::Tool, text });
     let bodies = super::cam_bodies::note(s, setup).map(|text| Warning { about: About::Setup, text });
     Ok(OperationPreview {
         placement,
@@ -2365,7 +2365,7 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
         cut_minutes: stats.feed_minutes + stats.dwell_minutes,
         numbers: worked.numbers,
         notes: worked.notes,
-        warnings: worked.warnings.into_iter().chain(bodies).collect(),
+        warnings: worked.warnings.into_iter().chain(sharing).chain(bodies).collect(),
     })
 }
 
@@ -2544,10 +2544,10 @@ pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::re
     let mut at = None;
     let mut operations = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
-        let tool = d.tools.iter().find(|t| t.number == op.tool);
+        let tool = d.tool(op.tool);
         let ready = work(s, CMD, &d, setup, op, at, &mut placed).map_err(said).and_then(|worked| {
             at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
-            let tool = tool.ok_or_else(|| format!("the design has no tool {}", op.tool))?;
+            let tool = tool.map_err(|e| e.to_string())?;
             solidcraft_cam::Simulation::cuts_with(tool).map_err(|e| e.to_string())?;
             Ok((worked.toolpath, tool.clone(), worked.into_part))
         });
@@ -2659,7 +2659,8 @@ fn op_toolpath_command(s: &mut Session, p: &Value) -> Result<Value> {
         .find_map(|x| x.operations.iter().find(|o| o.id == p.id).map(|o| (x, o)))
         .ok_or_else(|| bad(CMD, format!("the design has no operation '{}'", p.id)))?;
     let worked = work(s, CMD, &d, setup, op, None, &mut None)?;
-    let notes = worked.said().into_iter().chain(super::cam_bodies::note(s, setup)).map(|note| solidcraft_cam::tidied(&note)).collect();
+    let sharing = sharing_note(&d, op.tool);
+    let notes = worked.said().into_iter().chain(sharing).chain(super::cam_bodies::note(s, setup)).map(|note| solidcraft_cam::tidied(&note)).collect();
     let stats = worked.toolpath.stats().map_err(|e| bad(CMD, e.to_string()))?;
     reply(
         CMD,
@@ -2682,6 +2683,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.op.edit";
     let p: CamOpEditParams = parse(CMD, "parameters", p)?;
     let mut d = load(s, CMD)?;
+    let tool = p.tool.map(|tool| d.tool(tool).map(Tool::reference)).transpose().map_err(|e| bad(CMD, e.to_string()))?;
     let setup = d
         .setups
         .iter_mut()
@@ -2692,7 +2694,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(name) = p.name {
         op.name = name;
     }
-    if let Some(tool) = p.tool {
+    if let Some(tool) = tool {
         op.tool = tool;
     }
     if let Some(suppressed) = p.suppressed {
@@ -2983,11 +2985,13 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let used: Vec<u32> = operations.iter().map(|o| o.tool).collect();
     notes.extend(offset_notes(&d, &used));
+    notes.extend(shared_notes(&d, &used));
     let tools: Vec<solidcraft_cam::SheetTool> = d
         .tools
         .iter()
-        .filter(|t| used.contains(&t.number))
+        .filter(|t| used.contains(&t.reference()))
         .map(|t| solidcraft_cam::SheetTool {
+            reference: t.reference(),
             number: t.number,
             name: t.name.clone(),
             kind: kind_words(&t.kind),
@@ -3080,12 +3084,12 @@ pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<P
     })
 }
 
-/// What to check where one of the tools `used` (their numbers) keeps another length offset than
+/// What to check where one of the tools `used` (their references) keeps another length offset than
 /// programs call for it: they call its number (decision 0053 of the CAM work).
 fn offset_notes(d: &ManufactureData, used: &[u32]) -> Vec<String> {
     d.tools
         .iter()
-        .filter(|tool| used.contains(&tool.number) && tool.length_offset != tool.number)
+        .filter(|tool| used.contains(&tool.reference()) && tool.length_offset != tool.number)
         .map(|tool| {
             let (number, kept) = (tool.number, tool.length_offset);
             format!("tool {number} keeps length offset {kept}, but the program calls H{number}: set its length in H{number}")
@@ -3118,10 +3122,11 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let mut placed = None;
     let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().chain(super::cam_bodies::note(s, setup)).collect();
     // A post whose words for the length offset name the tool calls its number.
+    let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
     if post.tool_length_offset.as_deref().is_some_and(|words| words.contains("{tool}")) {
-        let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
         notes.extend(offset_notes(&d, &used));
     }
+    notes.extend(shared_notes(&d, &used));
     // Where each operation starts in the program, with its name (decision 0029 of the CAM work).
     let mut starts: Vec<(usize, String)> = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
@@ -3150,8 +3155,11 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let marks: Vec<usize> = starts.iter().map(|start| start.0).collect();
     let (program, at) =
         program.ok_or_else(|| bad(cmd, format!("setup '{}' has no operations to post", setup.id)))?.without_needless_changes_marked(&marks);
-    // What the program says of itself: each operation's name where it starts, and its tools.
+    // What the program says of itself: each operation's name where it starts, and its tools. Which
+    // tool each has is said by its place, as several may have one number.
     let said = p.comments.unwrap_or(true);
+    let place = |reference: &u32| d.tools.iter().position(|tool| tool.reference() == *reference);
+    let cuts_with = at.iter().copied().zip(&used).filter_map(|(at, tool)| Some((at, place(tool)?))).collect();
     let ctx = ProgramContext {
         program_number: p.program_number.unwrap_or(1),
         program_name: p.program_name.clone().unwrap_or_else(|| setup.name.clone()),
@@ -3164,6 +3172,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
         } else {
             Vec::new()
         },
+        cuts_with: if said { cuts_with } else { Vec::new() },
         properties: p.properties.clone(),
     };
     let mut posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
