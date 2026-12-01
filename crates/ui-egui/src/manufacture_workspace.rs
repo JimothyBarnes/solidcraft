@@ -372,7 +372,7 @@ mod tests {
         h.app.run("cam.setup.create", json!({"name": "Op 2", "model_bodies": ["Gone"]})).unwrap();
         let labels = browser_labels(&mut h);
         assert!(labels.iter().any(|l| l == "Setup 1 (G54)") && labels.iter().any(|l| l == "Face 1 (T4)"), "{labels:?}");
-        let why = "the setup's model body 'Gone' is not in the design";
+        let why = "The setup's model body 'Gone' is not in the design.";
         assert!(h.widget(why).is_none(), "the first setup is the one drawn, and it is fine");
         h.app.manufacture_workspace.active_setup = Some("setup-2".into());
         h.frames(3);
@@ -394,7 +394,10 @@ mod tests {
         h.frames(3);
         let why = scene::operation_trouble(&h.app, "op-1").unwrap();
         assert!(why.starts_with("operation op-1 (Face 1): ") && why.contains("give the tool its speed"), "{why}");
-        assert!(h.widget(&why).is_some(), "{why}");
+        // Under its row, which names it, as a sentence without its id and name.
+        let shown = dialogs::in_units_of("mm", dialogs::beside_its_name(&why, "op-1", "Face 1"));
+        assert!(shown.starts_with("Tool 4: no speed of its own") && shown.ends_with("rpm and feed."), "{shown}");
+        assert!(h.widget(&shown).is_some() && h.widget(&why).is_none(), "{shown}");
         assert_eq!(scene::counts(&h.app), (12, 15, 0));
     }
 

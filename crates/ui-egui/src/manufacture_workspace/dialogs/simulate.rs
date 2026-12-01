@@ -154,7 +154,8 @@ impl SimForm {
                 }
                 ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_sim_setup", &mut self.setup, &setup_labels);
                 if let Some((_, Some(note))) = self.bodies_note.get() {
-                    ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
+                    let note = super::in_units_of(units, note);
+                    ui_kit::status_line(ui, &note, ui_kit::StatusTone::Warning);
                 }
                 let Some(simulated) = self.worked.get().map(|(_, shown)| &shown.0) else {
                     refusal(ui, self.worked.trouble());
@@ -199,7 +200,8 @@ impl SimForm {
                             ui_kit::value_row(ui, &operation.name, &volume(operation.removed, units));
                         }
                         Some(why) => {
-                            let said = solidcraft_ui_text::format("manufacture.sim_skipped", &[("operation", &operation.name), ("why", why)]);
+                            let why = super::part_in_units(units, super::beside_its_name(why, &operation.id, &operation.name));
+                            let said = solidcraft_ui_text::format("manufacture.sim_skipped", &[("operation", &operation.name), ("why", &why)]);
                             ui_kit::status_line(ui, &said, ui_kit::StatusTone::Warning);
                         }
                     }

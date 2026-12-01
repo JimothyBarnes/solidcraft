@@ -2242,7 +2242,7 @@ fn drill_keeps_a_taps_cycle_and_feed_apart_from_a_drills() {
     assert!(h.widget(tr("manufacture.drill_cycle")).is_some());
     (drill_form(&mut h).feed, drill_form(&mut h).typed_feed) = (450.0, true);
     h.frames(3);
-    assert!(warning(&mut h).ends_with("and it is 450.0 mm/min: that tears the thread or breaks the tap"), "{}", warning(&mut h));
+    assert!(warning(&mut h).ends_with("and it is 450.0 mm/min: that tears the thread or breaks the tap."), "{}", warning(&mut h));
     // Each has its own again when it is picked again.
     pick(&mut h, 0);
     assert_eq!(given(&mut h), ("peck".to_string(), Some(100.0), 100.0));
@@ -5203,7 +5203,7 @@ fn chamfer_offers_a_drill_and_starts_with_a_chamfer_mill() {
     form_tab(&mut h, "passes");
     let text = warning(&mut h).unwrap();
     press(&mut h, &shown(&text));
-    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widgets(&text).len() == 1);
+    assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widgets(&shown(&text)).len() == 1);
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"][0]["tool"].clone()), ("none", json!(1)), "{:?}", h.app.status);
     // With a chamfer mill as well (T2) it starts with that, and the drill is there to be picked.
@@ -6703,31 +6703,35 @@ fn the_browser_and_the_simulation_say_what_the_engine_says_as_the_forms_do() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     let drill = json!({"picked": [[1, 2, 3]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
     h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
-    for (units, lengths) in
-        [("design", "X 1.000 mm Y 2.000 mm Z 3.000 mm"), ("in", "X 1.000 mm (0.0394 in) Y 2.000 mm (0.0787 in) Z 3.000 mm (0.1181 in)")]
-    {
+    let rest = "is not there now: no hole the setup can drill has its wall or bottom there; pick it again";
+    let in_mm = "X 1.000 mm Y 2.000 mm Z 3.000 mm";
+    let in_both = "X 1.000 mm (0.0394 in) Y 2.000 mm (0.0787 in) Z 3.000 mm (0.1181 in)";
+    for (units, lengths, others) in [("design", in_mm, in_both), ("in", in_both, in_mm)] {
         h.app.preferences.manufacture_units = units.into();
         h.frames(3);
-        // Under the operation's row in the browser, as a sentence.
         let why = scene::operation_trouble(&h.app, "op-1").unwrap();
-        assert!(why.contains("the hole picked at X 1.000 mm") && !why.contains(" in)"), "{why}");
-        let texts = |h: &Harness| -> Vec<String> {
-            let nodes = &h.output.accesskit_update.as_ref().unwrap().nodes;
-            nodes
-                .iter()
-                .filter_map(|(_, n)| n.label().or(n.value()).map(str::to_string))
-                .filter(|text| text.contains("the hole picked at") || text.contains("The hole picked at"))
-                .collect()
+        assert_eq!(why, format!("operation op-1 (Drill 1): the hole picked at {in_mm} {rest}"));
+        // Under the operation's row in the browser: a sentence, without its id and the name that stands above it.
+        let browser = |lengths: &str| format!("The hole picked at {lengths} {rest}.");
+        assert!(h.widget(&browser(lengths)).is_some() && h.widget(&browser(others)).is_none() && h.widget(&why).is_none(), "{units}");
+        // In the simulation: after the operation's name, and that once.
+        let left_out = |lengths: &str| {
+            let why = format!("the hole picked at {lengths} {rest}");
+            solidcraft_ui_text::format("manufacture.sim_skipped", &[("operation", "Drill 1"), ("why", &why)])
         };
-        let mut said = texts(&h);
-        said.dedup();
-        let starts = said.iter().all(|text| text.starts_with(char::is_uppercase) && text.ends_with('.'));
-        assert!(!said.is_empty() && starts && said.iter().all(|text| text.contains(lengths)), "{units}: {said:?}");
-        // In the simulation, after the operation's name.
+        assert_eq!(left_out(in_mm), format!("Drill 1 was left out: the hole picked at {in_mm} {rest}"));
+        assert!(h.widget(&left_out(lengths)).is_none());
         ribbon(&mut h, "cam.simulate");
         h.frames(3);
-        let left_out: Vec<String> = texts(&h).into_iter().filter(|text| !said.contains(text)).collect();
-        assert!(!left_out.is_empty() && left_out.iter().all(|text| text.contains(lengths) && text.contains("Drill 1")), "{units}: {left_out:?}");
+        assert!(h.widget(&left_out(lengths)).is_some() && h.widget(&left_out(others)).is_none(), "{units}");
         press(&mut h, "Close");
+    }
+    // Only its own id and name are left out, and only at the start.
+    for (why, short) in [
+        ("operation op-1 (A): no", "no"),
+        ("operation op-2 (A): no", "operation op-2 (A): no"),
+        ("no: operation op-1 (A): no", "no: operation op-1 (A): no"),
+    ] {
+        assert_eq!(beside_its_name(why, "op-1", "A"), short);
     }
 }

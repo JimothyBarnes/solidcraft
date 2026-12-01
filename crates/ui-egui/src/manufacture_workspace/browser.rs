@@ -76,6 +76,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
     let data = match solidcraft_engine::cmd::manufacture_data(&app.session.doc) {
         Ok(data) => data,
         Err(why) => {
+            let why = super::dialogs::in_units_of(&super::units(app), &why);
             crate::ui_kit::text(rows.ui(), &why, Text::Note("manufacture_data"));
             return;
         }
@@ -117,6 +118,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         }
         asked(events, || Target::Setup(setup.id.clone()), &mut asks);
         if is_active && let Some(why) = super::scene::trouble(app) {
+            let why = super::dialogs::in_units_of(&super::units(app), &why);
             crate::ui_kit::text(rows.ui(), &why, Text::Note("manufacture_setup_trouble"));
         }
         if open {
@@ -138,6 +140,8 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                 asked(out.events, || Target::Operation(op.id.clone()), &mut asks);
                 // An operation whose toolpath can't be worked out says why, where it is listed.
                 if is_active && let Some(why) = super::scene::operation_trouble(app, &op.id) {
+                    let why = super::dialogs::beside_its_name(&why, &op.id, &op.name);
+                    let why = super::dialogs::in_units_of(&super::units(app), why);
                     crate::ui_kit::text(rows.ui(), &why, Text::Note("manufacture_operation_trouble"));
                 }
             }

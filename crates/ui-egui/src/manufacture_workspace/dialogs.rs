@@ -498,10 +498,23 @@ fn units_memory() -> egui::Id {
 /// Something the engine says, which is in mm, as it is shown: a sentence, with the inches too where
 /// the forms are in inches or feet (decision 0051 of the CAM work).
 fn in_units(ui: &egui::Ui, said: &str) -> String {
-    let units = ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default();
+    in_units_of(&ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default(), said)
+}
+
+/// [`in_units`] where no form is open: in `units`.
+pub(super) fn in_units_of(units: &str, said: &str) -> String {
+    solidcraft_engine::cmd::manufacture_sentence(&part_in_units(units, said))
+}
+
+/// `why` an operation has no toolpath, without its id and name, for where its name stands already.
+pub(super) fn beside_its_name<'a>(why: &'a str, id: &str, name: &str) -> &'a str {
+    why.strip_prefix(format!("operation {id} ({name}): ").as_str()).unwrap_or(why)
+}
+
+/// [`in_units_of`] for a part of a line, which is no sentence.
+fn part_in_units(units: &str, said: &str) -> String {
     let tidy = solidcraft_engine::cmd::manufacture_tidied(said);
-    let said = if imperial(&units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy };
-    solidcraft_engine::cmd::manufacture_sentence(&said)
+    if imperial(units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy }
 }
 
 /// What a form's parameters would make, worked out again when they or the design change.
