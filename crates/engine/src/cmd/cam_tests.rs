@@ -3559,6 +3559,50 @@ fn a_free_form_side_is_looked_at_and_where_the_tool_reaches_it_that_a_hit_can_be
 }
 
 #[test]
+fn a_way_under_a_lid_whose_edges_are_far_away_is_in_its_shadow() {
+    // A lid 160 x 120 on a post, 90 over the base, and a cone on it, so that not all walls are upright. A way across
+    // under the middle of it, 50 from its edges and 28 from the cone, and one 10 past its side.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (y, hits) in [(0.0, true), (70.0, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 200, "width": 160, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [20.0, 20.0, 5.0], [10.0, 10.0, 96.0], "join");
+        boxed(&mut s, [20.0, 20.0, 100.0], [160.0, 120.0, 5.0], "join");
+        let cone = json!({"diameter": 20, "top_diameter": 5, "height": 5, "base": [40, 40, 105], "operation": "join", "targets": ["Plate"]});
+        run(&mut s, "solid.cone", cone);
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill = json!({"holes": [[-30, y], [30, y]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &format!("at Y {y}")), hits, "at Y {y}");
+    }
+}
+
+#[test]
+fn a_ring_that_leans_is_looked_at_by_its_outline_and_not_by_its_edges_alone() {
+    // A ring of 20 and 6 that leans by 45 degrees along X: seen from above its outline is 20 cos 45 + 6 = 20.14 out
+    // along X, and the edge round its outside 26 cos 45 = 18.38. A tool of 6 that goes along Y beside it needs 23.14.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (away, hits) in [(22.9, true), (23.4, false)] {
+        for side in [1.0, -1.0] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 200, "width": 160, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+            // What holds it, and what the top is known by.
+            boxed(&mut s, [98.0, 98.0, 5.0], [4.0, 4.0, 55.0], "join");
+            boxed(&mut s, [5.0, 5.0, 5.0], [4.0, 4.0, 105.0], "join");
+            let ring = json!({"major": 20, "minor": 6, "center": [100, 80, 60], "axis": [1, 0, 1], "operation": "join", "targets": ["Plate"]});
+            run(&mut s, "solid.torus", ring);
+            run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let x = side * away;
+            let drill = json!({"holes": [[x, -60], [x, 60]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
+            assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &format!("at X {x}")), hits, "at X {x}");
+        }
+    }
+}
+
+#[test]
 fn a_thin_post_that_leans_is_not_missed_beside_a_hole() {
     // A post 0.5 by 2 that leans along X, 50 over 110 up, with its side at Y -1 and its top 105 over the base. Halfway
     // between two of the heights the part is read at, Z -62.25 and -53.5, its middle is at X 49.4 of the model. A hole

@@ -86,7 +86,7 @@ fn edges(kept: &Body, plane: &Plane, segs: &mut Vec<Seg2>) -> Result<(), String>
             match &piece {
                 PlanarPiece::Seg(seg) => add(seg, segs)?,
                 PlanarPiece::Spline(spline) => {
-                    if !is_point(spline.points.iter().copied().collect())? {
+                    if !is_point(&spline.points)? {
                         segs.extend(spline_arcs(spline)?);
                     }
                 }
@@ -152,14 +152,101 @@ fn seen_box(kept: &Body, face: usize, plane: &Plane) -> Result<Loop2, String> {
 
 /// Adds `seg` to `segs` as lines and arcs, unless it is a point.
 fn add(seg: &Seg2, segs: &mut Vec<Seg2>) -> Result<(), String> {
-    if !is_point(seg.bounds())? {
+    // Where any of its control points is not finite, some of these are not.
+    let along: Vec<Vec2> = (0..=4).map(|k| seg.point_at(0.25 * f64::from(k))).collect();
+    if !is_point(&along)? || !is_small(seg.bounds())? {
         segs.extend(fitted(seg)?);
     }
     Ok(())
 }
 
-/// Whether something with the box `around` it is a point. A box leaves out what is not finite, and
-/// one with nothing in it is no point.
-fn is_point(around: Aabb2) -> Result<bool, String> {
-    if around.is_empty() { Err("a curve has no finite place".into()) } else { Ok(around.diagonal() <= POINT) }
+/// Whether `points` are all one, as near as makes no difference. An error where one is not finite, or
+/// there are none: a box round them would leave out those, and what can't be read is no point.
+fn is_point(points: &[Vec2]) -> Result<bool, String> {
+    if !points.iter().all(|point| point.is_finite()) {
+        return Err("a curve has a place that is not finite".into());
+    }
+    is_small(points.iter().copied().collect())
+}
+
+/// Whether the box `around` something is that of a point.
+fn is_small(around: Aabb2) -> Result<bool, String> {
+    if around.is_empty() { Err("a curve has no place".into()) } else { Ok(around.diagonal() <= POINT) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use serde_json::{Value, json};
+
+    fn made(id: &str, params: Value) -> Body {
+        let mut s = Session::default();
+        s.execute(id, &params).unwrap_or_else(|e| panic!("{id} {params}: {e}"));
+        s.world_state().unwrap().bodies[0].body.clone()
+    }
+
+    fn at(z: f64) -> Plane {
+        Plane { origin: Vec3 { x: 0.0, y: 0.0, z }, x: Vec3::X, y: Vec3::Y }
+    }
+
+    #[test]
+    fn what_cant_be_read_is_an_error_and_only_what_is_a_point_is_left_out() {
+        let v = |x: f64, y: f64| Vec2 { x, y };
+        let mut segs = Vec::new();
+        // An upright edge, seen from above.
+        add(&Seg2::Line { a: v(3.0, 4.0), b: v(3.0, 4.0 + 1e-9) }, &mut segs).unwrap();
+        assert!(segs.is_empty());
+        add(&Seg2::Line { a: v(3.0, 4.0), b: v(3.0, 4.001) }, &mut segs).unwrap();
+        // A whole circle ends where it begins.
+        add(&Seg2::Arc { center: v(0.0, 0.0), radius: 5.0, start: 0.0, sweep: std::f64::consts::TAU }, &mut segs).unwrap();
+        assert!(segs.len() >= 2, "{segs:?}");
+        // One end that is not finite, the other, and both: the box round it is a point, or nothing.
+        let read = segs.len();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for (a, b) in [(v(bad, 0.0), v(1.0, 1.0)), (v(1.0, 1.0), v(0.0, bad)), (v(bad, bad), v(bad, bad))] {
+                assert!(add(&Seg2::Line { a, b }, &mut segs).is_err(), "{a:?} {b:?}");
+            }
+            let cubic = Seg2::Cubic { p0: v(1.0, 1.0), p1: v(1.0, bad), p2: v(1.0, 1.0), p3: v(1.0, 1.0) };
+            assert!(add(&cubic, &mut segs).is_err(), "{bad}");
+            assert!(is_point(&[v(1.0, 1.0), v(bad, 1.0)]).is_err());
+        }
+        assert!(is_point(&[]).is_err() && segs.len() == read);
+        // A mesh has no exact faces or edges.
+        let corner = |x: f64, y: f64, z: f64| Vec3 { x, y, z };
+        let corners = [corner(0.0, 0.0, 0.0), corner(20.0, 0.0, 0.0), corner(0.0, 20.0, 0.0), corner(0.0, 0.0, 20.0)];
+        let mesh = solidcraft_kernel::mesh_body(&corners, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]).unwrap();
+        let solid = made("solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [30, 0, 0]}));
+        let why = shadow(&[("Solid", &solid), ("Mesh", &mesh)], &at(5.0)).err().unwrap();
+        assert!(why.contains("'Mesh'") && why.contains("mesh"), "{why}");
+    }
+
+    #[test]
+    fn a_shadow_has_what_is_exact_apart_from_what_is_only_measured() {
+        // How far out its lines and arcs go along X, of those that are exact and of those that are measured.
+        let out = |part: &PartAt| {
+            let needs = |needs: f64| {
+                let path = [(Vec2 { x: 100.0, y: -50.0 }, Vec2 { x: 100.0, y: 50.0 })];
+                solidcraft_cam::too_near(&path, std::slice::from_ref(part), |_| needs, 0.0).unwrap()
+            };
+            needs(99.0).map(|found| 100.0 - found.room)
+        };
+        // A ball, and a ring that lies: exact, and 8 and 26 out.
+        let ball = shadow(&[("Ball", &made("solid.sphere", json!({"radius": 8, "center": [0, 0, 20]})))], &at(1.0)).unwrap();
+        let ring = json!({"major": 20, "minor": 6, "center": [0, 0, 20]});
+        let lying = shadow(&[("Ring", &made("solid.torus", ring.clone()))], &at(1.0)).unwrap();
+        for (shadow, want) in [(&ball, 8.0), (&lying, 26.0)] {
+            // The nearest place is named to within 0.05.
+            assert!(out(&shadow.part).is_some_and(|out| (out - want).abs() < 0.06), "{want}: {:?}", out(&shadow.part));
+            assert!(out(&shadow.measured).is_none() && shadow.off < 1e-3 && shadow.freeform.is_none(), "{want}: {}", shadow.off);
+        }
+        // One that leans by 45 degrees: its outline is 20 cos 45 + 6 out, and is measured; its edges are not so far out.
+        let mut leans = ring;
+        leans["axis"] = json!([1, 0, 1]);
+        let leaning = shadow(&[("Ring", &made("solid.torus", leans))], &at(-30.0)).unwrap();
+        let want = 20.0 * std::f64::consts::FRAC_1_SQRT_2 + 6.0;
+        assert!(out(&leaning.measured).is_some_and(|out| (out - want).abs() < 0.06), "{want}: {:?}", out(&leaning.measured));
+        assert!(out(&leaning.part).is_none_or(|out| out < want - 1.0), "{want}: {:?}", out(&leaning.part));
+        assert!(leaning.measured_off < 1e-2 && leaning.freeform.is_none(), "{}", leaning.measured_off);
+    }
 }
