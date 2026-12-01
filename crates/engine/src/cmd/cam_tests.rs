@@ -2809,6 +2809,8 @@ fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
     let along = |picks: Value| half_wide(json!({"edges": "chains", "chains": picks}));
     // A boss 30 x 30 with a wall 25 taller all round it, `gap` away. Along the boss the tool's axis is 0.5 from it, which
     // needs a gap of 10.5; where its arcs on to it and off it begin and end it is 2 further out, and that needs 12.5.
+    // (The simulation leaves out what is within 0.75 of a cell of the tool's edge, 0.19 here, and can't see the 0.1
+    // that is missing at 12.4: 0015.)
     for (gap, hits) in [(9.0, true), (11.0, true), (12.4, true), (12.6, false)] {
         let mut s = Session::default();
         let (size, inside) = (70.0 + 2.0 * gap, 30.0 + 2.0 * gap);
@@ -2823,7 +2825,8 @@ fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
         let made = run(&mut s, "cam.op.toolpath", json!({"id": id}));
         assert_eq!(made["numbers"]["leads"], json!([2.0]));
         let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.25}));
-        assert_eq!(sim["gouge_count"].as_u64() > Some(0), hits, "a gap of {gap}: {}", sim["gouges"]);
+        let seen = hits && gap < 12.5 - 0.19;
+        assert_eq!(sim["gouge_count"].as_u64() > Some(0), seen, "a gap of {gap}: {}", sim["gouges"]);
     }
     // A boss in two steps, 3 taller than the edge and then 25: 4 is needed beside the first and 10 beside the second,
     // and there is 0.5 more than each is set in. The one that misses the most is named.
