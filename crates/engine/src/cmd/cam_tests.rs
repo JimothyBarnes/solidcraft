@@ -2641,7 +2641,7 @@ fn chamfer10() -> Value {
 /// A base 100 x 80 x 10 with a boss on it that is `taller` than the base's edge and set in `set_in` from it all
 /// round, and a chamfer mill of 90 degrees, 20 across and 15 to the top of its flutes, tool 6. In the WCS the edge is
 /// at Z -(taller + 1).
-fn stepped(set_in: f64, taller: f64) -> Session {
+fn bossed(set_in: f64, taller: f64) -> Session {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
     boxed(&mut s, [set_in, set_in, 5.0], [100.0 - 2.0 * set_in, 80.0 - 2.0 * set_in, 5.0 + taller], "join");
@@ -2688,7 +2688,7 @@ fn a_chamfer_that_hits_something_taller_than_its_edge_is_warned_of_everywhere_an
     // The boss is 25 taller, where the tool is 10 from its axis to its side: that is 0.5 and what it is set in from its
     // edge. Whichever way the edge is named.
     for (set_in, hits) in [(3.0, true), (5.0, true), (8.0, true), (9.4, true), (9.6, false), (12.0, false)] {
-        let mut s = stepped(set_in, 25.0);
+        let mut s = bossed(set_in, 25.0);
         let top = -26.0;
         for (way, params) in [
             ("picked on the model", half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}))),
@@ -2709,7 +2709,7 @@ fn a_chamfer_that_hits_something_taller_than_its_edge_is_warned_of_everywhere_an
     // It is as wide as it is at the top of what it passes: 4 beside a boss 3 taller, and 1.5 beside one of 0.5.
     for (taller, needs) in [(3.0, 4.0), (0.5, 1.5), (8.5, 9.5), (9.5, 10.0)] {
         for (more, hits) in [(-0.1, true), (0.1, false)] {
-            let mut s = stepped(needs - 0.5 + more, taller);
+            let mut s = bossed(needs - 0.5 + more, taller);
             let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
             assert_eq!(warned_of_taller(&mut s, &params, "low"), hits, "{taller} taller, {more} from {needs}");
         }
@@ -2725,7 +2725,7 @@ fn a_chamfers_shank_and_holder_are_kept_from_what_is_taller_and_so_is_its_whole_
         [(13.0, 26.0, None, 10.0), (25.0, 26.0, None, 13.0), (18.0, 20.0, Some(20.0), 10.0), (25.0, 20.0, Some(20.0), 20.0)]
     {
         for (more, hits) in [(-0.1, true), (0.1, false)] {
-            let mut s = stepped(needs - 0.5 + more, taller);
+            let mut s = bossed(needs - 0.5 + more, taller);
             let mut tool = chamfer20();
             tool["geometry"]["shank_diameter"] = json!(shank);
             if let Some(stick_out) = holder {
@@ -2765,7 +2765,7 @@ fn a_chamfer_is_warned_of_for_what_is_taller_where_the_simulation_finds_it_cut()
     ] {
         let what = format!("{kind}, set in {set_in}, {taller} taller");
         let mut s = if kind == "square" {
-            stepped(set_in, taller)
+            bossed(set_in, taller)
         } else {
             // A round boss in the middle, `set_in` from the two long edges; or a cone that is 30 narrower at its top.
             let mut s = Session::default();
@@ -2784,6 +2784,34 @@ fn a_chamfer_is_warned_of_for_what_is_taller_where_the_simulation_finds_it_cut()
         run(&mut s, "cam.op.chamfer", params);
         let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.25}));
         assert_eq!(warned, sim["gouge_count"].as_u64() > Some(0), "{what}: {}", sim["gouges"]);
+    }
+}
+
+#[test]
+fn a_chamfer_whose_tip_goes_into_what_is_lower_than_its_edge_is_warned_of_everywhere_and_refused_nowhere() {
+    // A boss that is `taller` than the base it is on, set in 20 from its edge: the chamfer is 0.5 down its top edge, and
+    // the tip is 1 below that edge. The base is in its way where it is nearer than that.
+    let lower = "cuts into what is lower than the edge";
+    for (taller, hits) in [(0.6, true), (0.9, true), (1.1, false), (5.0, false)] {
+        let mut s = bossed(20.0, taller);
+        for (way, params) in [
+            ("outside", half_wide(json!({}))),
+            ("all", half_wide(json!({"edges": "all"}))),
+            ("picked", half_wide(json!({"edges": "picked", "outside": true}))),
+        ] {
+            let what = format!("{taller} taller, {way}");
+            let warnings = crate::cmd::manufacture_preview(&s, "cam.op.chamfer", &params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+            let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(lower)).collect();
+            assert!(found.len() == usize::from(hits) && found.iter().all(|w| w.about == About::Passes), "{what}: {warnings:?}");
+            let id = run(&mut s, "cam.op.chamfer", params)["id"].clone();
+            for notes in notes_everywhere(&mut s, &id) {
+                assert_eq!(notes.matches(lower).count(), usize::from(hits), "{what}: {notes}");
+                assert!(!notes.contains(TALLER), "{what}: {notes}");
+            }
+            let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.1}));
+            assert_eq!(sim["gouge_count"].as_u64() > Some(0), hits, "{what}: {}", sim["gouges"]);
+            run(&mut s, "cam.op.delete", json!({"id": id}));
+        }
     }
 }
 
