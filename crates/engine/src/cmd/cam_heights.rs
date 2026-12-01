@@ -402,5 +402,9 @@ mod tests {
             assert!(body.fire_rays(&[at], Vec3 { x: bad, ..down }).is_err());
         }
         assert!(body.fire_rays(&[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
+        let corner = |x: f64, y: f64, z: f64| Vec3 { x, y, z };
+        let corners = [corner(0.0, 0.0, 0.0), corner(20.0, 0.0, 0.0), corner(0.0, 20.0, 0.0), corner(0.0, 0.0, 20.0)];
+        let mesh = solidcraft_kernel::mesh_body(&corners, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]).unwrap();
+        assert!(mesh.fire_ray(at, down).unwrap().is_some() && mesh.fire_rays(&[at], down).is_err());
     }
 }
