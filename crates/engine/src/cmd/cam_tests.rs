@@ -3357,7 +3357,8 @@ fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wid
 #[test]
 fn the_simulation_finds_a_cut_into_a_free_form_side_that_bulges_out_past_its_edges() {
     // A loft on the base through circles of 20, then 20 or 40, then 20 again, 30 apart. A 10 mm end mill goes straight
-    // down 15.5 from its middle, 5.5 outside its edges: past the straight one by 0.5, and 9.5 into the other's belly.
+    // down 15.5 from its middle, 5.5 outside its edges, into a hole of 10.2 that the part has there: past the straight
+    // one by 0.5, and 9.5 into the other's belly.
     for (middle, found) in [(20.0, false), (40.0, true)] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
@@ -3368,6 +3369,8 @@ fn the_simulation_finds_a_cut_into_a_free_form_side_that_bulges_out_past_its_edg
         }
         let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
         run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+        let hole = json!({"diameter": 10.2, "height": 3, "base": [65.5, 40, 7], "operation": "cut", "targets": ["Plate"]});
+        run(&mut s, "solid.cylinder", hole);
         let mut tool = held(10.0, 110.0, 10.0);
         tool["holder"]["segments"] = json!([]);
         run(&mut s, "cam.tool.create", json!({"tool": tool}));
