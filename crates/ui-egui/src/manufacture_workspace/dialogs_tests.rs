@@ -3565,6 +3565,40 @@ fn post_process_offers_the_stop_between_tools_where_the_post_has_one() {
 }
 
 #[test]
+fn post_process_and_its_report_say_what_to_check_before_the_rest() {
+    let mut h = harness();
+    // The block faced, and a drill (T2) that is faster than the mill turns, whose speed is brought down, which is worth
+    // knowing. It drills a hole that the block does not have, which is to be checked.
+    faced(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    let mut fast = data(&mut h)["tools"].as_array().unwrap().iter().find(|tool| tool["number"] == 2).cloned().unwrap();
+    fast["cutting_data"] = json!([{"material": "aluminium", "surface_speed": 900.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}]);
+    fast["overrides"] = json!({"rpm": null, "feed": null});
+    h.app.run("cam.tool.edit", json!({"number": 2, "tool": fast})).unwrap();
+    h.app
+        .run("cam.op.drill", json!({"setup": "setup-1", "tool": 2, "drill": {"holes": [[0, 0]], "depth": 5, "cycle": {"type": "drill", "dwell": 0}}}))
+        .unwrap();
+    ribbon(&mut h, "cam.post");
+    h.frames(3);
+    let (notes, warnings) = post_form(&mut h).worked.get().map(|(_, program)| (program.notes.clone(), program.warnings.clone())).unwrap();
+    let rest: Vec<String> = notes.iter().filter(|note| !warnings.contains(note)).cloned().collect();
+    assert!(warnings.iter().any(|said| said.starts_with("The simulation found 1 move(s) that cut into the part")), "{warnings:?}");
+    assert!(!rest.is_empty(), "{notes:?}");
+    let in_order = |h: &Harness, what: &str| {
+        let height = |said: &String| h.widget(&shown(said)).unwrap_or_else(|| panic!("{what}: not shown: {said}"))[1];
+        let last = warnings.iter().map(height).fold(f64::NEG_INFINITY, f64::max);
+        let first = rest.iter().map(height).fold(f64::INFINITY, f64::min);
+        assert!(last < first, "{what}: {warnings:?} down to {last}, {rest:?} from {first}");
+    };
+    in_order(&h, "the form");
+    // It is saved all the same, and the window that says so says them in the same way.
+    press(&mut h, "Save Program…");
+    h.frames(5);
+    assert_eq!(open(&h), "posted", "{:?}", h.app.status);
+    in_order(&h, "the report");
+}
+
+#[test]
 fn post_process_shows_the_program_it_would_save() {
     let mut h = harness();
     // The block faced with a 20 mm end mill (T1) and drilled once with a 6 mm drill (T2).
