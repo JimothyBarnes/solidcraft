@@ -4206,7 +4206,9 @@ fn a_program_tells_what_to_check_from_what_is_only_worth_knowing() {
         "cam.op.drill",
         json!({"setup": "setup-1", "tool": 6, "drill": {"points": [[50, 35, 10]], "depth": 1, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}}}),
     );
-    let warnings = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["warnings"].to_string();
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
+    assert!(posted["warnings"][0].as_str().unwrap().starts_with("The simulation found 1 move(s) that cut into the part"), "{posted}");
+    let warnings = posted["warnings"].to_string();
     for words in [
         "hits what stands taller than the top of its hole",
         "is a chamfer mill, not a drill",

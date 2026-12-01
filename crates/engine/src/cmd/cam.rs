@@ -3266,10 +3266,11 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
-    match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
-        Ok((blank, placement)) => notes.extend(Playback::new(placement, blank, cut).found()),
-        Err(why) => notes.push(format!("The simulation could not be run: {why}")),
-    }
+    let found = match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
+        Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
+        Err(why) => vec![format!("The simulation could not be run: {why}")],
+    };
+    notes.extend(found.iter().cloned());
     // What the program says of itself: each operation's name where it starts, and its tools. Which
     // tool each has is said by its place, as several may have one number.
     let said = p.comments.unwrap_or(true);
@@ -3292,7 +3293,9 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     };
     let mut posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
     posted.notes = in_units(std::mem::take(&mut posted.notes), units);
-    let warnings = notes.iter().filter(|note| !only_noted.contains(note)).cloned().collect();
+    // What it found comes first of what is to be checked: the most there is to check, and first to be seen.
+    let rest = notes.iter().filter(|note| !only_noted.contains(note) && !found.contains(note));
+    let warnings = found.iter().chain(rest).cloned().collect();
     Ok((posted, in_units(notes, units), in_units(warnings, units)))
 }
 
