@@ -5,8 +5,10 @@
 //! The part is given as what level planes cut of it, each with the height up to which it stands for
 //! the part. At each the path has to be as far from it as the tool is wide there.
 
+use std::sync::Arc;
+
 use solidcore_record::{Loop2, Seg2, Vec2};
-use solidcraft_geom::{Aabb2, Loop2Geom, Seg2Geom};
+use solidcraft_geom::{Aabb2, Loop2Geom, Ring, Seg2Geom};
 
 use crate::measure::apart;
 use crate::sim::ToolShape;
@@ -23,16 +25,23 @@ const WORSE: f64 = 0.05;
 /// How much wider than its cutter a shank or a holder is to count as wider, mm.
 const WIDER: f64 = 1e-6;
 
+/// How near an outline is drawn to find what is inside it, mm: as [`Loop2Geom::contains`] draws it,
+/// which does so each time it is asked.
+const DRAWN: f64 = 1e-3;
+/// How much larger than it the box round it is, mm: what rounding could make of its sides.
+const ROUND: f64 = 1e-6;
+
 /// The part at one height, as a level plane there cuts it.
 #[derive(Clone, Debug)]
 pub struct PartAt {
     /// The height up to which this stands for the part: the tool is taken as wide as it is at the
     /// most up to there.
     pub up_to: f64,
-    /// Its pieces, X and Y in the WCS: each one's outline, then its holes.
-    pieces: Vec<Vec<Loop2>>,
+    /// Its pieces, X and Y in the WCS: each one's outline, then its holes, drawn once, each with
+    /// the box round it.
+    pieces: Arc<[Vec<(Aabb2, Ring<Vec2>)>]>,
     /// All their edges, each with the box round it.
-    edges: Vec<(Aabb2, Seg2)>,
+    edges: Arc<[(Aabb2, Seg2)]>,
 }
 
 /// A place on a path with less room than the tool needs.
@@ -54,13 +63,17 @@ impl TooNear {
 impl PartAt {
     pub fn new(up_to: f64, pieces: Vec<Vec<Loop2>>) -> PartAt {
         let edges = pieces.iter().flatten().flat_map(|ring| &ring.segs).map(|seg| (seg.bounds(), *seg)).collect();
+        let drawn = |ring: &Loop2| {
+            let drawn = ring.polyline(DRAWN);
+            (drawn.iter().copied().collect::<Aabb2>().inflated(ROUND), drawn)
+        };
+        let pieces = pieces.iter().map(|rings| rings.iter().map(drawn).collect()).collect();
         PartAt { up_to, pieces, edges }
     }
 
     fn inside(&self, p: Vec2) -> bool {
-        self.pieces
-            .iter()
-            .any(|rings| rings.split_first().is_some_and(|(outline, holes)| outline.contains(p) && !holes.iter().any(|hole| hole.contains(p))))
+        let in_it = |(bounds, drawn): &(Aabb2, Ring<Vec2>)| bounds.contains(p) && drawn.contains(p);
+        self.pieces.iter().any(|rings| rings.split_first().is_some_and(|(outline, holes)| in_it(outline) && !holes.iter().any(in_it)))
     }
 
     /// The edges that may be within `within` of the straight piece of a path from `a` to `b`.

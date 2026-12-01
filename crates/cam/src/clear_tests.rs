@@ -50,6 +50,36 @@ fn inside_the_part_there_is_no_room_and_in_a_hole_there_is_as_much_as_to_its_wal
 }
 
 #[test]
+fn what_is_inside_the_part_is_found_as_by_drawing_its_outlines_each_time() {
+    // A round plate of radius 50 with a round hole of 20 in it that is not in its middle, a square beside it, and a square
+    // island in the hole.
+    let round = |x: f64, y: f64, radius: f64| Loop2 { segs: vec![Seg2::Arc { center: v(x, y), radius, start: 0.0, sweep: std::f64::consts::TAU }] };
+    let pieces = vec![vec![round(0.0, 0.0, 50.0), round(10.0, 5.0, 20.0)], vec![rect(60.0, -10.0, 80.0, 10.0)], vec![rect(8.0, 3.0, 12.0, 7.0)]];
+    let part = PartAt::new(5.0, pieces.clone());
+    let by_hand = |p: Vec2| pieces.iter().any(|rings| rings[0].contains(p) && !rings[1..].iter().any(|hole| hole.contains(p)));
+    let mut places: Vec<Vec2> = (0..90).flat_map(|i| (0..70).map(move |j| v(-56.3 + 1.6 * i as f64, -54.7 + 1.6 * j as f64))).collect();
+    // On and beside the sides, the corners and the middles of all their boxes.
+    for ring in pieces.iter().flatten() {
+        let bounds: Aabb2 = ring.polyline(1e-3).iter().copied().collect();
+        for x in [bounds.min.x, bounds.center().x, bounds.max.x] {
+            for y in [bounds.min.y, bounds.center().y, bounds.max.y] {
+                let off = [-1e-3, -1e-6, -1e-9, -f64::EPSILON, 0.0, f64::EPSILON, 1e-9, 1e-6, 1e-3];
+                places.extend(off.iter().flat_map(|dx| off.iter().map(move |dy| v(x + dx, y + dy))));
+            }
+        }
+    }
+    places.extend([v(f64::NAN, 0.0), v(0.0, f64::NAN), v(f64::INFINITY, 0.0), v(0.0, f64::NEG_INFINITY)]);
+    for p in &places {
+        assert_eq!(part.inside(*p), by_hand(*p), "{p:?}");
+    }
+    let inside = places.iter().filter(|p| part.inside(**p)).count();
+    assert!(inside > 1000 && places.len() - inside > 1000, "{inside} of {}", places.len());
+    // In the plate, its hole, the island in that, the square, and beside them all.
+    let found = [v(-30.0, 0.0), v(20.0, 5.0), v(10.0, 5.0), v(70.0, 0.0), v(55.0, 0.0)].map(|p| part.inside(p));
+    assert_eq!(found, [true, false, true, true, false]);
+}
+
+#[test]
 fn a_way_that_is_not_known_is_anywhere_in_the_box_between_its_ends() {
     // From (0, 0) to (40, 30), and back the other way and along the other diagonal: the same box.
     let block = |x: f64, y: f64| [PartAt::new(5.0, vec![vec![rect(x, y, x + 4.0, y + 4.0)]])];
