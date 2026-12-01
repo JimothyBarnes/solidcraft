@@ -27,6 +27,7 @@ pub(crate) mod browser;
 mod cam;
 mod cam_bodies;
 mod cam_chains;
+mod cam_clear;
 mod cam_drill;
 mod cam_heights;
 mod cam_holes;

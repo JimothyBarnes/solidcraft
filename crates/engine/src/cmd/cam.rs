@@ -402,7 +402,7 @@ fn setup_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Reads the bodies a setup machines, in model coordinates: its model bodies by name, or every
 /// visible body when it lists none.
-fn with_bodies<T>(s: &Session, cmd: &str, setup: &Setup, read: impl FnOnce(&[&solidcraft_doc::ModelBody]) -> Result<T>) -> Result<T> {
+pub(super) fn with_bodies<T>(s: &Session, cmd: &str, setup: &Setup, read: impl FnOnce(&[&solidcraft_doc::ModelBody]) -> Result<T>) -> Result<T> {
     let st = s.world_state()?;
     let bodies: Vec<&solidcraft_doc::ModelBody> = if setup.model_bodies.is_empty() {
         st.bodies.iter().filter(|b| s.body_visible(&b.name)).collect()
@@ -715,7 +715,7 @@ static OPENINGS: std::sync::Mutex<Vec<(u64, Vec<super::cam_pockets::Pocket>)>> =
 /// A number for what a reading of `bodies` in `plane` depends on: their geometry and names, the
 /// plane, and what else was asked of it (`asked`: heights, points). `None` when a body's
 /// geometry has no number, and nothing can be kept.
-fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidcore_record::Plane, asked: &[f64]) -> Option<u64> {
+pub(super) fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidcore_record::Plane, asked: &[f64]) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let geometry = bodies.iter().map(|b| b.geometry_key()).collect::<Option<Vec<u64>>>()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -729,7 +729,7 @@ fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidcore_record::
 /// What `read` gives, or what it gave lately under the same `key`. Reading openings cuts the
 /// bodies and checks exactly that nothing hangs over them, and a form asks again at every change
 /// of a number that leaves them as they were. Only what was read is kept, never a refusal.
-fn read_or_kept<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key: Option<u64>, read: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn read_or_kept<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key: Option<u64>, read: impl FnOnce() -> Result<T>) -> Result<T> {
     let known = key.and_then(|k| kept.lock().ok().and_then(|kept| kept.iter().find(|(at, _)| *at == k).map(|(_, found)| found.clone())));
     if let Some(found) = known {
         return Ok(found);
@@ -2137,7 +2137,9 @@ fn worked_out(
                 "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed, "top": done.top, "z": done.z, "heights": done.heights, "width": done.width,
                 "leg": done.leg, "offset": done.offset, "round": done.round, "entries": done.entries, "leads": done.leads
             });
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: done.leg })
+            let beside = super::cam_clear::chamfer_warnings(s, cmd, setup, &placement, tool, &done);
+            let warnings = done.warnings.into_iter().chain(beside).collect();
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: done.leg })
         }
     }
 }

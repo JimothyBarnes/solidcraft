@@ -2638,6 +2638,281 @@ fn chamfer10() -> Value {
     })
 }
 
+/// A base 100 x 80 x 10 with a boss on it that is `taller` than the base's edge and set in `set_in` from it all
+/// round, and a chamfer mill of 90 degrees, 20 across and 15 to the top of its flutes, tool 6. In the WCS the edge is
+/// at Z -(taller + 1).
+fn bossed(set_in: f64, taller: f64) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    boxed(&mut s, [set_in, set_in, 5.0], [100.0 - 2.0 * set_in, 80.0 - 2.0 * set_in, 5.0 + taller], "join");
+    run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    s
+}
+
+fn chamfer20() -> Value {
+    let mut tool = chamfer10();
+    for (key, value) in [("diameter", 20.0), ("shank_diameter", 20.0), ("flute_length", 15.0), ("overall_length", 100.0)] {
+        tool["geometry"][key] = json!(value);
+    }
+    tool["holder"] = json!({"stick_out": 60.0, "segments": []});
+    tool
+}
+
+/// A chamfer 0.5 wide with the tip 0.5 below it: of 90 degrees, its axis goes 0.5 from the wall and its tip 1 below
+/// the edge, so that `up` above the edge it is `up + 1` from its axis to its side, 10 at the most.
+fn half_wide(more: Value) -> Value {
+    let mut chamfer = json!({"width": 0.5, "tip_below": 0.5});
+    chamfer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    json!({"setup": "setup-1", "tool": 6, "chamfer": chamfer})
+}
+
+const TALLER: &str = "hits what stands taller than the edge";
+
+/// Whether making `params` warns that the tool hits something taller: the same in its form, its toolpath, the
+/// program and the sheet, each once or not at all.
+fn warned_of_taller(s: &mut Session, params: &Value, what: &str) -> bool {
+    let warnings = crate::cmd::manufacture_preview(s, "cam.op.chamfer", params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+    let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(TALLER)).collect();
+    assert!(found.len() <= 1 && found.iter().all(|w| w.about == About::Tool), "{what}: {warnings:?}");
+    let id = run(s, "cam.op.chamfer", params.clone())["id"].clone();
+    for notes in notes_everywhere(s, &id) {
+        assert_eq!(notes.matches(TALLER).count(), found.len(), "{what}: {notes}");
+    }
+    run(s, "cam.op.delete", json!({"id": id}));
+    found.len() == 1
+}
+
+#[test]
+fn a_chamfer_that_hits_something_taller_than_its_edge_is_warned_of_everywhere_and_refused_nowhere() {
+    // The boss is 25 taller, where the tool is 10 from its axis to its side: that is 0.5 and what it is set in from its
+    // edge. Whichever way the edge is named.
+    for (set_in, hits) in [(3.0, true), (5.0, true), (8.0, true), (9.4, true), (9.6, false), (12.0, false)] {
+        let mut s = bossed(set_in, 25.0);
+        let top = -26.0;
+        for (way, params) in [
+            ("picked on the model", half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}))),
+            ("outside", half_wide(json!({"edges": "outside", "top": top}))),
+            ("all", half_wide(json!({"edges": "all", "top": top}))),
+            ("picked", half_wide(json!({"edges": "picked", "outside": true, "top": top}))),
+            ("by its heights", {
+                let mut params = half_wide(json!({"edges": "outside"}));
+                params["heights"] = json!({"top": {"from": "z", "offset": top}});
+                params
+            }),
+        ] {
+            assert_eq!(warned_of_taller(&mut s, &params, &format!("set in {set_in}, {way}")), hits, "set in {set_in}, {way}");
+        }
+        // At the part's own top nothing is taller.
+        assert!(!warned_of_taller(&mut s, &half_wide(json!({})), "the part's top"));
+    }
+    // It is as wide as it is at the top of what it passes: 4 beside a boss 3 taller, and 1.5 beside one of 0.5.
+    for (taller, needs) in [(3.0, 4.0), (0.5, 1.5), (8.5, 9.5), (9.5, 10.0)] {
+        for (more, hits) in [(-0.1, true), (0.1, false)] {
+            let mut s = bossed(needs - 0.5 + more, taller);
+            let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
+            assert_eq!(warned_of_taller(&mut s, &params, "low"), hits, "{taller} taller, {more} from {needs}");
+        }
+    }
+}
+
+#[test]
+fn a_chamfers_shank_and_holder_are_kept_from_what_is_taller_and_so_is_its_whole_width_across_the_air() {
+    let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
+    // A shank 26 across from the top of the flutes, 15 above the tip and so 14 above the edge, and a holder 40 across
+    // from 20 above the tip: what is taller than where they begin has to be as far as they are wide.
+    for (taller, shank, holder, needs) in
+        [(13.0, 26.0, None, 10.0), (25.0, 26.0, None, 13.0), (18.0, 20.0, Some(20.0), 10.0), (25.0, 20.0, Some(20.0), 20.0)]
+    {
+        for (more, hits) in [(-0.1, true), (0.1, false)] {
+            let mut s = bossed(needs - 0.5 + more, taller);
+            let mut tool = chamfer20();
+            tool["geometry"]["shank_diameter"] = json!(shank);
+            if let Some(stick_out) = holder {
+                tool["holder"] = json!({"stick_out": stick_out, "segments": [{"length": 30.0, "lower_diameter": 40.0, "upper_diameter": 40.0}]});
+            }
+            run(&mut s, "cam.tool.edit", json!({"number": 6, "tool": tool}));
+            assert_eq!(warned_of_taller(&mut s, &params, "shank"), hits, "{taller} taller, shank {shank}, holder {holder:?}, {more}");
+        }
+    }
+    // A boss 30 x 30 up to Z 15 of the model on a plate, and a wall up to 40 `gap` across from it: the tool goes 0.5
+    // from the boss. Up to 5.5 it was refused already, as the tool and its arcs do not fit between them.
+    for (gap, hits) in [(8.0, true), (9.0, true), (10.4, true), (14.0, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 120, "width": 60, "height": 5, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [15.0, 15.0, 0.0], [30.0, 30.0, 15.0], "join");
+        boxed(&mut s, [45.0 + gap, 0.0, 0.0], [20.0, 60.0, 40.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let params = half_wide(json!({"edges": "chains", "chains": [[30, 15, 15]]}));
+        assert_eq!(warned_of_taller(&mut s, &params, "across"), hits, "a gap of {gap}");
+    }
+}
+
+/// A base 100 x 80 x 10 with a boss 25 taller in its middle, `set_in` from its two long edges: round, or a cone that
+/// is 30 narrower at its top.
+fn round_bossed(set_in: f64, cone: bool) -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    let across = 80.0 - 2.0 * set_in;
+    let mut params = json!({"diameter": across, "height": 25, "base": [50, 40, 10], "operation": "join", "targets": ["Plate"]});
+    if cone {
+        params["top_diameter"] = json!(across - 30.0);
+    }
+    run(&mut s, if cone { "solid.cone" } else { "solid.cylinder" }, params);
+    run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    s
+}
+
+/// What the form of a chamfer says of something taller.
+fn taller_in_its_form(s: &Session, params: &Value) -> Option<String> {
+    let warnings = crate::cmd::manufacture_preview(s, "cam.op.chamfer", params).unwrap_or_else(|why| panic!("{params}: {why}")).warnings;
+    assert!(!warnings.iter().any(|w| w.text.contains("could not be looked at")), "{params}: {warnings:?}");
+    warnings.into_iter().map(|w| w.text).find(|text| text.contains("what stands taller than the edge"))
+}
+
+#[test]
+fn a_chamfer_is_warned_of_for_what_is_taller_where_the_simulation_finds_it_cut() {
+    // The simulation works by heights over a grid, and knows nothing of the warning: they have to say the same. (It
+    // takes long with a cone, on a fine grid.)
+    let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
+    for (kind, set_in, taller, cell) in [
+        ("square", 3.0, 25.0, 0.25),
+        ("square", 5.0, 25.0, 0.25),
+        ("square", 8.0, 25.0, 0.25),
+        ("square", 12.0, 25.0, 0.25),
+        ("square", 3.0, 6.0, 0.25),
+        ("square", 3.0, 1.0, 0.25),
+        ("rounded", 5.0, 25.0, 0.5),
+        ("rounded", 12.0, 25.0, 0.5),
+        ("round", 8.0, 25.0, 0.25),
+        ("cone", 2.0, 25.0, 1.0),
+        ("cone", 14.0, 25.0, 1.0),
+    ] {
+        let what = format!("{kind}, set in {set_in}, {taller} taller");
+        let mut s = if kind == "square" || kind == "rounded" { bossed(set_in, taller) } else { round_bossed(set_in, kind == "cone") };
+        if kind == "rounded" {
+            let (z, far) = (10.0 + taller, 100.0 - set_in);
+            let edges = json!([[50.0, set_in, z], [50.0, 80.0 - set_in, z], [set_in, 40.0, z], [far, 40.0, z]]);
+            run(&mut s, "solid.fillet", json!({"radius": 3, "edges": edges}));
+        }
+        let warned = taller_in_its_form(&s, &params).is_some();
+        run(&mut s, "cam.op.chamfer", params.clone());
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": cell}));
+        assert_eq!(warned, sim["gouge_count"].as_u64() > Some(0), "{what}: {}", sim["gouges"]);
+    }
+}
+
+#[test]
+fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
+    let along = |picks: Value| half_wide(json!({"edges": "chains", "chains": picks}));
+    // A boss 30 x 30 with a wall 25 taller all round it, `gap` away. Along the boss the tool's axis is 0.5 from it, which
+    // needs a gap of 10.5; where its arcs on to it and off it begin and end it is 2 further out, and that needs 12.5.
+    // (The simulation leaves out what is within 0.75 of a cell of the tool's edge, 0.19 here, and can't see the 0.1
+    // that is missing at 12.4: 0015.)
+    for (gap, hits) in [(9.0, true), (11.0, true), (12.4, true), (12.6, false)] {
+        let mut s = Session::default();
+        let (size, inside) = (70.0 + 2.0 * gap, 30.0 + 2.0 * gap);
+        run(&mut s, "solid.box", json!({"length": size, "width": size, "height": 40, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [20.0, 20.0, 5.0], [inside, inside, 50.0], "cut");
+        boxed(&mut s, [20.0 + gap, 20.0 + gap, 0.0], [30.0, 30.0, 15.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let params = along(json!([[35.0 + gap, 20.0 + gap, 15.0]]));
+        assert_eq!(taller_in_its_form(&s, &params).is_some(), hits, "a gap of {gap}");
+        let id = run(&mut s, "cam.op.chamfer", params)["id"].clone();
+        let made = run(&mut s, "cam.op.toolpath", json!({"id": id}));
+        assert_eq!(made["numbers"]["leads"], json!([2.0]));
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.25}));
+        let seen = hits && gap < 12.5 - 0.19;
+        assert_eq!(sim["gouge_count"].as_u64() > Some(0), seen, "a gap of {gap}: {}", sim["gouges"]);
+    }
+    // A boss in two steps, 3 taller than the edge and then 25: 4 is needed beside the first and 10 beside the second,
+    // and there is 0.5 more than each is set in. The one that misses the most is named.
+    for (low, tall, needs) in [(4.0, 8.0, Some("needs 10.000 mm")), (3.0, 12.0, Some("needs 4.000 mm")), (4.0, 10.0, None)] {
+        let mut s = bossed(low, 3.0);
+        boxed(&mut s, [tall, tall, 10.0], [100.0 - 2.0 * tall, 80.0 - 2.0 * tall, 25.0], "join");
+        let said = taller_in_its_form(&s, &along(json!([[50, 0, 10]])));
+        assert_eq!(said.is_some(), needs.is_some(), "{low} and {tall}: {said:?}");
+        assert!(needs.is_none_or(|needs| said.as_deref().is_some_and(|said| said.contains(needs))), "{low} and {tall}: {said:?}");
+    }
+    // The boss's own top edge, where nothing is taller, and the base's, whichever is picked first. The way round the
+    // one is not taken for the way round the other.
+    for (set_in, hits) in [(5.0, true), (12.0, false)] {
+        let s = bossed(set_in, 25.0);
+        let (top, base) = (json!([50.0, set_in, 35.0]), json!([50.0, 0.0, 10.0]));
+        for picks in [json!([top, base]), json!([base, top])] {
+            let said = taller_in_its_form(&s, &along(picks.clone()));
+            assert_eq!(said.is_some(), hits, "{picks}: {said:?}");
+            assert!(said.is_none_or(|said| said.contains("taller than the edge (Z -26.000 mm)")), "{picks}");
+        }
+    }
+    // Another body of the setup, 25 taller and `gap` beside the one whose edge it is.
+    for (gap, hits) in [(8.0, true), (14.0, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        run(&mut s, "solid.box", json!({"length": 20, "width": 80, "height": 35, "corner": [100.0 + gap, 0, 0], "body_name": "Post"}));
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        assert_eq!(taller_in_its_form(&s, &along(json!([[50, 0, 10]]))).is_some(), hits, "a body {gap} away");
+    }
+}
+
+#[test]
+fn beside_a_sloping_wall_a_chamfers_tool_is_as_wide_as_it_is_at_each_height() {
+    // The cone's wall goes in by 0.6 for each millimetre up. `up` above the edge the tool is `up + 1` from its axis
+    // to its side, and 10 from 9 up, and the wall is 0.5, what it is set in and 0.6 of `up` away: the most is
+    // missing at 9, where the tool's side turns, 4.1 less what it is set in. Another 0.1 is asked for beside a wall
+    // that is not upright. Read at the steps alone (8.33 is the nearest below 9) the first would be let past;
+    // with the tool as wide as at the top of each, the last would be warned of.
+    let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
+    for (set_in, says) in [(3.0, Some("hits")), (4.0, Some("hits")), (4.15, Some("all but touches")), (4.3, None)] {
+        let said = taller_in_its_form(&round_bossed(set_in, true), &params);
+        let how = said.as_deref().map(|text| if text.contains(" hits what") { "hits" } else { "all but touches" });
+        assert_eq!(how, says, "set in {set_in}: {said:?}");
+    }
+}
+
+#[test]
+fn a_chamfer_whose_tip_goes_into_what_is_lower_than_its_edge_is_warned_of_everywhere_and_refused_nowhere() {
+    // A boss that is `taller` than the base it is on, set in 20 from its edge: the chamfer is 0.5 down its top edge, and
+    // the tip `below` that. The base is in its way where it is nearer to the edge than the tip is. The simulation
+    // lets a chamfer cut as deep into the part as it is meant to, 0.5, wherever that is (0018): it finds only what is
+    // cut deeper than that.
+    let lower = "cuts into what is lower than the edge";
+    for (below, taller, hits, found_by_simulation) in [
+        (0.5, 0.6, true, false),
+        (0.5, 0.9, true, false),
+        (0.5, 1.1, false, false),
+        (0.5, 5.0, false, false),
+        (2.0, 0.6, true, true),
+        (2.0, 1.9, true, true),
+        (2.0, 2.4, true, false),
+        (2.0, 2.6, false, false),
+    ] {
+        let mut s = bossed(20.0, taller);
+        for (way, more) in [("outside", json!({})), ("all", json!({"edges": "all"})), ("picked", json!({"edges": "picked", "outside": true}))] {
+            let what = format!("{taller} taller, the tip {below} below, {way}");
+            let mut params = half_wide(more);
+            params["chamfer"]["tip_below"] = json!(below);
+            let warnings = crate::cmd::manufacture_preview(&s, "cam.op.chamfer", &params).unwrap_or_else(|why| panic!("{what}: {why}")).warnings;
+            let found: Vec<_> = warnings.iter().filter(|w| w.text.contains(lower)).collect();
+            assert!(found.len() == usize::from(hits) && found.iter().all(|w| w.about == About::Passes), "{what}: {warnings:?}");
+            let id = run(&mut s, "cam.op.chamfer", params)["id"].clone();
+            for notes in notes_everywhere(&mut s, &id) {
+                assert_eq!(notes.matches(lower).count(), usize::from(hits), "{what}: {notes}");
+                assert!(!notes.contains(TALLER), "{what}: {notes}");
+            }
+            if way == "outside" {
+                let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.2}));
+                assert_eq!(sim["gouge_count"].as_u64() > Some(0), found_by_simulation, "{what}: {}", sim["gouges"]);
+            }
+            run(&mut s, "cam.op.delete", json!({"id": id}));
+        }
+    }
+}
+
 #[test]
 fn a_chamfer_goes_round_the_parts_top_edge_and_the_simulation_takes_it_as_meant() {
     use std::f64::consts::PI;
