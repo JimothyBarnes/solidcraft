@@ -2543,12 +2543,13 @@ fn rest_machining_and_the_simulation_go_by_an_operations_own_tool_where_two_shar
         for notes in notes_everywhere(&mut s, &id) {
             assert_eq!(notes.matches(words).count(), usize::from(!with_flat), "{what}: {notes}");
         }
-        // Straight down 10 into the stock: the flat one takes a cylinder, and the ball half a ball.
+        // Straight down 10 into the stock: the flat one takes a cylinder, and the ball half a ball. (The cells within
+        // 0.75 of one from the tool's edge keep the part: of 0.5 that is 7% of the cylinder, and of 0.1 1.4%.)
         let mut s = drilling();
         let tool = both(&mut s);
         let drill = json!({"holes": [[0, 0]], "depth": 9, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 2000, "feed": 100});
         run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": tool, "drill": drill}));
-        let removed = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}))["operations"][0]["removed"].as_f64().unwrap();
+        let removed = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.1}))["operations"][0]["removed"].as_f64().unwrap();
         let expected = std::f64::consts::PI * if with_flat { 1000.0 } else { 2000.0 / 3.0 };
         assert!((removed - expected).abs() < 0.03 * expected, "{what}: {removed}, by hand {expected}");
     }
