@@ -3528,16 +3528,24 @@ fn a_thin_post_that_leans_is_not_missed_beside_a_hole() {
     for (away, hits) in [(2.9, true), (3.1, false)] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, -40, 0], "body_name": "Plate"}));
+        // Up the model is down this sketch.
         run(&mut s, "sketch.create", json!({"plane": "XZ"}));
-        run(&mut s, "sketch.line", json!({"points": [[25, 5], [25.5, 5], [75.5, 115], [75, 115]], "closed": true}));
+        run(&mut s, "sketch.line", json!({"points": [[25, -5], [25.5, -5], [75.5, -115], [75, -115]], "closed": true}));
         run(&mut s, "sketch.finish", json!({}));
         let extrude = json!({"distance": 2, "direction": "symmetric", "operation": "join", "profiles": "all", "targets": ["Plate"]});
         run(&mut s, "solid.extrude", extrude);
         let bounds = s.world_state().unwrap().bodies[0].body.exact_bounds().unwrap();
         assert!((bounds.max.z - 115.0).abs() < 1e-6 && bounds.min.z.abs() < 1e-6, "{bounds:?}");
+        // Where its middle is at that height, and how wide it is each way.
+        let x = 25.25 + (58.125 - 5.0) * 50.0 / 110.0;
+        let body = s.world_state().unwrap().bodies[0].body.clone();
+        let plane = solidcore_record::Plane { origin: [0.0, 0.0, 58.125].into(), x: [1.0, 0.0, 0.0].into(), y: [0.0, 1.0, 0.0].into() };
+        let cut = crate::cmd::cam_outline::cut_faces(&body, &plane).unwrap().unwrap();
+        let ring: solidcraft_geom::Aabb2 = solidcraft_geom::Loop2Geom::polyline(&cut.faces[0][0], 1e-3).iter().copied().collect();
+        assert!((ring.center().x - x).abs() < 1e-6 && (ring.size().x - 0.5).abs() < 1e-6 && (ring.size().y - 2.0).abs() < 1e-6, "{ring:?}");
+        let x = x - 50.0;
         run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
         run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
-        let x = 25.25 + (58.125 - 5.0) * 50.0 / 110.0 - 50.0;
         let drill = json!({"holes": [[x, -1.0 - away]], "top": -106.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
         let params = json!({"setup": "setup-1", "tool": 6, "drill": drill});
         let what = format!("{away} from its side");
