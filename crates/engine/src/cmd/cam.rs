@@ -3256,12 +3256,10 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let (program, at) =
         program.ok_or_else(|| bad(cmd, format!("setup '{}' has no operations to post", setup.id)))?.without_needless_changes_marked(&marks);
     // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
-    let placement = match placed {
-        Some(placement) => placement,
-        None => cam_origin::place(s, cmd, setup)?.placement,
-    };
-    match blank_of(s, cmd, setup, &placement, None) {
-        Ok(blank) => notes.extend(Playback::new(placement, blank, cut).found()),
+    // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
+    let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
+    match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
+        Ok((blank, placement)) => notes.extend(Playback::new(placement, blank, cut).found()),
         Err(why) => notes.push(format!("The simulation could not be run: {why}")),
     }
     // What the program says of itself: each operation's name where it starts, and its tools. Which

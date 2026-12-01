@@ -607,10 +607,12 @@ pub struct Simulation {
     pub tolerance: f64,
     /// The volume removed so far, mm³.
     pub removed: f64,
-    /// How many moves have cut into the part, and the first [`MAX_LISTED`] of them.
+    /// How many moves have cut into the part, and the first [`MAX_LISTED`] of them; where a later
+    /// one is deeper than all of those, the deepest is there in place of the last.
     pub gouge_count: usize,
     pub gouges: Vec<Gouge>,
-    /// How many rapids have passed through material, and the first [`MAX_LISTED`] of them.
+    /// How many rapids have passed through material, and the first [`MAX_LISTED`] of them, the
+    /// deepest of all with them in the same way.
     pub rapid_hit_count: usize,
     pub rapid_hits: Vec<RapidHit>,
     /// How far below the stock's bottom the lowest cut went, mm (0 when none did).
@@ -618,9 +620,21 @@ pub struct Simulation {
     /// The stock's top before anything was cut: no material is above it.
     pub top: f64,
     /// How many moves have brought a tool's shank or holder into material, and the first
-    /// [`MAX_LISTED`] of them.
+    /// [`MAX_LISTED`] of them, the deepest of all with them in the same way.
     pub body_hit_count: usize,
     pub body_hits: Vec<BodyHit>,
+}
+
+/// Adds `hit` to the first [`MAX_LISTED`] that are listed. Once there are that many, one that is
+/// deeper than all of them takes the last one's place: the deepest of all is always listed.
+fn list<T>(listed: &mut Vec<T>, hit: T, depth: impl Fn(&T) -> f64) {
+    if listed.len() < MAX_LISTED {
+        listed.push(hit);
+    } else if listed.iter().all(|other| depth(other) < depth(&hit))
+        && let Some(last) = listed.last_mut()
+    {
+        *last = hit;
+    }
 }
 
 impl Simulation {
@@ -771,21 +785,15 @@ impl Simulation {
             }
             if let Some(gouge) = found.gouge {
                 self.gouge_count += 1;
-                if self.gouges.len() < MAX_LISTED {
-                    self.gouges.push(gouge);
-                }
+                list(&mut self.gouges, gouge, |gouge| gouge.depth);
             }
             if let Some(hit) = found.hit {
                 self.rapid_hit_count += 1;
-                if self.rapid_hits.len() < MAX_LISTED {
-                    self.rapid_hits.push(hit);
-                }
+                list(&mut self.rapid_hits, hit, |hit| hit.depth);
             }
             if let Some(hit) = found.body {
                 self.body_hit_count += 1;
-                if self.body_hits.len() < MAX_LISTED {
-                    self.body_hits.push(hit);
-                }
+                list(&mut self.body_hits, hit, |hit| hit.depth);
             }
         }
         Ok(CutReport {

@@ -326,7 +326,9 @@ fn a_faced_and_drilled_part_posts_as_one_program() {
     let text = haas["text"].as_str().unwrap();
     let join = "\nX-43.\nG0 Z5.\nZ25.\nM9\nM5\nG28 G91 Z0.\nG90\nM1\n(DRILL 2)\nT3 M6 (10 MM DRILL)\nS3183 M3\nM8\nG0 X-20. Y-10.\nG43 H3 Z25.\nG99 G83 X-20. Y-10. Z-11. R5. Q3. F636.6\n";
     assert!(text.contains(join), "{text}");
-    assert!(haas["notes"].as_array().unwrap().is_empty(), "{haas}");
+    // The block has no holes where they are drilled, and that is what the simulation finds.
+    let notes = haas["notes"].as_array().unwrap();
+    assert!(notes.len() == 1 && notes[0].as_str().unwrap().starts_with("The simulation found 3 move(s) that cut into the part"), "{haas}");
     for post in ["rs274", "fanuc_mill"] {
         let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post, "units": "inch"}));
         let text = posted["text"].as_str().unwrap();
@@ -4043,9 +4045,10 @@ fn a_program_names_its_operations_and_its_tools_unless_asked_not_to() {
     assert!(text.contains("\nG90\n(FACE 1)\nT4 M6 (20 MM FLAT END MILL)\nS3183 M3\n"), "{text}");
     assert!(text.contains("\nG0 Z5.\nZ25.\n(OUTSIDE ROUGH 50)\nG0 X2. Y-33.\nZ5.\n"), "{text}");
     assert!(text.contains("\nG28 G91 Z0.\nG90\nM1\n(DRILL 3)\nT3 M6 (10 MM DRILL)\nS3183 M3\n"), "{text}");
-    // All there is to say is that the contour cuts the part free.
+    // All there is to say is that the contour cuts the part free, and that the block has no holes where they are drilled.
     let notes = haas["notes"].as_array().unwrap();
-    assert!(notes.len() == 1 && notes[0].as_str().unwrap().contains("nothing holds a part that is cut all the way down"), "{haas}");
+    assert!(notes.len() == 2 && notes[0].as_str().unwrap().contains("nothing holds a part that is cut all the way down"), "{haas}");
+    assert!(notes[1].as_str().unwrap().starts_with("The simulation found 3 move(s) that cut into the part"), "{haas}");
     // The diameters are in the program's units.
     let inch = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "inch"}));
     let inch = inch["text"].as_str().unwrap();
@@ -4163,6 +4166,27 @@ fn a_program_says_what_the_simulation_leaves_out_and_finds_with_the_bodies_that_
 }
 
 #[test]
+fn a_program_of_a_setup_with_nothing_to_machine_is_posted_and_says_that_it_is_not_simulated() {
+    // A toolpath made by hand needs no model, and nothing is refused that was posted before.
+    let mut s = shop();
+    let words = "The simulation could not be run: ";
+    let params = json!({"setup": "setup-1", "post": "haas_mill"});
+    let said = |s: &mut Session| {
+        let posted = run(s, "cam.post", params.clone());
+        let form = crate::cmd::manufacture_program(s, &params).unwrap();
+        assert!(posted["text"].as_str() == Some(form.text.as_str()) && form.text.contains("X10."), "{posted}");
+        (posted["notes"].to_string().matches(words).count(), form.notes.iter().filter(|note| note.contains(words)).count())
+    };
+    assert_eq!(said(&mut s), (1, 1), "no bodies");
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}));
+    assert_eq!(said(&mut s), (0, 0), "a block");
+    show(&mut s, "Block", false);
+    assert_eq!(said(&mut s), (1, 1), "hidden");
+    show(&mut s, "Block", true);
+    assert_eq!(said(&mut s), (0, 0), "shown again");
+}
+
+#[test]
 fn a_form_is_shown_the_program_before_it_is_saved() {
     // The block with its drill and its end mill, and nothing to cut yet: the reason, as
     // `cam.post` gives it.
@@ -4179,7 +4203,8 @@ fn a_form_is_shown_the_program_before_it_is_saved() {
     assert_eq!(Some(shown.text.as_str()), posted["text"].as_str());
     assert_eq!((Some(shown.lines as u64), Some(shown.moves as u64)), (posted["lines"].as_u64(), posted["moves"].as_u64()));
     assert!(shown.text.starts_with("%\nO00012 (SETUP 1)\n") && shown.text.contains("\n(DRILL 2)\nT3 M6 (10 MM DRILL)\n"), "{}", shown.text);
-    assert!(shown.notes.is_empty(), "{:?}", shown.notes);
+    // The block has no holes where they are drilled, and that is what the simulation finds.
+    assert!(shown.notes.len() == 1 && shown.notes[0].starts_with("The simulation found 3 move(s) that cut into the part"), "{:?}", shown.notes);
     // It follows what is asked, and writes no file whatever it is told.
     let dir = std::env::temp_dir().join(format!("solidcraft-cam-shown-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
