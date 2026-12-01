@@ -223,10 +223,11 @@ mod tests {
 
     #[test]
     fn a_shadow_has_what_is_exact_apart_from_what_is_only_measured() {
-        // How far out its lines and arcs go along X, of those that are exact and of those that are measured.
+        // How far out its lines and arcs go the other way along X, of those that are exact and of those that are
+        // measured. (A ring's seam goes round its tube where X is greatest, and is as far out there as its outline.)
         let out = |part: &PartAt| {
             let needs = |needs: f64| {
-                let path = [(Vec2 { x: 100.0, y: -50.0 }, Vec2 { x: 100.0, y: 50.0 })];
+                let path = [(Vec2 { x: -100.0, y: -50.0 }, Vec2 { x: -100.0, y: 50.0 })];
                 solidcraft_cam::too_near(&path, std::slice::from_ref(part), |_| needs, 0.0).unwrap()
             };
             needs(99.0).map(|found| 100.0 - found.room)
@@ -241,7 +242,7 @@ mod tests {
             assert!(out(&shadow.measured).is_none() && shadow.off < 1e-3 && shadow.freeform.is_none(), "{want}: {}", shadow.off);
         }
         // One that leans by 45 degrees along X (`solid.torus` takes no axis): its outline is 20 cos 45 + 6 out, and is
-        // measured; its edges are not so far out. One that stands is as far out as its tube, however that is known.
+        // measured; on this side its edges are not so far out. One that stands is as far out as its tube, however that is known.
         for (degrees, want) in [(45.0_f64, 20.0 * std::f64::consts::FRAC_1_SQRT_2 + 6.0), (90.0, 6.0)] {
             let flat = made("solid.torus", json!({"major": 20, "minor": 6}));
             let turned = solidcraft_kernel::transform(&flat, Vec3 { x: 0.0, y: 0.0, z: 40.0 }, Vec3::ZERO, Vec3::Y, degrees.to_radians()).unwrap();
