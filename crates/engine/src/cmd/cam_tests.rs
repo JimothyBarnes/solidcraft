@@ -3267,6 +3267,30 @@ fn the_way_from_one_operation_to_the_next_is_looked_at_as_the_machine_goes_it() 
 }
 
 #[test]
+fn a_way_over_what_is_lower_than_the_tip_is_clear_where_another_goes_lower() {
+    // A wall at the back, up to Z -1, and a boss in the middle, X -10 to 10 and up to Z -40. The second operation comes
+    // across it from the first at its clearance height, 10 over it or 5 lower than it, and goes between its own two
+    // holes, beside the boss, at Z -55.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (clearance, hits) in [(-30.0, 0), (-45.0, 1)] {
+        let mut s = beside_a_wall(10.0, 60.0);
+        boxed(&mut s, [40.0, 30.0, 5.0], [20.0, 15.0, 26.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        for holes in [json!([[-30, 0]]), json!([[30, 0], [30, -20]])] {
+            let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let heights = json!({"retract": at(-55.0), "clearance": at(clearance)});
+            run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 6, "heights": heights, "drill": drill}));
+        }
+        for (command, params) in [("cam.setup.sheet", json!({"setup": "setup-1"})), ("cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))] {
+            let said = run(&mut s, command, params)["notes"].to_string();
+            assert_eq!(said.matches("hits the part on its way across").count(), hits, "{clearance}, {command}: {said}");
+            assert!(!said.contains("may hit the part") && !said.contains("could not be looked at"), "{clearance}, {command}: {said}");
+        }
+    }
+}
+
+#[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
     // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller.
