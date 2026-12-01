@@ -371,6 +371,53 @@ mod tests {
     }
 
     #[test]
+    fn the_heights_over_a_free_form_face_that_bulges_out_past_its_edges_are_those_of_one_ray_at_a_time() {
+        // A loft through circles of 10, 20 and 10, 7 apart: its side's edges are no further than 5 from its middle, or
+        // along its seam, and its belly is 10.
+        let mut s = plate(&[]);
+        for (name, z, diameter) in [("S0", 10, 10), ("S1", 17, 20), ("S2", 24, 10)] {
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [20, 15, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": diameter}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
+        run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+        let st = s.world_state().unwrap();
+        let body = &st.bodies[0].body;
+        let bounds = body.exact_bounds().unwrap();
+        assert!((bounds.max.z - 24.0).abs() < 1e-6, "{bounds:?}");
+        let field = HeightField::flat(Vec2 { x: -2.0, y: -2.0 }, Vec2 { x: 42.0, y: 32.0 }, 0.5, 0.0).unwrap();
+        let heights = part_heights(&[("Plate", body)], &Plane::XY, &field, 30.0, -5.0).unwrap();
+        // All the cells that are wrong, not only the first.
+        let (mut wrong, mut belly, mut refused) = (Vec::new(), 0, 0);
+        for j in 0..field.ny {
+            for i in 0..field.nx {
+                let at = field.centre(i, j);
+                let fire = |by: f64| body.fire_ray(Vec3 { x: at.x + by, y: at.y + by, z: 31.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
+                let Ok(hit) = fire(0.0).or_else(|_| fire(BESIDE)) else {
+                    refused += 1;
+                    continue;
+                };
+                let one = hit.map_or(-5.0, |hit| 31.0 - hit.depth);
+                let out = (at.x - 20.0).hypot(at.y - 15.0);
+                belly += usize::from(out > 6.0 && out < 9.0 && one > 11.0);
+                let height = heights[j * field.nx + i];
+                if !((height - one).abs() < 2e-3) {
+                    wrong.push((at.x, at.y, height, one));
+                }
+            }
+        }
+        let most = wrong.iter().map(|(_, _, height, one)| (height - one).abs()).fold(0.0, f64::max);
+        assert!(belly > 300 && refused < 10, "{belly} cells over the belly, {refused} refused");
+        assert!(
+            wrong.is_empty(),
+            "{} cells of {belly} over the belly are wrong, by up to {most}: {:?}",
+            wrong.len(),
+            wrong.iter().take(6).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn where_rays_fired_together_have_an_error_each_is_fired_alone_and_none_is_taken_for_nothing_there() {
         let at: Vec<Vec2> = (0..5).map(|k| Vec2 { x: k as f64, y: 0.0 }).collect();
         // Alone the second has nothing there, the third an error which it has not beside its middle.
