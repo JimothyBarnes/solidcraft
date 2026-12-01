@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod chamfer;
+mod clear;
 mod contour;
 mod cycle;
 mod design_tools;
@@ -48,6 +49,7 @@ pub use chamfer::{
     CHAMFER_TIP_ANGLES, CHAMFER_TOOLS, ChamferChain, ChamferEdges, ChamferOp, ChamferWall, Chamfered, DEFAULT_CHAMFER_TIP_BELOW,
     DEFAULT_CHAMFER_WIDTH, MIN_CHAMFER_WIDTH,
 };
+pub use clear::{PartAt, TooNear, too_near};
 pub use contour::{
     ContourOp, ContourSide, Contoured, CutDirection, DEFAULT_CONTOUR_CLEAR, DEFAULT_CONTOUR_STEPDOWN, DEFAULT_CONTOUR_STEPOVER, DEFAULT_LEAD_RADIUS,
     DEFAULT_TAB_HEIGHT, DEFAULT_TAB_WIDTH, MAX_CONTOUR_LEVELS, MAX_CONTOUR_OPENINGS, MAX_CONTOUR_PASSES, MAX_TABS, Tabs, WALL_TOOLS,
