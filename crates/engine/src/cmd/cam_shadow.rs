@@ -31,28 +31,44 @@ const POINT: f64 = 1e-6;
 /// What of some bodies is above a height, seen from above.
 #[derive(Clone)]
 pub(super) struct Shadow {
-    /// The lines and arcs that its edge is among, all in it.
+    /// The lines and arcs that its edge is among, all in it, but for those that are `measured`.
     pub part: PartAt,
-    /// How far off they may be, mm, as far as that is known.
+    /// How far off those may be at the most, mm.
     pub off: f64,
-    /// Whether some were only measured at samples, which is no bound between them.
-    pub sampled: bool,
+    /// Those that were only measured at samples, which is no bound between them.
+    pub measured: PartAt,
+    /// How far off those are at the samples at the most, mm.
+    pub measured_off: f64,
     /// Whether it has faces that are free-form, whose silhouettes the kernel can miss parts of.
     pub freeform: bool,
 }
 
 /// The shadow of `bodies` (each with its name, for errors) above `plane`.
 pub(super) fn shadow(bodies: &[(&str, &Body)], plane: &Plane) -> Result<Shadow, String> {
-    let mut segs: Vec<Seg2> = Vec::new();
-    let mut shadow = Shadow { part: PartAt::of_edges(0.0, Vec::new()), off: 0.0, sampled: false, freeform: false };
+    let mut found = Found::default();
     for &(name, body) in bodies {
         let of = |why: String| format!("body '{name}' from above: {why}");
         let Some(above) = cut_faces(body, plane).map_err(of)? else { continue };
-        edges(&above.kept, plane, &mut segs).map_err(of)?;
-        silhouettes(&above.kept, plane, &mut segs, &mut shadow).map_err(of)?;
+        edges(&above.kept, plane, &mut found.segs).map_err(of)?;
+        silhouettes(&above.kept, plane, &mut found).map_err(of)?;
     }
-    shadow.part = PartAt::of_edges(0.0, segs);
-    Ok(shadow)
+    Ok(Shadow {
+        part: PartAt::of_edges(0.0, found.segs),
+        off: found.off,
+        measured: PartAt::of_edges(0.0, found.measured),
+        measured_off: found.measured_off,
+        freeform: found.freeform,
+    })
+}
+
+/// What is found of a shadow so far.
+#[derive(Default)]
+struct Found {
+    segs: Vec<Seg2>,
+    off: f64,
+    measured: Vec<Seg2>,
+    measured_off: f64,
+    freeform: bool,
 }
 
 /// Adds the edges of `kept`, seen in `plane`, to `segs`.
@@ -77,37 +93,33 @@ fn edges(kept: &Body, plane: &Plane, segs: &mut Vec<Seg2>) -> Result<(), String>
     Ok(())
 }
 
-/// Adds the silhouettes of `kept`'s curved faces, seen from above `plane`, to `segs`, and what is
-/// known of them to `shadow`.
-fn silhouettes(kept: &Body, plane: &Plane, segs: &mut Vec<Seg2>, shadow: &mut Shadow) -> Result<(), String> {
+/// Adds the silhouettes of `kept`'s curved faces, seen from above `plane`, to what is `found`.
+fn silhouettes(kept: &Body, plane: &Plane, found: &mut Found) -> Result<(), String> {
     let said = |e: hlr::HlrError| format!("its outline can't be found ({e:?})");
     let opts = hlr::Options { trim_samples: SAMPLES, threads: 1, freeform: true, ..hlr::Options::default() };
     let def = hlr::prepare(kept.record(), &opts).map_err(said)?;
     if let Some((_, why)) = def.report.unsupported_trims.first() {
         return Err(format!("a face can't be read ({why})"));
     }
-    shadow.freeform |= !def.report.freeform_faces.is_empty();
+    found.freeform |= !def.report.freeform_faces.is_empty();
     let view = hlr::View { x: plane.x, y: plane.y, d: plane.normal() };
     let placed = hlr::Placement { body: 0, rotation: [Vec3::X, Vec3::Y, Vec3::Z], translation: Vec3::ZERO - plane.origin };
-    let mut off = 0.0_f64;
+    let trimmed = def.report.max_trim_chord;
     for silhouette in hlr::silhouettes(&def, &placed, &view, &opts).map_err(said)? {
-        match silhouette.accuracy {
-            CurveAccuracy::Analytic => {}
-            CurveAccuracy::Bounded { max_deviation_mm } => off = off.max(max_deviation_mm),
-            CurveAccuracy::Sampled { max_sample_deviation_mm } => {
-                off = off.max(max_sample_deviation_mm);
-                shadow.sampled = true;
-            }
+        let (segs, most, off) = match silhouette.accuracy {
+            CurveAccuracy::Analytic => (&mut found.segs, &mut found.off, 0.0),
+            CurveAccuracy::Bounded { max_deviation_mm } => (&mut found.segs, &mut found.off, max_deviation_mm),
+            CurveAccuracy::Sampled { max_sample_deviation_mm } => (&mut found.measured, &mut found.measured_off, max_sample_deviation_mm),
+        };
+        let off = off + trimmed;
+        if !off.is_finite() {
+            return Err("how exact its outline is is not known".into());
         }
+        *most = most.max(off);
         for seg in &silhouette.geometry {
             add(seg, segs)?;
         }
     }
-    off += def.report.max_trim_chord;
-    if !off.is_finite() {
-        return Err("how exact its outline is is not known".into());
-    }
-    shadow.off = shadow.off.max(off);
     Ok(())
 }
 

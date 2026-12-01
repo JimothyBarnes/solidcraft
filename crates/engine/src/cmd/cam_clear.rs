@@ -29,6 +29,8 @@ const CHORDS: f64 = 0.002;
 /// between two heights they are read at, too.
 const CLOSE: f64 = 0.005;
 const BULGE: f64 = 0.1;
+/// Both, for all but a hole, whose own wall is meant to be touched.
+const OTHERS: [f64; 2] = [CLOSE, BULGE];
 /// How much less than the tool's width will do below the edge, mm: there it touches its own wall.
 const AT_THE_WALL: f64 = 0.02;
 /// The cosine between an upright wall's normal and the tool's axis is no more than this.
@@ -97,11 +99,11 @@ pub(super) enum Cuts {
 }
 
 impl Cuts {
-    /// How much more room than the tool's width is asked for, mm.
-    fn allow(&self) -> f64 {
+    /// How much more room than the tool's width is asked for, mm, beside upright walls and others.
+    fn allow(&self) -> [f64; 2] {
         match self {
-            Cuts::Holes => -AT_THE_WALL,
-            _ => CLOSE,
+            Cuts::Holes => [-AT_THE_WALL; 2],
+            _ => OTHERS,
         }
     }
 
@@ -238,7 +240,7 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
         let turns: Vec<f64> = tool.turns().into_iter().filter(|turn| *turn >= begins).collect();
         let mut worst: Option<(TooNear, f64)> = None;
         for way in &ways {
-            let along = Along { tip: way.tip, from, width: &|up| tool.body(up), turns: &turns, allow: CLOSE };
+            let along = Along { tip: way.tip, from, width: &|up| tool.body(up), turns: &turns, allow: OTHERS };
             beside(reading, &way.path, &along, way.tip, &mut worst)?;
         }
         let Some((found, tip)) = worst else { return Ok(Vec::new()) };
@@ -273,7 +275,7 @@ pub(super) fn rapid_warnings(
         for way in &ways {
             // There is nothing of it below its tip.
             let width = |up: f64| if up > 0.0 { tool.widest(up).max(THIN) } else { 0.0 };
-            let along = Along { tip: way.tip, from, width: &width, turns: &turns, allow: CLOSE };
+            let along = Along { tip: way.tip, from, width: &width, turns: &turns, allow: OTHERS };
             beside(reading, &way.path, &along, way.tip, &mut straight)?;
             if straight.is_none() {
                 let across: Vec<(Vec2, Vec2)> = way.path.iter().copied().filter(|(a, b)| sideways(a.x, b.x) && sideways(a.y, b.y)).collect();
@@ -316,8 +318,8 @@ struct Along<'a> {
     width: &'a dyn Fn(f64) -> f64,
     /// How far above its tip its side turns or steps.
     turns: &'a [f64],
-    /// How much more room than that is asked for, mm (less, below 0).
-    allow: f64,
+    /// How much more room than that is asked for, mm (less, below 0), beside upright walls and others.
+    allow: [f64; 2],
 }
 
 /// How near something is to a way: the place that misses the most of the room it needs at each of
@@ -353,15 +355,16 @@ fn looked_beside(
         return Ok(());
     }
     let wide = |part: &PartAt| if part.up_to > along.tip + THIN { (along.width)(part.up_to - along.tip) } else { 0.0 };
+    let [upright, sloping] = along.allow;
     let found = (reading.between)(along.from, reading.highest)?;
     if found.upright {
-        keep(worst, near(&found.part, &wide, along.allow)?, z);
+        keep(worst, near(&found.part, &wide, upright)?, z);
         return Ok(());
     }
     if below_shadows(reading, path, along, z, worst, near)? {
         // The kernel can miss parts of a free-form face's silhouettes: these are not proof, and neither
         // are sections, but one may show what the other does not.
-        keep(worst, near(&(reading.sampled)(along.from, reading.highest)?.part, &wide, along.allow.max(BULGE))?, z);
+        keep(worst, near(&(reading.sampled)(along.from, reading.highest)?.part, &wide, sloping)?, z);
     }
     Ok(())
 }
@@ -400,6 +403,7 @@ fn below_shadows(
     // The lowest last, to be looked at first: a shadow there holds all those above it.
     let mut bands: Vec<(f64, f64)> =
         heights.windows(2).rev().filter_map(|band| <[f64; 2]>::try_from(band).ok()).map(|[low, high]| (low, high)).collect();
+    let [_, sloping] = along.allow;
     let (mut halved, mut freeform) = (0, false);
     while let Some((low, high)) = bands.pop() {
         let least = (along.width)(low - along.tip + A_LITTLE);
@@ -410,15 +414,20 @@ fn below_shadows(
         }
         let shadow = (reading.shadow)(low + HAIR_ABOVE.min(0.25 * (high - low)))?;
         freeform |= shadow.freeform;
-        let allow = along.allow + shadow.off + if shadow.sampled { BULGE } else { 0.0 };
-        let part = std::slice::from_ref(&shadow.part);
         let inside = starts.iter().zip(&tops).find(|(_, top)| top.is_some_and(|top| top > low + THIN)).map(|(at, _)| *at);
-        let within = |needs: f64, allow: f64| match inside {
-            Some(at) => Ok(Some(TooNear { at, room: 0.0, needs })),
-            None => near(part, &|_| needs, allow),
+        let within = |needs: f64, allow: f64, measured: f64| -> Result<Option<TooNear>, String> {
+            if let Some(at) = inside {
+                return Ok(Some(TooNear { at, room: 0.0, needs }));
+            }
+            let found = near(std::slice::from_ref(&shadow.part), &|_| needs, allow)?;
+            let other = near(std::slice::from_ref(&shadow.measured), &|_| needs, measured)?;
+            Ok(other.filter(|other| found.is_none_or(|found| other.missing() > found.missing())).or(found))
         };
-        let Some(may) = within(most, allow)? else { continue };
-        let does = if least > 0.0 { within(least, 0.0)? } else { None };
+        // What is only measured has that 0.1 mm more whatever is cut: no wall that is meant to be touched is.
+        let Some(may) = within(most, sloping + shadow.off, sloping.max(BULGE) + shadow.measured_off)? else { continue };
+        // A hole's own wall is meant to be touched here as well.
+        let touches = sloping.min(0.0);
+        let does = if least > 0.0 { within(least, touches, touches)? } else { None };
         if does.is_some_and(|does| does.missing() > 0.0) {
             keep(worst, does, z);
         }
