@@ -2860,6 +2860,31 @@ fn all_of_a_chamfers_way_and_all_that_is_taller_beside_it_are_looked_at() {
 }
 
 #[test]
+fn the_simulation_lets_a_chamfer_cut_into_the_part_only_at_the_edge_it_breaks() {
+    // A chamfer 0.5 wide and 0.5 down, its tip 1 below the edge. All that is cut where it should not be is less deep than
+    // the chamfer itself.
+    let mut wrong = Vec::new();
+    for (what, set_in, taller, params, cut) in [
+        // Round the top of a boss: the base is 0.6 below that edge, and the tip goes 0.4 into it.
+        ("a floor above the tip", 20.0, 0.6, half_wide(json!({})), true),
+        ("a floor below the tip", 20.0, 1.2, half_wide(json!({})), false),
+        // Round the base: a boss 0.4 taller, 0.6 in. The tool's axis is 1.1 from it, where its side is 0.1 above the
+        // edge: it goes 0.3 into the boss's top. It is 1.4 wide there, so that 1.2 in is enough.
+        ("something a little taller", 0.6, 0.4, half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]})), true),
+        ("something a little taller, further in", 1.2, 0.4, half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]})), false),
+        ("nothing near", 20.0, 5.0, half_wide(json!({})), false),
+    ] {
+        let mut s = bossed(set_in, taller);
+        run(&mut s, "cam.op.chamfer", params);
+        let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.1}));
+        if (sim["gouge_count"].as_u64() > Some(0)) != cut {
+            wrong.push(format!("{what}: {} cuts, {}", sim["gouge_count"], sim["gouges"][0]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
 fn beside_a_sloping_wall_a_chamfers_tool_is_as_wide_as_it_is_at_each_height() {
     // The cone's wall goes in by 0.6 for each millimetre up. `up` above the edge the tool is `up + 1` from its axis
     // to its side, and 10 from 9 up, and the wall is 0.5, what it is set in and 0.6 of `up` away: the most is
