@@ -1,12 +1,13 @@
-//! What a chamfer's tool hits beside the edge it breaks (decision 0058 of the CAM work). It is wider
-//! higher up, so that what stands taller than the edge has to be further away than the edge is,
-//! on the part's own side as well; and its tip is lower than the edge, so that a floor beside it may
-//! be in its way. Both are looked for along the toolpath itself, whichever way its edges are named,
-//! and are warned of. What can't be looked at is said too: it is not taken for clear.
+//! What a tool hits beside what it chamfers, engraves or drills (decision 0058 of the CAM work). It
+//! may be wider higher up, and its shank and its holder may be wider still, so that what stands
+//! taller than the edge, the surface or the top of the hole has to be further away than its point
+//! is. A chamfer's tip is lower than its edge as well, so that a floor beside it may be in its way.
+//! Both are looked for along the toolpath itself, whichever way its edges are named, and are warned
+//! of. What can't be looked at is said too: it is not taken for clear.
 use std::sync::Mutex;
 
 use solidcore_record::{Plane, Vec2};
-use solidcraft_cam::{Chamfered, Drawn, PartAt, Placement, Setup, TooNear, Tool, Warning, measure, too_near};
+use solidcraft_cam::{Chamfered, DepthTo, Drawn, Engraved, HoleAt, PartAt, Placement, Setup, TooNear, Tool, Toolpath, Warning, measure, too_near};
 use solidcraft_geom::PlaneGeom as _;
 use solidcraft_kernel::{Body, FaceSurface};
 
@@ -28,6 +29,9 @@ const AT_THE_WALL: f64 = 0.02;
 const UPRIGHT: f64 = 1e-9;
 /// Heights this near one another, mm, are one; and so are those of a move and the tool's tip.
 const THIN: f64 = 0.01;
+const SAME: f64 = THIN;
+/// The most heights an operation may cut from to be looked at.
+const MOST_HEIGHTS: usize = 64;
 /// Where walls are not upright: the heights the part is read at between its level faces. The steps
 /// from the lowest one up and how many of them, and how many (and how small at the least) all the
 /// way up.
@@ -48,10 +52,55 @@ struct Between {
 static BETWEEN: Mutex<Vec<(u64, Between)>> = Mutex::new(Vec::new());
 static AT: Mutex<Vec<(u64, Vec<PartAt>)>> = Mutex::new(Vec::new());
 
-/// What to check about the part beside the chamfer `done`, made with `tool`.
-pub(super) fn chamfer_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, done: &Chamfered) -> Vec<Warning> {
+/// The way a tool goes with its tip at one height, for what stands taller than where it cuts.
+pub(super) struct Way {
+    /// The height of the edge, the surface or the top of the holes that it cuts: what is taller
+    /// is in its way.
+    pub from: f64,
+    pub tip: f64,
+    /// Straight pieces, X and Y in the WCS: one that goes nowhere is a place it goes down at.
+    pub path: Vec<(Vec2, Vec2)>,
+}
+
+/// What a tool cuts, for what is said of what is taller.
+pub(super) enum Cuts {
+    Edges,
+    Lines,
+    /// Its own hole is as wide as it is: there it is meant to touch.
+    Holes,
+}
+
+impl Cuts {
+    /// How much more room than the tool's width is asked for, mm, beside upright walls and others.
+    fn allow(&self, upright: bool) -> f64 {
+        match self {
+            Cuts::Holes => -AT_THE_WALL,
+            _ if upright => CLOSE,
+            _ => BULGE,
+        }
+    }
+
+    /// The words for what it cuts from, and for leaving it out.
+    fn words(&self) -> (&'static str, &'static str) {
+        match self {
+            Cuts::Edges => ("the edge", "edge"),
+            Cuts::Lines => ("the surface", "line"),
+            Cuts::Holes => ("the top of its hole", "hole"),
+        }
+    }
+}
+
+/// The part between two heights, and at places ([`cut_at`]), read once and kept.
+struct Reading<'a> {
+    highest: f64,
+    between: &'a dyn Fn(f64, f64) -> Result<Between, String>,
+    at: &'a dyn Fn(&[(f64, f64)]) -> Result<Vec<PartAt>, String>,
+}
+
+/// What `look` finds of the setup's bodies; where they can't be looked at, that is said.
+fn looked(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, look: impl FnOnce(&Reading) -> Result<Vec<Warning>, String>) -> Vec<Warning> {
     let plane = Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
-    let looked = with_bodies(s, cmd, setup, |bodies| {
+    let found = with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
         let between = |from: f64, to: f64| {
             let key = reading_key(bodies, &plane, &[from, to]);
@@ -61,76 +110,116 @@ pub(super) fn chamfer_warnings(s: &Session, cmd: &str, setup: &Setup, placement:
             let asked: Vec<f64> = places.iter().flat_map(|(z, up_to)| [*z, *up_to]).collect();
             read_or_kept(&AT, reading_key(bodies, &plane, &asked), || cut_at(&named, &plane, places).map_err(|e| bad(cmd, e))).map_err(said)
         };
-        looked_at(placement.model.max.z, tool, done, between, at).map_err(|e| bad(cmd, e))
+        look(&Reading { highest: placement.model.max.z, between: &between, at: &at }).map_err(|e| bad(cmd, e))
     });
-    looked.unwrap_or_else(|why| {
+    found.unwrap_or_else(|why| {
         let why = said(why);
         let text = format!(
-            "what is beside the edges could not be looked at ({why}): check that the tool, its shank and its holder clear all of it, and that its tip does, and simulate it"
+            "what is beside the tool's way could not be looked at ({why}): check that the tool, its shank and its holder clear all of it, and that its tip does, and simulate it"
         );
         vec![Warning { about: About::Tool, text }]
     })
 }
 
-fn looked_at(
-    highest: f64,
-    tool: &Tool,
-    done: &Chamfered,
-    between: impl Fn(f64, f64) -> Result<Between, String>,
-    at: impl Fn(&[(f64, f64)]) -> Result<Vec<PartAt>, String>,
-) -> Result<Vec<Warning>, String> {
-    let pieces = done.toolpath.drawn(CHORDS).map_err(|e| e.to_string())?;
+/// What to check where `tool` goes along `ways` and something stands taller than what it cuts.
+pub(super) fn taller_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Vec<Warning> {
+    looked(s, cmd, setup, placement, |reading| taller(reading, tool, ways, cuts))
+}
+
+/// The ways of the holes `each`, as `tool` drills them.
+pub(super) fn ways_of_holes(each: &[HoleAt], tool: &Tool) -> Vec<Way> {
+    let mut ways: Vec<Way> = Vec::new();
+    for hole in each {
+        let at = Vec2 { x: hole.at[0], y: hole.at[1] };
+        let past = if hole.depth_to == DepthTo::FullDiameter { tool.point_length() } else { 0.0 };
+        let (from, tip) = (hole.top, hole.top - hole.depth - past);
+        match ways.iter_mut().find(|way| way.from == from && way.tip == tip) {
+            Some(way) => way.path.push((at, at)),
+            None => ways.push(Way { from, tip, path: vec![(at, at)] }),
+        }
+    }
+    ways
+}
+
+/// The way a toolpath goes with its tip at `tip`: where it cuts there, goes down to it, and its
+/// arcs on to it and off it. Higher up the tool is no wider at any height.
+pub(super) fn way_at(toolpath: &Toolpath, from: f64, tip: f64) -> Result<Way, String> {
+    let pieces = toolpath.drawn(CHORDS).map_err(|e| e.to_string())?;
+    let path: Vec<(Vec2, Vec2)> = pieces
+        .iter()
+        .filter(|(how, a, b)| *how != Drawn::Rapid && (a.z.min(b.z) - tip).abs() <= SAME)
+        .map(|(_, a, b)| (Vec2 { x: a.x, y: a.y }, Vec2 { x: b.x, y: b.y }))
+        .collect();
+    if path.is_empty() { Err(format!("no cut was found at Z {tip:.3} mm")) } else { Ok(Way { from, tip, path }) }
+}
+
+/// Where the engraving `done` goes, for what stands taller than its surface.
+pub(super) fn engrave_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, done: &Engraved) -> Vec<Warning> {
+    looked(s, cmd, setup, placement, |reading| taller(reading, tool, &[way_at(&done.toolpath, done.top, done.z)?], &Cuts::Lines))
+}
+
+/// The worst place along `ways`, in words, where one has less room beside what is taller than the
+/// tool needs.
+fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<Vec<Warning>, String> {
+    let mut worst: Option<(TooNear, f64)> = None;
+    let mut heights: Vec<f64> = Vec::new();
+    for way in ways.iter().filter(|way| reading.highest > way.from + THIN) {
+        if !heights.contains(&way.from) {
+            heights.push(way.from);
+        }
+        if heights.len() > MOST_HEIGHTS {
+            return Err(format!("it cuts from more than {MOST_HEIGHTS} heights"));
+        }
+        let wide = |part: &PartAt| tool.widest(part.up_to - way.tip);
+        let found = (reading.between)(way.from, reading.highest)?;
+        let allow = cuts.allow(found.upright);
+        keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.from);
+        if !found.upright {
+            // A sloping wall and the tool's side are both straight between these.
+            let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > way.from + THIN && *z < reading.highest - THIN);
+            let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
+            keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.from);
+        }
+    }
+    let Some((found, from)) = worst else { return Ok(Vec::new()) };
+    let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
+    let (above, out) = cuts.words();
+    let text = format!(
+        "tool {} {hits} what stands taller than {above} (Z {from:.3} mm): at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its cutter, shank or holder needs {:.3} mm. Do not run it like this: use a narrower or a longer tool, or leave that {out} out",
+        tool.number, found.at.x, found.at.y, found.room, found.needs
+    );
+    Ok(vec![Warning { about: About::Tool, text }])
+}
+
+/// Keeps `found`, at the height `z`, in place of one that misses less.
+fn keep(worst: &mut Option<(TooNear, f64)>, found: Option<TooNear>, z: f64) {
+    if let Some(found) = found.filter(|found| worst.is_none_or(|(was, _)| found.missing() > was.missing())) {
+        *worst = Some((found, z));
+    }
+}
+
+/// What to check about the part beside the chamfer `done`, made with `tool`.
+pub(super) fn chamfer_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, done: &Chamfered) -> Vec<Warning> {
+    looked(s, cmd, setup, placement, |reading| beside_chamfer(reading, tool, done))
+}
+
+fn beside_chamfer(reading: &Reading, tool: &Tool, done: &Chamfered) -> Result<Vec<Warning>, String> {
     let depth = done.top - done.z;
     let mut tops = done.heights.clone();
     tops.push(done.top);
     tops.sort_by(f64::total_cmp);
     tops.dedup_by(|a, b| (*a - *b).abs() <= THIN);
-    let (mut taller, mut lower): (Option<(TooNear, f64)>, Option<(TooNear, f64)>) = (None, None);
-    let keep = |worst: &mut Option<(TooNear, f64)>, found: Option<TooNear>, z: f64| {
-        if let Some(found) = found.filter(|found| worst.is_none_or(|(was, _)| found.missing() > was.missing())) {
-            *worst = Some((found, z));
-        }
-    };
-    for top in tops {
-        let tip = top - depth;
-        // Where it goes with its tip down there, down to it and its arcs on to the wall and off it
-        // too. Higher up it is no wider at any height.
-        let down = |a: f64, b: f64| (a.min(b) - tip).abs() <= THIN;
-        let path: Vec<(Vec2, Vec2)> = pieces
-            .iter()
-            .filter(|(how, a, b)| *how != Drawn::Rapid && down(a.z, b.z))
-            .map(|(_, a, b)| (Vec2 { x: a.x, y: a.y }, Vec2 { x: b.x, y: b.y }))
-            .collect();
-        if path.is_empty() {
-            return Err(format!("no cut was found at Z {tip:.3} mm"));
-        }
-        let wide = |part: &PartAt| tool.widest(part.up_to - tip);
-        if highest > top + THIN {
-            let found = between(top, highest)?;
-            let allow = if found.upright { CLOSE } else { BULGE };
-            keep(&mut taller, too_near(&path, &found.part, wide, allow).map_err(|e| e.to_string())?, top);
-            if !found.upright {
-                // A sloping wall and the tool's side are both straight between these.
-                let turns = tool.turns().into_iter().map(|turn| tip + turn).filter(|z| *z > top + THIN && *z < highest - THIN);
-                let part = at(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
-                keep(&mut taller, too_near(&path, &part, wide, allow).map_err(|e| e.to_string())?, top);
-            }
-        }
+    let ways = tops.iter().map(|top| way_at(&done.toolpath, *top, top - depth)).collect::<Result<Vec<_>, _>>()?;
+    let mut warnings = taller(reading, tool, &ways, &Cuts::Edges)?;
+    let mut lower: Option<(TooNear, f64)> = None;
+    for way in &ways {
         // Below the chamfer, whose own wall is as far away as the tool is wide at its lower edge.
-        let edge = top - done.leg;
-        if edge > tip + THIN {
-            let found = between(tip, edge)?;
-            keep(&mut lower, too_near(&path, &found.part, wide, -AT_THE_WALL).map_err(|e| e.to_string())?, tip);
+        let edge = way.from - done.leg;
+        if edge > way.tip + THIN {
+            let found = (reading.between)(way.tip, edge)?;
+            let wide = |part: &PartAt| tool.widest(part.up_to - way.tip);
+            keep(&mut lower, too_near(&way.path, &found.part, wide, -AT_THE_WALL).map_err(|e| e.to_string())?, way.tip);
         }
-    }
-    let mut warnings = Vec::new();
-    if let Some((found, top)) = taller {
-        let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
-        let text = format!(
-            "tool {} {hits} what stands taller than the edge (Z {top:.3} mm): at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its cutter, shank or holder needs {:.3} mm. Do not run it like this: use a narrower tool, or leave that edge out",
-            tool.number, found.at.x, found.at.y, found.room, found.needs
-        );
-        warnings.push(Warning { about: About::Tool, text });
     }
     if let Some((found, tip)) = lower {
         let text = format!(
