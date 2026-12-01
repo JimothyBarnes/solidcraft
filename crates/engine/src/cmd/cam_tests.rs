@@ -3355,6 +3355,43 @@ fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wid
 }
 
 #[test]
+fn the_simulation_finds_a_cut_into_a_free_form_side_that_bulges_out_past_its_edges() {
+    // A loft on the base through circles of 20, then 20 or 40, then 20 again, 30 apart. A 10 mm end mill goes straight
+    // down 15.5 from its middle, 5.5 outside its circles, into a hole of 10.2 that the part has there: past the
+    // straight one by 0.5, and 9.5 into the other's belly. On each side of it, as its seam is an edge on one of them.
+    for (x, y) in [(15.5, 0.0), (-15.5, 0.0), (0.0, 15.5), (0.0, -15.5)] {
+        for (middle, found) in [(20.0, false), (40.0, true)] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+            for (name, z, diameter) in [("S0", 10, 20.0), ("S1", 40, middle), ("S2", 70, 20.0)] {
+                run(&mut s, "sketch.create", json!({"plane": {"origin": [50, 40, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+                run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": diameter}));
+                run(&mut s, "sketch.finish", json!({}));
+            }
+            let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
+            run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+            let hole = json!({"diameter": 10.2, "height": 3, "base": [50.0 + x, 40.0 + y, 7], "operation": "cut", "targets": ["Plate"]});
+            run(&mut s, "solid.cylinder", hole);
+            let mut tool = held(10.0, 110.0, 10.0);
+            tool["holder"]["segments"] = json!([]);
+            run(&mut s, "cam.tool.create", json!({"tool": tool}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let drill = json!({"holes": [[x, y]], "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 6, "drill": drill}));
+            let what = format!("{middle} in the middle, at {x} {y}");
+            let simulated = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+            assert_eq!(simulated["gouge_count"].as_u64().unwrap() > 0, found, "{what}: {}", simulated["gouges"]);
+            for (command, params) in
+                [("cam.post", json!({"setup": "setup-1", "post": "haas_mill"})), ("cam.setup.sheet", json!({"setup": "setup-1"}))]
+            {
+                let said = run(&mut s, command, params)["notes"].to_string();
+                assert_eq!(said.contains("cut into the part"), found, "{what}, {command}: {said}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
     // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller.

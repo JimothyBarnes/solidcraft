@@ -6,10 +6,11 @@
 //! Contour and Pocket read theirs. A face that stands upright tops nothing. Any other face (a
 //! fillet, a drill point's cone, a dome) may be the top over the cells under it, and those are
 //! asked one by one with an exact ray fired down, about a tenth of a millisecond each; which
-//! cells those are is the box round the face (a sphere or a torus by its own size, otherwise
-//! round its edges: a line by its ends, a circle by its centre and radius, a spline by its
-//! control points), or the whole body's when an edge gives none.
-use solidcore_record::brep::Curve;
+//! cells those are is the box round the face, or the whole body's where that can't be told
+//! ([`around`]). A face may reach out past its edges: a free-form one lies within the control
+//! points of its surface, and not within its edges' (a loft's belly).
+use solidcore_record::brep::blend::BlendDefinition;
+use solidcore_record::brep::{Curve, Surface};
 use solidcore_record::{Loop2, Plane, Vec2, Vec3};
 use solidcraft_cam::{HeightField, measure};
 use solidcraft_geom::prelude::*;
@@ -46,6 +47,8 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
         let said = |e: solidcraft_kernel::KernelError| format!("body '{name}': {e}");
         let whole = body.exact_bounds().map_err(said)?;
         let whole = [whole.min, whole.max];
+        // Never more than the whole of it, which it has no part outside of.
+        let held = |face: usize| around(body, face).map_or(whole, |[lo, hi]| [lo.max(whole[0]), hi.min(whole[1])]);
         // The boxes (in the body's own coordinates) round the faces that may top the cells
         // under them and are not flat.
         let mut boxes: Vec<[Vec3; 2]> = Vec::new();
@@ -57,7 +60,7 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
                 None => body.planar_face(face),
             };
             let Some(on) = flat else {
-                boxes.push(around(body, face).unwrap_or(whole));
+                boxes.push(held(face));
                 continue;
             };
             let rise = measure::slope(&on, up);
@@ -78,7 +81,7 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
                     fill(&mut heights, field, &outlines, |_| level);
                 }
                 Ok(outlines) => fill(&mut heights, field, &outlines, |at| measure::rise_to(&on, plane.to_world(at), up)),
-                Err(_) => boxes.push(around(body, face).unwrap_or(whole)),
+                Err(_) => boxes.push(held(face)),
             }
         }
         // The cells under those boxes, each asked once for this body.
@@ -178,34 +181,79 @@ fn fill(heights: &mut [f64], field: &HeightField, outlines: &[Vec<Vec2>], height
     }
 }
 
-/// The box (in the body's coordinates) that holds face `face` of `body`, when its surface or
-/// its edges say: a sphere or a torus by its own size, otherwise round its edges ([`hold_edge`]).
-/// `None` when an edge gives none or the face has no edges.
+/// The box (in the body's coordinates) that holds all of face `face` of `body`, where that can be
+/// told; `None` where it can't.
+/// - A sphere or a torus: by its own size.
+/// - A flat face, a cylinder and a cone: by its edges ([`hold_edges`]), and a cone by its tip. Each
+///   place of it lies on a straight line in it that ends at its edges, or at that tip.
+/// - Any other: by the control points of its surface ([`hold_net`]).
 fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
     let mut held = Held::default();
     match solidcraft_kernel::face_surface(body, face) {
         Some(FaceSurface::Sphere { center, radius }) => held.hold(center, radius),
         Some(FaceSurface::Torus { center, major, minor, .. }) => held.hold(center, major + minor),
-        _ => {
-            let record = body.record();
-            let edges = solidcraft_kernel::face_edge_indices(body, face);
-            if edges.is_empty() {
-                return None;
-            }
-            for edge in edges {
-                if let Some(circle) = solidcraft_kernel::edge_circle(body, edge) {
-                    held.hold(circle.center, circle.radius);
-                    continue;
-                }
-                let e = record.edges.get(edge)?;
-                for vertex in e.vertices {
-                    held.hold(Vec3::from(record.vertices.get(vertex as usize)?.point), 0.0);
-                }
-                hold_curve(e.nurbs.as_ref().unwrap_or(&e.curve), 0.0, &mut held)?;
-            }
+        Some(FaceSurface::Plane { .. } | FaceSurface::Cylinder { .. }) => hold_edges(body, face, &mut held)?,
+        Some(FaceSurface::Cone { apex, .. }) => {
+            hold_edges(body, face, &mut held)?;
+            held.hold(apex, 0.0);
+        }
+        None => {
+            let face = body.record().faces.get(face)?;
+            let off = match &face.surface {
+                Surface::Blend { definition } => match definition.as_ref() {
+                    BlendDefinition::Procedural(blend) => blend.bound,
+                    BlendDefinition::ExactRound(_) => 0.0,
+                },
+                _ => 0.0,
+            };
+            hold_net(face.nurbs.as_ref().unwrap_or(&face.surface), off, &mut held)?;
         }
     }
     held.around()
+}
+
+/// Grows `held` to hold the edges of face `face` of `body`. `None` when one gives no box
+/// ([`hold_curve`]) or there are none.
+fn hold_edges(body: &Body, face: usize, held: &mut Held) -> Option<()> {
+    let record = body.record();
+    let edges = solidcraft_kernel::face_edge_indices(body, face);
+    if edges.is_empty() {
+        return None;
+    }
+    for edge in edges {
+        if let Some(circle) = solidcraft_kernel::edge_circle(body, edge) {
+            held.hold(circle.center, circle.radius);
+            continue;
+        }
+        let e = record.edges.get(edge)?;
+        for vertex in e.vertices {
+            held.hold(Vec3::from(record.vertices.get(vertex as usize)?.point), 0.0);
+        }
+        hold_curve(e.nurbs.as_ref().unwrap_or(&e.curve), 0.0, held)?;
+    }
+    Some(())
+}
+
+/// Grows `held` to hold the whole of a spline surface, each point with `reach` to spare: it lies
+/// within its control points, as their weights are positive. `None` for any other surface, for a
+/// weight that is not, and for a reach that is no length.
+fn hold_net(surface: &Surface, reach: f64, held: &mut Held) -> Option<()> {
+    if !(reach >= 0.0) {
+        return None;
+    }
+    match surface {
+        Surface::Spline { points, .. } => points.iter().flatten().for_each(|point| held.hold(Vec3::from(*point), reach)),
+        Surface::RationalSpline { homogeneous, .. } => {
+            for [x, y, z, w] in homogeneous.iter().flatten() {
+                if !(*w > 0.0) {
+                    return None;
+                }
+                held.hold(Vec3 { x: x / w, y: y / w, z: z / w }, reach);
+            }
+        }
+        _ => return None,
+    }
+    Some(())
 }
 
 /// A box grown to hold points, each with a reach every way.
@@ -367,6 +415,68 @@ mod tests {
                     assert!((height - one).abs() < 2e-3, "{what}, at {} {}: {height} and {one}", at.x, at.y);
                 }
             }
+        }
+    }
+
+    /// The plate with a loft on it through three circles, each with its middle and its diameter, in planes square to Z or
+    /// to X.
+    fn lofted(circles: [([f64; 3], f64); 3], lying: bool) -> Session {
+        let mut s = plate(&[]);
+        let (x_dir, y_dir) = if lying { ([0, 1, 0], [0, 0, 1]) } else { ([1, 0, 0], [0, 1, 0]) };
+        for (name, (origin, diameter)) in ["S0", "S1", "S2"].iter().zip(circles) {
+            run(&mut s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": x_dir, "y_dir": y_dir}, "name": name}));
+            run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": diameter}));
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
+        run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+        s
+    }
+
+    #[test]
+    fn the_heights_over_a_face_that_bulges_out_past_its_edges_are_those_of_one_ray_at_a_time() {
+        // A loft that stands, whose side's edges are no further than 5 from its middle but for its seam, and its belly
+        // 10. One that lies, and cones that do, one with a point.
+        let standing = lofted([([20.0, 15.0, 10.0], 10.0), ([20.0, 15.0, 17.0], 20.0), ([20.0, 15.0, 24.0], 10.0)], false);
+        let lying = lofted([([8.0, 15.0, 17.0], 8.0), ([20.0, 15.0, 17.0], 16.0), ([32.0, 15.0, 17.0], 8.0)], true);
+        let cone = json!({"diameter": 14, "top_diameter": 6, "height": 24, "base": [8, 15, 14], "axis": [1, 0, 0], "operation": "join"});
+        let pointed = json!({"diameter": 14, "top_diameter": 0, "height": 24, "base": [8, 15, 14], "axis": [1, 0, 0], "operation": "join"});
+        for (what, s) in [
+            ("a loft", standing),
+            ("a loft that lies", lying),
+            ("a cone that lies", plate(&[("solid.cone", cone)])),
+            ("a cone with a point that lies", plate(&[("solid.cone", pointed)])),
+        ] {
+            let st = s.world_state().unwrap();
+            let body = &st.bodies[0].body;
+            let field = HeightField::flat(Vec2 { x: -2.0, y: -2.0 }, Vec2 { x: 42.0, y: 32.0 }, 0.5, 0.0).unwrap();
+            let heights = part_heights(&[("Plate", body)], &Plane::XY, &field, 30.0, -5.0).unwrap_or_else(|e| panic!("{what}: {e}"));
+            // All the cells that are wrong, not only the first.
+            let (mut wrong, mut over, mut refused) = (Vec::new(), 0, 0);
+            for j in 0..field.ny {
+                for i in 0..field.nx {
+                    let at = field.centre(i, j);
+                    let fire = |by: f64| body.fire_ray(Vec3 { x: at.x + by, y: at.y + by, z: 31.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
+                    let Ok(hit) = fire(0.0).or_else(|_| fire(BESIDE)) else {
+                        refused += 1;
+                        continue;
+                    };
+                    let one = hit.map_or(-5.0, |hit| 31.0 - hit.depth);
+                    over += usize::from(one > 11.0);
+                    let height = heights[j * field.nx + i];
+                    if !((height - one).abs() < 2e-3) {
+                        wrong.push((at.x, at.y, height, one));
+                    }
+                }
+            }
+            let most = wrong.iter().map(|(_, _, height, one)| (height - one).abs()).fold(0.0, f64::max);
+            assert!(over > 500 && refused < 10, "{what}: {over} cells over it, {refused} refused");
+            assert!(
+                wrong.is_empty(),
+                "{what}: {} cells are wrong, {over} are over it, by up to {most}: {:?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(6)]
+            );
         }
     }
 
