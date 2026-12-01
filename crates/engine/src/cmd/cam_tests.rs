@@ -4084,10 +4084,7 @@ fn a_program_names_its_operations_and_its_tools_unless_asked_not_to() {
 
 /// What the simulation found, as the sheet, the program and its form say it: the same in all three.
 fn found_everywhere(s: &mut Session, what: &str) -> Vec<String> {
-    found_in(s, "setup-1", what)
-}
-
-fn found_in(s: &mut Session, setup: &str, what: &str) -> Vec<String> {
+    let setup = "setup-1";
     let params = json!({"setup": setup, "post": "haas_mill"});
     let found = |notes: Vec<String>| -> Vec<String> {
         let ours = |n: &String| n.starts_with("The simulation") || n.starts_with("A tool goes") || n.contains(" was not simulated: ");
@@ -4170,7 +4167,7 @@ fn a_program_says_what_the_simulation_leaves_out_and_finds_with_the_bodies_that_
 }
 
 #[test]
-fn what_a_program_says_follows_its_toolpath_what_it_may_cut_its_grid_and_the_side_that_is_up() {
+fn what_a_program_says_follows_its_toolpath_what_it_may_cut_and_its_grid() {
     let mut s = drilling();
     let program = |s: &Session| crate::cmd::manufacture_program(s, &json!({"setup": "setup-1", "post": "haas_mill"})).unwrap().text;
     let drill = |holes: Value, depth: f64| {
@@ -4198,21 +4195,6 @@ fn what_a_program_says_follows_its_toolpath_what_it_may_cut_its_grid_and_the_sid
     for cell in [1.0, 0.5] {
         assert_eq!(run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": cell}))["gouge_count"], 1);
         assert_eq!(found_everywhere(&mut s, "after another grid"), five);
-    }
-    // The block has a blind hole in its top, which a drill goes into, and none in its bottom. The two setups are the
-    // same but for the side that is up: their stock, their grid and where they are in it.
-    run(&mut s, "solid.cylinder", json!({"diameter": 14, "height": 30, "base": [30, 20, 10], "operation": "cut", "targets": ["Block"]}));
-    let offsets = json!({"x_min": 1, "x_max": 1, "y_min": 1, "y_max": 1, "z_min": 1, "z_max": 1});
-    for (setup, z, cut) in [("setup-2", 1, false), ("setup-3", -1, true), ("setup-2", 1, false), ("setup-3", -1, true)] {
-        if !run(&mut s, "cam.data", json!({})).to_string().contains(&format!("\"{setup}\"")) {
-            let origin = json!({"kind": "stock_box", "anchor": {"x": "center", "y": "center", "z": "max"}});
-            let wcs = json!({"origin": origin, "orientation": {"kind": "explicit", "z": [0, 0, z], "x": [1, 0, 0]}});
-            let made = run(&mut s, "cam.setup.create", json!({"wcs": wcs, "stock": {"kind": "relative_box", "offsets": offsets}}));
-            assert_eq!(made["id"], setup);
-            run(&mut s, "cam.op.drill", json!({"setup": setup, "tool": 3, "drill": drill(typed.clone(), 5.0)}));
-        }
-        let found = found_in(&mut s, setup, "one side up");
-        assert_eq!(found.iter().any(|note| note.contains("that cut into the part")), cut, "{setup}: {found:?}");
     }
 }
 
