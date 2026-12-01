@@ -730,6 +730,11 @@ pub(super) fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidco
 /// bodies and checks exactly that nothing hangs over them, and a form asks again at every change
 /// of a number that leaves them as they were. Only what was read is kept, never a refusal.
 pub(super) fn read_or_kept<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key: Option<u64>, read: impl FnOnce() -> Result<T>) -> Result<T> {
+    read_or_keep(kept, key, OUTLINES_KEPT, read)
+}
+
+/// As [`read_or_kept`], with `most` of them kept.
+fn read_or_keep<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key: Option<u64>, most: usize, read: impl FnOnce() -> Result<T>) -> Result<T> {
     let known = key.and_then(|k| kept.lock().ok().and_then(|kept| kept.iter().find(|(at, _)| *at == k).map(|(_, found)| found.clone())));
     if let Some(found) = known {
         return Ok(found);
@@ -740,7 +745,7 @@ pub(super) fn read_or_kept<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key
     {
         kept.retain(|(at, _)| *at != key);
         kept.insert(0, (key, found.clone()));
-        kept.truncate(OUTLINES_KEPT);
+        kept.truncate(most);
     }
     Ok(found)
 }
@@ -2478,7 +2483,52 @@ pub struct ToolAt {
     pub minutes: f64,
 }
 
+/// What is written to it, as a number.
+struct Numbered(std::collections::hash_map::DefaultHasher);
+
+impl std::fmt::Write for Numbered {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        std::hash::Hasher::write(&mut self.0, text.as_bytes());
+        Ok(())
+    }
+}
+
+/// What simulations lately found ([`Playback::found`]): by a number for all they depend on.
+static FOUND: std::sync::Mutex<Vec<(u64, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
 impl Playback {
+    fn new(placement: Placement, blank: solidcraft_cam::Simulation, operations: Vec<PlaybackOperation>) -> Playback {
+        let size = placement.stock.size();
+        let length = operations.iter().map(|op| op.length).sum();
+        Playback { placement, blank, stock_volume: size.x * size.y * size.z, operations, length }
+    }
+
+    /// A number for all that what is found depends on (decision 0059 of the CAM work): the stock
+    /// and its grid, the part's heights, and of each operation its name, its toolpath, its tool and
+    /// what it means to cut into the part, or why it is left out.
+    fn number(&self) -> Option<u64> {
+        use std::fmt::Write;
+        use std::hash::{Hash, Hasher};
+        let mut all = Numbered(std::collections::hash_map::DefaultHasher::new());
+        let (blank, grid) = (&self.blank, &self.blank.stock);
+        for v in [grid.x, grid.y, grid.dx, grid.dy, blank.floor, blank.top, blank.tolerance] {
+            v.to_bits().hash(&mut all.0);
+        }
+        (grid.nx, grid.ny).hash(&mut all.0);
+        blank.part()?.iter().for_each(|height| height.to_bits().hash(&mut all.0));
+        for op in &self.operations {
+            write!(all, "{:?}", (&op.name, &op.ready)).ok()?;
+        }
+        Some(all.0.finish())
+    }
+
+    /// What cutting all of it found, in a line each, for the sheet and for a program: it is the
+    /// last look before the machine.
+    fn found(&self) -> Vec<String> {
+        let found = read_or_kept(&FOUND, self.number(), || Ok(lines_of(&self.at(f64::INFINITY).map_err(|e| bad("cam.simulate", e))?.0)));
+        found.unwrap_or_else(|why| vec![format!("The simulation could not be run: {}", said(why))])
+    }
+
     /// The stock after the first `along` mm of the setup's toolpaths (all of them at
     /// [`Playback::length`] or past it; none below 0), with what was found while cutting that
     /// far, and where the tool is then: nowhere once every toolpath is done. An operation the
@@ -2536,18 +2586,7 @@ pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::re
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
-    let size = placement.stock.size();
-    let cell = cell.unwrap_or_else(|| (size.x.max(size.y) / SIMULATION_CELLS).clamp(SIMULATION_CELL.0, SIMULATION_CELL.1));
-    let stock = solidcraft_cam::Simulation::new(placement.stock, cell, SIMULATION_TOLERANCE).map_err(|e| e.to_string())?;
-    let stock_volume = size.x * size.y * size.z;
-    // The part over the stock's cells, in the WCS: anything below the stock where there is none.
-    let plane = solidcore_record::Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
-    let part = with_bodies(s, CMD, setup, |bodies| {
-        let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
-        super::cam_heights::part_heights(&named, &plane, &stock.stock, placement.model.max.z, placement.stock.min.z - 1.0).map_err(|e| bad(CMD, e))
-    })
-    .map_err(said)?;
-    let blank = stock.with_part(part).map_err(|e| e.to_string())?;
+    let blank = blank_of(s, CMD, setup, &placement, cell)?;
     let mut placed = Some(placement);
     let mut at = None;
     let mut operations = Vec::new();
@@ -2555,19 +2594,64 @@ pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::re
         let tool = d.tool(op.tool);
         let ready = work(s, CMD, &d, setup, op, at, &mut placed).map_err(said).and_then(|worked| {
             at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
-            let tool = tool.map_err(|e| e.to_string())?;
-            solidcraft_cam::Simulation::cuts_with(tool).map_err(|e| e.to_string())?;
-            Ok((worked.toolpath, tool.clone(), worked.into_part))
+            ready_to_cut(worked.toolpath, tool, worked.into_part)
         });
         // Where an operation that is left out would have ended is not where the next begins.
         if ready.is_err() {
             at = None;
         }
-        let length = ready.as_ref().ok().and_then(|(toolpath, ..)| toolpath.length().ok()).unwrap_or(0.0);
-        operations.push(PlaybackOperation { id: op.id.clone(), name: op.name.clone(), ready, length });
+        operations.push(PlaybackOperation::new(op, ready));
     }
-    let length = operations.iter().map(|op| op.length).sum();
-    Ok(Playback { placement, blank, stock_volume, operations, length })
+    Ok(Playback::new(placement, blank, operations))
+}
+
+/// A toolpath with its tool and how far it means to cut into the part, when a simulation can cut
+/// with that tool.
+type Ready = std::result::Result<(Toolpath, Tool, IntoPart), String>;
+
+fn ready_to_cut(toolpath: Toolpath, tool: solidcraft_cam::Result<&Tool>, into_part: IntoPart) -> Ready {
+    let tool = tool.map_err(|e| e.to_string())?;
+    solidcraft_cam::Simulation::cuts_with(tool).map_err(|e| e.to_string())?;
+    Ok((toolpath, tool.clone(), into_part))
+}
+
+impl PlaybackOperation {
+    fn new(op: &Operation, ready: Ready) -> PlaybackOperation {
+        let length = ready.as_ref().ok().and_then(|(toolpath, ..)| toolpath.length().ok()).unwrap_or(0.0);
+        PlaybackOperation { id: op.id.clone(), name: op.name.clone(), ready, length }
+    }
+}
+
+/// The part's heights read lately: by a number for the bodies' geometry, the plane and the grid.
+/// There can be millions in each, and so only a few are kept.
+static HEIGHTS: std::sync::Mutex<Vec<(u64, Vec<f64>)>> = std::sync::Mutex::new(Vec::new());
+const HEIGHTS_KEPT: usize = 4;
+
+/// The stock of `setup`, placed at `placement`, uncut and with the part's heights over it, on a
+/// grid of cells `cell` mm a side ([`manufacture_playback`]).
+fn blank_of(
+    s: &Session,
+    cmd: &str,
+    setup: &Setup,
+    placement: &Placement,
+    cell: Option<f64>,
+) -> std::result::Result<solidcraft_cam::Simulation, String> {
+    let size = placement.stock.size();
+    let cell = cell.unwrap_or_else(|| (size.x.max(size.y) / SIMULATION_CELLS).clamp(SIMULATION_CELL.0, SIMULATION_CELL.1));
+    let stock = solidcraft_cam::Simulation::new(placement.stock, cell, SIMULATION_TOLERANCE).map_err(|e| e.to_string())?;
+    // The part over the stock's cells, in the WCS: anything below the stock where there is none.
+    let plane = solidcore_record::Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
+    let (top, below) = (placement.model.max.z, placement.stock.min.z - 1.0);
+    let part = with_bodies(s, cmd, setup, |bodies| {
+        let grid = &stock.stock;
+        let asked = [grid.x, grid.y, grid.dx, grid.dy, grid.nx as f64, grid.ny as f64, top, below];
+        read_or_keep(&HEIGHTS, reading_key(bodies, &plane, &asked), HEIGHTS_KEPT, || {
+            let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
+            super::cam_heights::part_heights(&named, &plane, grid, top, below).map_err(|e| bad(cmd, e))
+        })
+    })
+    .map_err(said)?;
+    stock.with_part(part).map_err(|e| e.to_string())
 }
 
 /// The setup `id`'s operations (but those switched off) cut in turn from its stock, and checked
@@ -2650,6 +2734,43 @@ fn simulate(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// A part of a tool that does not cut, in a word.
+/// What the simulation `done` found, in a line each.
+fn lines_of(done: &Simulated) -> Vec<String> {
+    let mut notes = Vec::new();
+    let sim = &done.stock;
+    let name_of = |index: usize| done.operations.get(index).map_or("an operation", |op| op.name.as_str());
+    if let Some(deepest) = sim.gouges.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
+        notes.push(format!(
+            "The simulation found {} move(s) that cut into the part, the deepest {:.2} mm, in {}.",
+            sim.gouge_count,
+            deepest.depth,
+            name_of(deepest.operation)
+        ));
+    }
+    if let Some(deepest) = sim.rapid_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
+        notes.push(format!(
+            "The simulation found {} rapid move(s) through material, the deepest {:.2} mm, in {}.",
+            sim.rapid_hit_count,
+            deepest.depth,
+            name_of(deepest.operation)
+        ));
+    }
+    if let Some(deepest) = sim.body_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
+        notes.push(format!(
+            "The simulation found {} move(s) with a tool's shank or holder in material, the deepest {:.2} mm (the {}), in {}.",
+            sim.body_hit_count,
+            deepest.depth,
+            body_part(deepest.part),
+            name_of(deepest.operation)
+        ));
+    }
+    if sim.below_stock > sim.tolerance {
+        notes.push(format!("A tool goes {:.2} mm below the bottom of the stock: check what is under the part.", sim.below_stock));
+    }
+    notes.extend(done.operations.iter().filter_map(|op| op.skipped.as_ref().map(|why| format!("{} was not simulated: {why}", op.name))));
+    notes
+}
+
 fn body_part(part: solidcraft_cam::BodyPart) -> &'static str {
     match part {
         solidcraft_cam::BodyPart::Shank => "shank",
@@ -2954,41 +3075,9 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     };
     notes.extend(cam_origin::note(s, setup));
     notes.extend(super::cam_bodies::note(s, setup));
-    // What the simulation found, in a line each: it is the last look before the machine.
-    match manufacture_simulation(s, &setup.id, None) {
-        Ok(done) => {
-            let sim = &done.stock;
-            let name_of = |index: usize| done.operations.get(index).map_or("an operation", |op| op.name.as_str());
-            if let Some(deepest) = sim.gouges.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
-                notes.push(format!(
-                    "The simulation found {} move(s) that cut into the part, the deepest {:.2} mm, in {}.",
-                    sim.gouge_count,
-                    deepest.depth,
-                    name_of(deepest.operation)
-                ));
-            }
-            if let Some(deepest) = sim.rapid_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
-                notes.push(format!(
-                    "The simulation found {} rapid move(s) through material, the deepest {:.2} mm, in {}.",
-                    sim.rapid_hit_count,
-                    deepest.depth,
-                    name_of(deepest.operation)
-                ));
-            }
-            if let Some(deepest) = sim.body_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
-                notes.push(format!(
-                    "The simulation found {} move(s) with a tool's shank or holder in material, the deepest {:.2} mm (the {}), in {}.",
-                    sim.body_hit_count,
-                    deepest.depth,
-                    body_part(deepest.part),
-                    name_of(deepest.operation)
-                ));
-            }
-            if sim.below_stock > sim.tolerance {
-                notes.push(format!("A tool goes {:.2} mm below the bottom of the stock: check what is under the part.", sim.below_stock));
-            }
-            notes.extend(done.operations.iter().filter_map(|op| op.skipped.as_ref().map(|why| format!("{} was not simulated: {why}", op.name))));
-        }
+    // What the simulation found.
+    match manufacture_playback(s, &setup.id, None) {
+        Ok(playback) => notes.extend(playback.found()),
         Err(why) => notes.push(format!("The simulation could not be run: {why}")),
     }
     let used: Vec<u32> = operations.iter().map(|o| o.tool).collect();
@@ -3137,11 +3226,14 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     notes.extend(shared_notes(&d, &used));
     // Where each operation starts in the program, with its name (decision 0029 of the CAM work).
     let mut starts: Vec<(usize, String)> = Vec::new();
+    // Each as the simulation cuts it.
+    let mut cut: Vec<PlaybackOperation> = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
         let start = program.as_ref().map(|all| all.moves.iter().fold(all.start, |at, m| m.end(at)));
         let worked = work(s, cmd, &d, setup, op, start, &mut placed)?;
         notes.extend(worked.said().into_iter().map(|n| format!("operation {} ({}): {n}", op.id, op.name)));
         let toolpath = &worked.toolpath;
+        cut.push(PlaybackOperation::new(op, ready_to_cut(toolpath.clone(), d.tool(op.tool), worked.into_part.clone())));
         starts.push((program.as_ref().map_or(0, |all| all.moves.len()), op.name.clone()));
         match &mut program {
             None => program = Some(toolpath.clone()),
@@ -3163,6 +3255,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let marks: Vec<usize> = starts.iter().map(|start| start.0).collect();
     let (program, at) =
         program.ok_or_else(|| bad(cmd, format!("setup '{}' has no operations to post", setup.id)))?.without_needless_changes_marked(&marks);
+    // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
+    let placement = match placed {
+        Some(placement) => placement,
+        None => cam_origin::place(s, cmd, setup)?.placement,
+    };
+    match blank_of(s, cmd, setup, &placement, None) {
+        Ok(blank) => notes.extend(Playback::new(placement, blank, cut).found()),
+        Err(why) => notes.push(format!("The simulation could not be run: {why}")),
+    }
     // What the program says of itself: each operation's name where it starts, and its tools. Which
     // tool each has is said by its place, as several may have one number.
     let said = p.comments.unwrap_or(true);
