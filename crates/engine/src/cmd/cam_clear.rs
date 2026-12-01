@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use solidcore_record::{Plane, Vec2, Vec3};
-use solidcraft_cam::{Chamfered, DepthTo, Drawn, Engraved, HoleAt, PartAt, Placement, Setup, TooNear, Tool, Toolpath, Warning, measure, too_near};
+use solidcraft_cam::{
+    Chamfered, DepthTo, Drawn, Engraved, HoleAt, Move, PartAt, Placement, Setup, TooNear, Tool, Toolpath, Warning, measure, too_near,
+    too_near_between,
+};
 use solidcraft_geom::PlaneGeom as _;
 use solidcraft_kernel::{Body, FaceSurface};
 
@@ -231,36 +234,74 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
 }
 
 /// What to check where `tool` comes too near the part on its way across at the machine's rapid
-/// rate (decision 0060 of the CAM work), between cuts, levels or holes, lower than the part is:
-/// the whole of it, as nothing of it is meant to touch anything there.
-pub(super) fn rapid_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, toolpath: &Toolpath) -> Vec<Warning> {
+/// rate (decision 0060 of the CAM work), between cuts, levels, holes or operations, lower than the
+/// part is: the whole of it, as nothing of it is meant to touch anything there. Where it goes in X
+/// and in Y it may be anywhere in the box between, as the simulation has it. `from_start` is
+/// whether it comes straight from where `toolpath` starts.
+pub(super) fn rapid_warnings(
+    s: &Session,
+    cmd: &str,
+    setup: &Setup,
+    placement: &Placement,
+    tool: &Tool,
+    toolpath: &Toolpath,
+    from_start: bool,
+) -> Vec<Warning> {
     looked(s, cmd, setup, placement, |reading| {
-        let ways = ways_across(toolpath, reading.highest)?;
+        let ways = ways_across(toolpath, reading.highest, from_start)?;
         let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
         if ways.is_empty() {
             return Ok(Vec::new());
         }
         let found = (reading.between)(from, reading.highest)?;
         let allow = if found.upright { CLOSE } else { BULGE };
-        let mut worst: Option<(TooNear, f64)> = None;
+        let (mut straight, mut bent): (Option<(TooNear, f64)>, Option<(TooNear, f64)>) = (None, None);
         for way in &ways {
             // There is nothing of it below its tip.
             let wide = |part: &PartAt| if part.up_to > way.tip + THIN { tool.widest(part.up_to - way.tip).max(THIN) } else { 0.0 };
-            keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.tip);
-            if !found.upright {
-                let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
-                let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
-                keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+            let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > from + THIN && *z < reading.highest - THIN);
+            let turned = if found.upright { Vec::new() } else { (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())? };
+            for part in [&found.part, &turned] {
+                keep(&mut straight, too_near(&way.path, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+                for (a, b) in way.path.iter().filter(|(a, b)| straight.is_none() && sideways(a.x, b.x) && sideways(a.y, b.y)) {
+                    keep(&mut bent, too_near_between(*a, *b, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
+                }
             }
         }
-        let Some((found, tip)) = worst else { return Ok(Vec::new()) };
-        let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
-        let text = format!(
-            "tool {} {hits} the part on its way across at the rapid rate, with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and the tool, its shank or its holder needs {:.3} mm. Do not run it like this: raise the height it goes across at. (A machine may not go there in a straight line, either.)",
-            tool.number, found.at.x, found.at.y, found.room, found.needs
-        );
+        let place = |(found, tip): (TooNear, f64)| {
+            format!(
+                "with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and the tool, its shank or its holder needs {:.3} mm",
+                found.at.x, found.at.y, found.room, found.needs
+            )
+        };
+        let text = if let Some(worst) = straight {
+            let hits = if worst.0.missing() > 0.0 { "hits" } else { "all but touches" };
+            format!(
+                "tool {} {hits} the part on its way across at the rapid rate, {}. Do not run it like this: raise the height it goes across at",
+                tool.number,
+                place(worst)
+            )
+        } else if let Some(worst) = bent {
+            format!(
+                "tool {} may hit the part on its way across at the rapid rate, where the machine does not go in a straight line, {}. Raise the height it goes across at, or make sure of how the machine goes",
+                tool.number,
+                place(worst)
+            )
+        } else {
+            return Ok(Vec::new());
+        };
         Ok(vec![Warning { about: About::Tool, text }])
     })
+}
+
+/// Where `toolpath` first goes from its start, when that is somewhere else and at the rapid rate.
+pub(super) fn first_way(toolpath: &Toolpath) -> Option<Vec3> {
+    let first = toolpath.moves.iter().find_map(|m| match *m {
+        Move::Rapid { to } => Some(Some(to)),
+        Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. } => Some(None),
+        _ => None,
+    });
+    first.flatten().filter(|to| *to != toolpath.start)
 }
 
 /// Where `toolpath` cuts, each piece once, with the tip as low as it gets there: lower its shank
@@ -281,11 +322,17 @@ fn lowest_ways(toolpath: &Toolpath) -> Result<Vec<Way>, String> {
     once_each(tips)
 }
 
+/// Whether a move between these goes across, in X or in Y.
+fn sideways(a: f64, b: f64) -> bool {
+    (a - b).abs() > SIDEWAYS
+}
+
 /// Where `toolpath` goes across at the machine's rapid rate with the tip lower than `highest`, each
-/// piece once, at the lowest. Straight up and down the tool only goes where it cuts, or has cut.
-fn ways_across(toolpath: &Toolpath, highest: f64) -> Result<Vec<Way>, String> {
+/// piece once, at the lowest. Its first is left out unless it comes `from_start`. Straight up and down the tool only goes where it cuts, or has cut.
+fn ways_across(toolpath: &Toolpath, highest: f64, from_start: bool) -> Result<Vec<Way>, String> {
     let pieces = toolpath.drawn(CHORDS).map_err(|e| e.to_string())?;
-    let across = pieces.iter().filter(|(how, a, b)| *how == Drawn::Rapid && ((a.x - b.x).abs() > SIDEWAYS || (a.y - b.y).abs() > SIDEWAYS));
+    let left_out = usize::from(!from_start && first_way(toolpath).is_some());
+    let across = pieces.iter().skip(left_out).filter(|(how, a, b)| *how == Drawn::Rapid && (sideways(a.x, b.x) || sideways(a.y, b.y)));
     once_each(across.map(|(_, a, b)| (a.z.min(b.z), *a, *b)).filter(|(tip, ..)| *tip < highest - THIN))
 }
 

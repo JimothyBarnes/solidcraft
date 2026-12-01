@@ -3172,6 +3172,82 @@ fn a_tool_that_hits_the_part_on_its_way_across_is_warned_of_everywhere_and_refus
     }
 }
 
+/// A 6 mm tool as narrow as its cutter all the way up, as tool `number`.
+fn narrow(number: u32) -> Value {
+    let mut tool = held(6.0, 110.0, 6.0);
+    tool["number"] = json!(number);
+    tool["geometry"]["diameter"] = json!(6.0);
+    tool["holder"]["segments"] = json!([]);
+    tool
+}
+
+#[test]
+fn a_way_across_in_two_axes_may_be_anywhere_in_the_box_between_its_ends() {
+    let (line, bend) = ("hits the part on its way across at the rapid rate", "may hit the part on its way across at the rapid rate");
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    // Between holes at (-40, -30) and (40, 30), with a tool of 6: a boss 60 taller on the line, in the box far from the
+    // line, beside the box by 3 and a little less or more, and in the box of a way that goes along X alone.
+    let diagonal = json!([[-40, -30], [40, 30]]);
+    for (what, corner, size, holes, hits, may) in [
+        ("on the line", [45.0, 35.0], [10.0, 10.0], &diagonal, true, false),
+        ("in the box", [75.0, 15.0], [5.0, 5.0], &diagonal, false, true),
+        ("beside the box by 2.9", [92.9, 20.0], [5.0, 10.0], &diagonal, false, true),
+        ("beside the box by 3.1", [93.1, 20.0], [5.0, 10.0], &diagonal, false, false),
+        ("beside a way along X", [75.0, 15.0], [5.0, 5.0], &json!([[-40, -30], [40, -30]]), false, false),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [corner[0], corner[1], 5.0], [size[0], size[1], 65.0], "join");
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill = json!({"holes": holes, "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-55.0), "clearance": at(10.0)}, "drill": drill});
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, line, what), hits, "{what}");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, bend, what), may, "{what}");
+    }
+}
+
+#[test]
+fn the_way_from_one_operation_to_the_next_is_looked_at_as_the_machine_goes_it() {
+    let words = "hits the part on its way across at the rapid rate";
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    // A hole on each side of the wall, each an operation that ends and starts at its clearance height, through the wall
+    // or over it. With the number in the spindle the tool goes straight from one to the other. After a change of tool
+    // the Haas and the Fanuc post go home, across and then down, and the generic one comes straight from where it was.
+    for (what, number, clearance, sheet, haas, fanuc, generic) in [
+        ("the same tool", None, -50.0, 1, 1, 1, 1),
+        ("another tool of its number", Some(6), -50.0, 1, 1, 1, 1),
+        ("a change of tool", Some(7), -50.0, 0, 0, 0, 1),
+        ("the same tool, over the wall", None, 10.0, 0, 0, 0, 0),
+        ("a change of tool, over the wall", Some(7), 10.0, 0, 0, 0, 0),
+    ] {
+        let mut s = with_a_wall_between();
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        if let Some(number) = number {
+            run(&mut s, "cam.tool.create", json!({"tool": narrow(number)}));
+        }
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let tools: Vec<u64> = crate::cmd::manufacture_data(&s.doc).unwrap().tools.iter().map(|tool| u64::from(tool.reference())).collect();
+        let mut ids = Vec::new();
+        for (tool, y) in [(tools[0], -25.0), (tools[tools.len() - 1], 25.0)] {
+            let drill = json!({"holes": [[-20.0, y]], "top": -61.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let params = json!({"setup": "setup-1", "tool": tool, "heights": {"retract": at(-55.0), "clearance": at(clearance)}, "drill": drill});
+            ids.push(run(&mut s, "cam.op.drill", params)["id"].clone());
+        }
+        let count = |s: &mut Session, command: &str, params: Value| run(s, command, params)["notes"].to_string().matches(words).count();
+        for id in &ids {
+            assert_eq!(count(&mut s, "cam.op.toolpath", json!({"id": id})), 0, "{what}, alone");
+        }
+        assert_eq!(count(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"})), sheet, "{what}, the sheet");
+        for (post, said) in [("haas_mill", haas), ("fanuc_mill", fanuc), ("rs274", generic)] {
+            assert_eq!(count(&mut s, "cam.post", json!({"setup": "setup-1", "post": post})), said, "{what}, {post}");
+        }
+        // Of the operation that comes there, and one that is not done does not count as the one before.
+        let sheet_notes = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}))["notes"].to_string();
+        assert!(sheet == 0 || sheet_notes.contains("op-2"), "{what}: {sheet_notes}");
+    }
+}
+
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is

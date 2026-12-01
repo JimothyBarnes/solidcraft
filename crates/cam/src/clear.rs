@@ -131,6 +131,25 @@ pub fn too_near(path: &[(Vec2, Vec2)], part: &[PartAt], needs: impl Fn(&PartAt) 
     Ok(worst)
 }
 
+/// As [`too_near`], where the tool may go from `a` to `b` by any way in the box between them, as at
+/// the rapid rate: a control may move each axis as fast as it can.
+pub fn too_near_between(a: Vec2, b: Vec2, part: &[PartAt], needs: impl Fn(&PartAt) -> f64, allow: f64) -> Result<Option<TooNear>> {
+    let (low, high) = (Vec2 { x: a.x.min(b.x), y: a.y.min(b.y) }, Vec2 { x: a.x.max(b.x), y: a.y.max(b.y) });
+    let (right, left) = (Vec2 { x: high.x, y: low.y }, Vec2 { x: low.x, y: high.y });
+    let mut worst = too_near(&[(low, right), (right, high), (high, left), (left, low)], part, &needs, allow)?;
+    // What is wholly inside the box may be near none of its sides.
+    for section in part {
+        let needed = needs(section);
+        let within = |p: &Vec2| p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y;
+        if needed > worst.map_or(0.0, |worst| worst.missing())
+            && let Some(at) = section.edges.iter().map(|(_, seg)| seg.point_at(0.0)).find(within)
+        {
+            worst = Some(TooNear { at, room: 0.0, needs: needed });
+        }
+    }
+    Ok(worst)
+}
+
 impl Tool {
     /// How far from its axis the tool is at the most anywhere up to `up` above its tip, mm: its
     /// cutter, its shank and, where its data describes one, its holder.
