@@ -2183,6 +2183,8 @@ pub struct ToolChoice {
     pub reference: u32,
     pub number: u32,
     pub name: String,
+    /// Its kind as a tool file names it (`flat_end_mill`).
+    pub kind: String,
     /// Its cutting diameter, mm.
     pub diameter: f64,
     /// Its flutes, 1 or more: the teeth its feed a tooth is for.
@@ -2226,6 +2228,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
             reference: t.reference(),
             number: t.number,
             name: t.name.clone(),
+            kind: kind_words(&t.kind).replace(' ', "_"),
             diameter: t.geometry.diameter,
             flutes: t.flutes.max(1),
             // To Drill a thread mill is a tool like any other, and only a tap has a pitch to cut at.

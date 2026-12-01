@@ -149,11 +149,11 @@ pub(crate) struct ChamferForm {
 }
 
 impl ChamferForm {
-    /// Takes the tool numbered `number`, just made with Add Tool opened from this form: the
+    /// Takes the tool called `reference`, just made with Add Tool opened from this form: the
     /// tools that can cut it again, with that one picked.
-    pub(super) fn take_tool(&mut self, app: &SolveApp, number: u32) {
+    pub(super) fn take_tool(&mut self, app: &SolveApp, reference: u32) {
         self.tools = manufacture_tools(&app.session.doc, "chamfer");
-        if let Some(at) = self.tools.iter().position(|t| t.number == number) {
+        if let Some(at) = self.tools.iter().position(|t| t.reference == reference) {
             self.tool = at;
         }
     }
@@ -214,7 +214,7 @@ impl ChamferForm {
         let mut form = ChamferForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
-        form.tool = form.tools.iter().position(|t| t.number == tool).unwrap_or(0);
+        form.tool = super::kept_tool(&form.tools, tool)?;
         form.edges = EDGES.iter().position(|e| Some(e.0) == base["edges"].as_str()).unwrap_or(0);
         // Edges picked stay as they are kept: a chamfer being changed takes no picks.
         if base["edges"] == "picked" {
@@ -290,7 +290,7 @@ impl ChamferForm {
             &self.heights,
             json!({
                 "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.number),
+                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
                 "chamfer": chamfer,
             }),
         )
@@ -528,7 +528,7 @@ impl ChamferForm {
         }
         let picking = picks.then(|| tr(if self.clicked.missed { "manufacture.chamfer_pick_missed" } else { "manufacture.chamfer_pick_hint" }));
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
-        let tool_labels: Vec<String> = self.tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
+        let tool_labels = super::tool_labels(&self.tools);
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let directions = labels(&DIRECTIONS);
         // The row's choices: its own two, and while edges are picked, how many of how many.

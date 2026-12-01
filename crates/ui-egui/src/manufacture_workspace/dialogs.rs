@@ -12,6 +12,7 @@
 //!
 //! Numbers are held in mm, mm/min, m/min and degrees, as the commands take them, and shown in
 //! Manufacture's units (`super::units`).
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 
 use serde_json::{Value, json};
@@ -19,8 +20,8 @@ use solidcraft_engine::cmd::{
     About, CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
     OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, SetupBody, Simulated, ToolAt, ToolChoice, Warning, manufacture_bodies,
     manufacture_click_origin, manufacture_data, manufacture_hole_at, manufacture_hole_depth, manufacture_holes, manufacture_library,
-    manufacture_measure, manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview, manufacture_program,
-    manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
+    manufacture_measure, manufacture_number_note, manufacture_origin_note, manufacture_post_folder, manufacture_post_library, manufacture_preview,
+    manufacture_program, manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number, unit_scale};
 use solidcraft_ui_text::{tr, tr_label};
@@ -101,19 +102,19 @@ pub(crate) enum Shown<'a> {
 }
 
 impl Dialog {
-    /// The tool numbered `number` was made with Add Tool opened from this form: an operation's
+    /// The tool called `reference` was made with Add Tool opened from this form: an operation's
     /// form picks it.
-    fn tool_made(&mut self, app: &SolveApp, number: u32) {
+    fn tool_made(&mut self, app: &SolveApp, reference: u32) {
         match self {
-            Dialog::Face(form) => form.take_tool(app, number),
-            Dialog::Drill(form) => form.take_tool(app, number),
-            Dialog::Contour(form) => form.take_tool(app, number),
-            Dialog::Pocket(form) => form.take_tool(app, number),
-            Dialog::Chamfer(form) => form.take_tool(app, number),
-            Dialog::Bore(form) => form.take_tool(app, number),
-            Dialog::Slot(form) => form.take_tool(app, number),
-            Dialog::Engrave(form) => form.take_tool(app, number),
-            Dialog::Thread(form) => form.take_tool(app, number),
+            Dialog::Face(form) => form.take_tool(app, reference),
+            Dialog::Drill(form) => form.take_tool(app, reference),
+            Dialog::Contour(form) => form.take_tool(app, reference),
+            Dialog::Pocket(form) => form.take_tool(app, reference),
+            Dialog::Chamfer(form) => form.take_tool(app, reference),
+            Dialog::Bore(form) => form.take_tool(app, reference),
+            Dialog::Slot(form) => form.take_tool(app, reference),
+            Dialog::Engrave(form) => form.take_tool(app, reference),
+            Dialog::Thread(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -344,11 +345,11 @@ fn surface_speed_field(ui: &mut egui::Ui, speed: &mut f64, units: &str) -> bool 
 
 /// The speed and feed an operation's form shows while it can't be worked out (nothing picked yet, a
 /// tool with no feed), those not `typed` (speed, feed) of the ones `shown`. They stay only while
-/// the tool is the one they were worked out for (`last`, its number) and has a feed of its own
+/// the tool is the one they were worked out for (`last`, its reference) and has a feed of its own
 /// to come back to, so no tool shows another's. The speed is the tool's own, when it has one.
 fn unworked(tools: &[ToolChoice], tool: usize, last: Option<u64>, typed: (bool, bool), shown: (f64, f64)) -> (f64, f64) {
     let chosen = tools.get(tool);
-    let stay = chosen.is_some_and(|tool| tool.fed && last == Some(u64::from(tool.number)));
+    let stay = chosen.is_some_and(|tool| tool.fed && last == Some(u64::from(tool.reference)));
     let (speed, feed) = if stay { shown } else { (0.0, 0.0) };
     let speed = chosen.and_then(|tool| tool.rpm).unwrap_or(speed);
     (if typed.0 { shown.0 } else { speed }, if typed.1 { shown.1 } else { feed })
@@ -617,6 +618,36 @@ fn setups(app: &SolveApp) -> (Vec<SetupChoice>, usize) {
     (list, at)
 }
 
+/// Where the tool called `reference` is in the list of an operation's form. An operation's form
+/// opens with its own tool or not at all: at another place the operation would be changed to
+/// another tool with nothing said.
+fn kept_tool(tools: &[ToolChoice], reference: u32) -> Result<usize, String> {
+    let at = tools.iter().position(|t| t.reference == reference);
+    at.ok_or_else(|| format!("the operation's tool {reference} is not in the list of its form: choose its tool with cam.op.edit"))
+}
+
+/// What a form's list calls each of `tools`, as far as it takes to tell them apart: its number and
+/// its name, then its kind as well, then which of those that are alike it is.
+fn tool_labels(tools: &[ToolChoice]) -> Vec<String> {
+    let mut labels: Vec<String> = tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
+    let more: [fn(&ToolChoice, usize) -> String; 2] = [|t, _| library::LibraryForm::kind_label(&t.kind), |_, which| which.to_string()];
+    for more in more {
+        let mut having: BTreeMap<String, usize> = BTreeMap::new();
+        for label in &labels {
+            *having.entry(label.clone()).or_default() += 1;
+        }
+        let mut before: BTreeMap<String, usize> = BTreeMap::new();
+        for (tool, label) in tools.iter().zip(&mut labels) {
+            if having.get(label).is_some_and(|count| *count > 1) {
+                let which = before.entry(label.clone()).or_default();
+                *which += 1;
+                *label = format!("{label} ({})", more(tool, *which));
+            }
+        }
+    }
+    labels
+}
+
 /// Add Tool: one of the design's tools.
 pub(crate) struct ToolForm {
     pub number: u32,
@@ -646,7 +677,9 @@ pub(crate) struct ToolForm {
     /// one number at the tool's diameter, and the one typed last is held ([`ToolForm::speed`]).
     pub rpm: f64,
     pub typed_rpm: bool,
-    /// The tool being changed, when the form changes one.
+    /// What to check where other tools have its number, as it is typed.
+    taken: Worked<Option<String>>,
+    /// The tool being changed, when the form changes one, by its reference.
     editing: Option<Edited>,
     pub error: Option<String>,
 }
@@ -692,16 +725,18 @@ impl ToolForm {
             chip_load: if inch { 0.0508 } else { 0.05 },
             rpm: 0.0,
             typed_rpm: false,
+            taken: Worked::new(),
             editing: None,
             error: None,
         }
     }
 
-    /// The form for changing the design's tool `number`; why not, when it has no such tool or the
+    /// The form for changing the design's tool called `reference`; why not, when it has no such tool or the
     /// tool is of a kind Add Tool does not offer (one from a tool library file).
-    pub fn edit(app: &SolveApp, number: u32) -> Result<ToolForm, String> {
+    pub fn edit(app: &SolveApp, reference: u32) -> Result<ToolForm, String> {
         let data = manufacture_data(&app.session.doc)?;
-        let tool = data.tools.iter().find(|t| t.number == number).ok_or_else(|| format!("the design has no tool {number}"))?;
+        let tool = data.tool(reference).map_err(|e| e.to_string())?;
+        let number = tool.number;
         let base = serde_json::to_value(tool).map_err(|e| e.to_string())?;
         let kind =
             KINDS.iter().position(|k| Some(k.0) == base["kind"].as_str()).ok_or_else(|| tr("manufacture.edit_unsupported_tool").to_string())?;
@@ -727,7 +762,8 @@ impl ToolForm {
             chip_load: data.map_or(if inch { 0.0508 } else { 0.05 }, |c| c.chip_load),
             rpm: tool.overrides.rpm.unwrap_or(0.0),
             typed_rpm: tool.overrides.rpm.is_some(),
-            editing: Some(Edited { id: json!(number), title: format!("T{number} {}", tool.name), base }),
+            taken: Worked::new(),
+            editing: Some(Edited { id: json!(tool.reference()), title: format!("T{number} {}", tool.name), base }),
             error: None,
         })
     }
@@ -882,10 +918,10 @@ impl ToolForm {
         let params = self.params(&super::units(app));
         let command = if self.editing.is_some() { "cam.tool.edit" } else { "cam.tool.create" };
         match app.run(command, params) {
-            Ok(_) => {
+            Ok(made) => {
                 // A form that opened Add Tool takes the tool made when it comes back.
                 if self.editing.is_none() {
-                    app.manufacture_workspace.made_tool = Some(self.number);
+                    app.manufacture_workspace.made_tool = made.get("reference").and_then(Value::as_u64).and_then(|made| u32::try_from(made).ok());
                 }
                 None
             }
@@ -897,6 +933,9 @@ impl ToolForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ToolForm> {
+        let own = self.editing.as_ref().and_then(|edited| edited.id.as_u64()).and_then(|own| u32::try_from(own).ok());
+        let number = self.number;
+        self.taken.refresh(app, &json!(number), || Ok(manufacture_number_note(&app.session.doc, number, own)));
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_tool_create");
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_tool"), "cam_tool", &title)
@@ -925,6 +964,9 @@ impl ToolForm {
                             library::standing_outline(ui, &shape, egui::vec2(picture, beside.height()));
                         }
                     });
+                }
+                if let Some((_, Some(taken))) = self.taken.get() {
+                    ui_kit::status_line(ui, taken, ui_kit::StatusTone::Warning);
                 }
                 refusal(ui, self.error.as_deref());
             });
@@ -1030,10 +1072,10 @@ fn save_sheet(app: &mut SolveApp) {
 pub(crate) struct ImportForm {
     /// The library file.
     pub path: String,
-    /// What the file holds, each tool compared with the design's of the same number.
+    /// What the file holds, each tool compared with the design's.
     listed: Worked<CamLibraryTools>,
-    /// The numbers of the tools ticked.
-    pub picked: std::collections::BTreeSet<u32>,
+    /// The places in the file of the tools ticked: several may have one number.
+    pub picked: std::collections::BTreeSet<usize>,
     /// The listing the ticks were last set for: a new listing ticks its new tools.
     ticked_for: Option<u64>,
     pub error: Option<String>,
@@ -1050,7 +1092,8 @@ impl ImportForm {
     }
 
     /// Reads the file again when the path or the design changed. A new listing starts with its
-    /// new tools ticked; a tool that differs from the design's is only updated when ticked by hand.
+    /// new tools ticked; a tool that differs from the design's is only updated, and one whose number
+    /// another has only added, when ticked by hand.
     fn refresh(&mut self, app: &SolveApp) {
         let path = self.path.trim().to_string();
         let read = || if path.is_empty() { Err(String::new()) } else { manufacture_library(&app.session.doc, &path) };
@@ -1060,7 +1103,7 @@ impl ImportForm {
         let listing = self.listed.get().map(|(key, _)| key);
         if self.ticked_for != listing {
             self.ticked_for = listing;
-            let new = |library: &CamLibraryTools| library.tools.iter().filter(|t| t.status == CamLibraryToolStatus::New).map(|t| t.number).collect();
+            let new = |library: &CamLibraryTools| library.tools.iter().filter(|t| t.status == CamLibraryToolStatus::New).map(|t| t.place).collect();
             self.picked = self.library().map(new).unwrap_or_default();
         }
     }
@@ -1070,15 +1113,16 @@ impl ImportForm {
     pub fn params(&self) -> Value {
         let tools = self.library().map(|library| library.tools.as_slice()).unwrap_or_default();
         let ticked =
-            |status: CamLibraryToolStatus| tools.iter().filter(move |t| t.status == status && self.picked.contains(&t.number)).map(|t| t.number);
-        let differing: Vec<u32> = ticked(CamLibraryToolStatus::Differs).collect();
-        let mut numbers: Vec<u32> = ticked(CamLibraryToolStatus::New).chain(differing.iter().copied()).collect();
-        numbers.sort_unstable();
-        json!({"path": self.path.trim(), "numbers": numbers, "replace": !differing.is_empty()})
+            |status: CamLibraryToolStatus| tools.iter().filter(move |t| t.status == status && self.picked.contains(&t.place)).map(|t| t.place);
+        let differing: Vec<usize> = ticked(CamLibraryToolStatus::Differs).collect();
+        let added = ticked(CamLibraryToolStatus::New).chain(ticked(CamLibraryToolStatus::Beside));
+        let mut places: Vec<usize> = added.chain(differing.iter().copied()).collect();
+        places.sort_unstable();
+        json!({"path": self.path.trim(), "places": places, "replace": !differing.is_empty()})
     }
 
     fn anything_to_import(&self) -> bool {
-        self.params()["numbers"].as_array().is_some_and(|numbers| !numbers.is_empty())
+        self.params()["places"].as_array().is_some_and(|places| !places.is_empty())
     }
 
     /// Runs the command and says what it did on the status line: the form again, with the reason,
@@ -1091,7 +1135,12 @@ impl ImportForm {
         match app.run("cam.library.import", self.params()) {
             Ok(done) => {
                 let count = |key: &str| done.get(key).and_then(Value::as_array).map_or(0, Vec::len).to_string();
-                let said = solidcraft_ui_text::format("manufacture.library_imported", &[("added", &count("added")), ("updated", &count("updated"))]);
+                let mut said =
+                    solidcraft_ui_text::format("manufacture.library_imported", &[("added", &count("added")), ("updated", &count("updated"))]);
+                // What to check, where tools share their numbers now.
+                for note in done.get("notes").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    said = format!("{said}. {note}");
+                }
                 app.set_status(said, false);
                 None
             }
@@ -1105,7 +1154,7 @@ impl ImportForm {
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<ImportForm> {
         self.refresh(app);
         // Each tool as a line: what it is, and how it compares with the design's.
-        let lines: Vec<(u32, CamLibraryToolStatus, String)> = self
+        let lines: Vec<(usize, CamLibraryToolStatus, String)> = self
             .library()
             .map(|library| library.tools.as_slice())
             .unwrap_or_default()
@@ -1123,7 +1172,7 @@ impl ImportForm {
                     "manufacture.library_tool",
                     &[("number", &number), ("name", &t.name), ("diameter", &diameter), ("status", status)],
                 );
-                (t.number, t.status, line)
+                (t.place, t.status, line)
             })
             .collect();
         let named = self.library().map(|library| library.name.clone());
@@ -1143,17 +1192,17 @@ impl ImportForm {
                         if lines.is_empty() {
                             ui_kit::text(ui, tr("manufacture.library_empty"), ui_kit::Text::Note("manufacture_library_empty"));
                         }
-                        for (number, status, line) in &lines {
-                            if *status == CamLibraryToolStatus::Same {
+                        for (place, status, line) in &lines {
+                            if matches!(status, CamLibraryToolStatus::Same | CamLibraryToolStatus::Unclear) {
                                 ui_kit::text(ui, line, ui_kit::Text::Note("manufacture_library_same"));
                                 continue;
                             }
-                            let mut ticked = self.picked.contains(number);
+                            let mut ticked = self.picked.contains(place);
                             if ui_kit::checkbox(ui, line, &mut ticked).changed() {
                                 if ticked {
-                                    self.picked.insert(*number);
+                                    self.picked.insert(*place);
                                 } else {
-                                    self.picked.remove(number);
+                                    self.picked.remove(place);
                                 }
                             }
                         }
@@ -1614,11 +1663,11 @@ fn kept_operation(app: &SolveApp, id: &str) -> Result<(SetupChoice, String, u32,
 }
 
 impl FaceForm {
-    /// Takes the tool numbered `number`, just made with Add Tool opened from this form: the
+    /// Takes the tool called `reference`, just made with Add Tool opened from this form: the
     /// tools that can cut it again, with that one picked.
-    pub(super) fn take_tool(&mut self, app: &SolveApp, number: u32) {
+    pub(super) fn take_tool(&mut self, app: &SolveApp, reference: u32) {
         self.tools = manufacture_tools(&app.session.doc, "face");
-        if let Some(at) = self.tools.iter().position(|t| t.number == number) {
+        if let Some(at) = self.tools.iter().position(|t| t.reference == reference) {
             self.tool = at;
         }
     }
@@ -1664,7 +1713,7 @@ impl FaceForm {
         let mut form = FaceForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
-        form.tool = tools.iter().position(|t| t.number == tool).unwrap_or(0);
+        form.tool = kept_tool(&tools, tool)?;
         form.tools = tools;
         form.pattern = PATTERNS.iter().position(|p| Some(p.0) == base["pattern"].as_str()).unwrap_or(0);
         (form.stepover, form.typed_stepover) = number("stepover").map_or((form.stepover, false), |v| (v, true));
@@ -1701,7 +1750,7 @@ impl FaceForm {
             &self.heights,
             json!({
                 "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.number),
+                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
                 "face": face,
             }),
         )
@@ -1767,7 +1816,7 @@ impl FaceForm {
         self.heights.take_point(app, ctx);
         self.refresh(app);
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
-        let tool_labels: Vec<String> = self.tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
+        let tool_labels = tool_labels(&self.tools);
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let patterns = labels(&PATTERNS);
         let missing = self.missing();
@@ -1946,7 +1995,7 @@ pub(crate) struct DrillForm {
     /// back out, a tap's are tapped, and another tool's are drilled.
     pub picked_cycle: bool,
     /// The pitch the tap cycle goes by, mm: the tool's own until typed, and 0 until then where it
-    /// has none. It is for the tool with this number: another one starts with its own.
+    /// has none. It is for the tool called this: another one starts with its own.
     pub pitch: f64,
     pub typed_pitch: bool,
     pitch_of: Option<u32>,
@@ -1979,11 +2028,11 @@ pub(crate) struct DrillForm {
 }
 
 impl DrillForm {
-    /// Takes the tool numbered `number`, just made with Add Tool opened from this form: the
+    /// Takes the tool called `reference`, just made with Add Tool opened from this form: the
     /// tools that can cut it again, with that one picked.
-    pub(super) fn take_tool(&mut self, app: &SolveApp, number: u32) {
+    pub(super) fn take_tool(&mut self, app: &SolveApp, reference: u32) {
         self.tools = manufacture_tools(&app.session.doc, "drill");
-        if let Some(at) = self.tools.iter().position(|t| t.number == number) {
+        if let Some(at) = self.tools.iter().position(|t| t.reference == reference) {
             self.tool = at;
             self.picked_tool = true;
         }
@@ -2041,7 +2090,7 @@ impl DrillForm {
         let mut form = DrillForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
-        (form.tool, form.picked_tool) = (form.tools.iter().position(|t| t.number == tool).unwrap_or(0), true);
+        (form.tool, form.picked_tool) = (kept_tool(&form.tools, tool)?, true);
         (form.cycle, form.picked_cycle) = (CYCLES.iter().position(|c| Some(c.0) == base["cycle"]["type"].as_str()).unwrap_or(0), true);
         (form.peck, form.typed_peck) = base["cycle"]["peck"].as_f64().map_or((0.0, false), |v| (v, true));
         // What it has is for the tool it has.
@@ -2143,7 +2192,7 @@ impl DrillForm {
     /// Suits the cycle, the feed and the pitch to the tool, when another one is picked (decision
     /// 0057 of the CAM work).
     fn suit_cycle(&mut self) {
-        let Some((number, reams)) = self.tools.get(self.tool).map(|tool| (tool.number, tool.reams)) else { return };
+        let Some((number, reams)) = self.tools.get(self.tool).map(|tool| (tool.reference, tool.reams)) else { return };
         let own = self.tap();
         // What was picked and typed for a drill is not for a tap, nor the other way round.
         if self.for_tap != own.is_some() {
@@ -2232,7 +2281,7 @@ impl DrillForm {
             &self.heights,
             json!({
                 "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.number),
+                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
                 "drill": drill,
             }),
         )
@@ -2405,7 +2454,7 @@ impl DrillForm {
         // Nothing picked yet: nothing to work out, and nothing refused.
         let nothing = !self.has_holes();
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
-        let tool_labels: Vec<String> = self.tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
+        let tool_labels = tool_labels(&self.tools);
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let group_labels: Vec<String> = self.groups().iter().map(|group| group_label(group, units, decimals)).collect();
         let group_labels: Vec<&str> = group_labels.iter().map(String::as_str).collect();
@@ -3126,7 +3175,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
     app.manufacture_workspace.resume = None;
     super::picking::stop(app);
     let form = match target {
-        Target::Tool(number) => ToolForm::edit(app, *number).map(Dialog::Tool),
+        Target::Tool(reference) => ToolForm::edit(app, *reference).map(Dialog::Tool),
         Target::Setup(id) => SetupForm::edit(app, id).map(Dialog::Setup),
         Target::Operation(id) => kept_operation(app, id).and_then(|(.., kind, _)| match kind.as_str() {
             "face" => FaceForm::edit(app, id).map(Dialog::Face),
@@ -3190,8 +3239,8 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 let made = app.manufacture_workspace.made_tool.take();
                 app.manufacture_workspace.resume.take().map(|window| {
                     let mut window = *window;
-                    if let Some(number) = made {
-                        window.tool_made(app, number);
+                    if let Some(reference) = made {
+                        window.tool_made(app, reference);
                     }
                     window
                 })

@@ -4,7 +4,7 @@
 //! `cam.library.*` command, through the forms and prompts those have already, and the window
 //! comes back when a tool's form closes.
 use serde_json::json;
-use solidcraft_engine::cmd::{ToolRow, ToolShape, manufacture_data, manufacture_tool_rows};
+use solidcraft_engine::cmd::{ToolRow, ToolShape, manufacture_data, manufacture_number_note, manufacture_tool_rows};
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::{tr, tr_label};
@@ -39,7 +39,7 @@ pub(crate) struct LibraryForm {
     pub search: String,
     /// The column the rows are sorted by and which way; as listed is by number.
     pub sort: (usize, ui_kit::Sort),
-    /// The tool picked, by its number.
+    /// The tool picked, by its reference: several may have one number.
     pub picked: Option<u32>,
     pub error: Option<String>,
 }
@@ -67,7 +67,7 @@ impl LibraryForm {
     }
 
     /// A kind as the window names it: Add Tool's own word for it, else the tool file's.
-    fn kind_label(kind: &str) -> String {
+    pub(super) fn kind_label(kind: &str) -> String {
         KINDS.iter().find(|known| known.0 == kind).map_or_else(|| kind.replace('_', " "), |known| tr(known.1).to_string())
     }
 
@@ -84,10 +84,11 @@ impl LibraryForm {
         let of = data.as_ref().map_or(0, |data| data.tools.len());
         let rows = self.rows(app);
         // A tool stays picked while it is listed.
-        if self.picked.is_some_and(|number| !rows.iter().any(|row| row.number == number)) {
+        if self.picked.is_some_and(|picked| !rows.iter().any(|row| row.reference == picked)) {
             self.picked = None;
         }
-        let picked = self.picked.and_then(|number| data.as_ref().ok()?.tools.iter().find(|tool| tool.number == number));
+        let picked = self.picked.and_then(|picked| data.as_ref().ok()?.tool(picked).ok());
+        let shared = picked.and_then(|tool| manufacture_number_note(&app.session.doc, tool.number, Some(tool.reference())));
         let shape = picked.map(ToolShape::of);
         let picked_label = picked.map(|tool| format!("T{} {}", tool.number, tool.name));
         let labels = [
@@ -158,18 +159,18 @@ impl LibraryForm {
                         // A click anywhere on the row picks the tool, and a double click opens its
                         // form: on a cell's text, which takes its own clicks, as between the cells.
                         let (mut clicked, mut twice) = (false, false);
-                        let line = table.row(ui, &format!("tool:{}", row.number), self.picked == Some(row.number), |line| {
+                        let line = table.row(ui, &format!("tool:{}", row.reference), self.picked == Some(row.reference), |line| {
                             for (index, cell) in cells.iter().enumerate() {
                                 let style = if index == NAME { ui_kit::Text::NameCell(false) } else { ui_kit::Text::Cell };
                                 let text = line.cell(|ui| ui_kit::text(ui, cell, style));
                                 (clicked, twice) = (clicked || text.clicked(), twice || text.double_clicked());
                             }
                         });
-                        crate::scenario::publish_handle(&format!("manufacture:library:tool:{}", row.number), line.rect.center());
+                        crate::scenario::publish_handle(&format!("manufacture:library:tool:{}", row.reference), line.rect.center());
                         if twice || line.double_clicked() {
-                            ask = Some(Ask::Edit(row.number));
+                            ask = Some(Ask::Edit(row.reference));
                         } else if clicked || line.clicked() {
-                            (self.picked, self.error) = (Some(row.number), None);
+                            (self.picked, self.error) = (Some(row.reference), None);
                         }
                     }
                 });
@@ -178,6 +179,9 @@ impl LibraryForm {
                     (Some(label), Some(shape)) => {
                         ui_kit::text(ui, label, ui_kit::Text::Note("manufacture_library_picked"));
                         outline(ui, shape);
+                        if let Some(shared) = &shared {
+                            ui_kit::status_line(ui, shared, ui_kit::StatusTone::Warning);
+                        }
                     }
                     _ if of > 0 => {
                         ui_kit::text(ui, tr("manufacture.library_pick"), ui_kit::Text::Note("manufacture_library_pick"));
@@ -192,16 +196,16 @@ impl LibraryForm {
                 let form = Dialog::Tool(ToolForm::new(app));
                 self.open(app, form)
             }
-            Some(Ask::Edit(number)) => match ToolForm::edit(app, number) {
+            Some(Ask::Edit(reference)) => match ToolForm::edit(app, reference) {
                 Ok(form) => self.open(app, Dialog::Tool(form)),
                 Err(why) => {
                     self.error = Some(why);
                     Some(self)
                 }
             },
-            Some(Ask::Delete(number)) => {
+            Some(Ask::Delete(reference)) => {
                 // A refusal (a tool an operation still uses) is said in the window.
-                self.error = app.run("cam.tool.delete", json!({"number": number})).err();
+                self.error = app.run("cam.tool.delete", json!({"number": reference})).err();
                 Some(self)
             }
             Some(Ask::Import) => self.open(app, Dialog::Import(ImportForm::new())),

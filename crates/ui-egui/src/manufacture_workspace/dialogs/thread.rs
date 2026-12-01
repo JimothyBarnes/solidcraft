@@ -73,11 +73,11 @@ pub(crate) struct ThreadForm {
 }
 
 impl ThreadForm {
-    /// Takes the tool numbered `number`, just made with Add Tool opened from this form: the
+    /// Takes the tool called `reference`, just made with Add Tool opened from this form: the
     /// tools that can cut it again, with that one picked.
-    pub(super) fn take_tool(&mut self, app: &SolveApp, number: u32) {
+    pub(super) fn take_tool(&mut self, app: &SolveApp, reference: u32) {
         self.tools = manufacture_tools(&app.session.doc, "thread");
-        if let Some(at) = self.tools.iter().position(|t| t.number == number) {
+        if let Some(at) = self.tools.iter().position(|t| t.reference == reference) {
             self.tool = at;
         }
     }
@@ -129,7 +129,7 @@ impl ThreadForm {
         let mut form = ThreadForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
-        form.tool = form.tools.iter().position(|t| t.number == tool).unwrap_or(0);
+        form.tool = super::kept_tool(&form.tools, tool)?;
         (form.pitch, form.typed_pitch) = number("pitch").map_or((0.0, false), |v| (v, true));
         (form.diameter, form.typed_diameter) = (number("diameter").unwrap_or(0.0), true);
         (form.depth, form.typed_depth) = (number("depth").unwrap_or(0.0), true);
@@ -198,7 +198,7 @@ impl ThreadForm {
             &self.heights,
             json!({
                 "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.number),
+                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
                 "thread": thread,
             }),
         )
@@ -322,7 +322,7 @@ impl ThreadForm {
         }
         let picking = self.picked().filter(|_| picks).map(|group| self.holes.says(group.holes.len()));
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
-        let tool_labels: Vec<String> = self.tools.iter().map(|t| format!("T{} {}", t.number, t.name)).collect();
+        let tool_labels = super::tool_labels(&self.tools);
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let group_labels: Vec<String> = self.groups().iter().map(|group| group_label(group, units, decimals)).collect();
         let group_labels: Vec<&str> = group_labels.iter().map(String::as_str).collect();

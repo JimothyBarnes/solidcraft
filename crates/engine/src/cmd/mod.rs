@@ -241,6 +241,7 @@ pub use cam_origin::{
     OriginKind, SelectedOrigin, manufacture_click_origin, manufacture_origin_note, manufacture_select_origin, manufacture_selected_origin,
 };
 pub use cam_posts::{CamPostEntry, CamPostLibrary, CamPostProperty, MAX_POST_PROPERTY_TEXT, manufacture_post_folder, manufacture_post_library};
+pub use cam_tools::manufacture_number_note;
 pub(crate) use clipboard::component_path_form;
 pub(crate) use clipboard::copy_keys;
 pub(crate) use component::base_transform;
