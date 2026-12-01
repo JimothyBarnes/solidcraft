@@ -550,6 +550,38 @@ fn short10() -> Tool {
 }
 
 #[test]
+fn the_deepest_of_more_hits_than_are_listed_is_one_of_those_listed() {
+    // 120 moves of half a millimetre that each go as deep, more than are listed, and then in another toolpath one
+    // deeper, one deeper still and one less deep: cuts into the part, rapids through the stock, and a shank in it.
+    let along = |z: f64, to: &dyn Fn(f64, f64, f64) -> Move| (0..120).map(|k| to(10.0 + 0.5 * k as f64, 30.0, z)).collect::<Vec<_>>();
+    let then = |zs: [f64; 3], to: &dyn Fn(f64, f64, f64) -> Move| {
+        zs.iter().enumerate().map(|(k, z)| to(72.0 + 2.0 * k as f64, 30.0, *z)).collect::<Vec<_>>()
+    };
+    let cells = stock().stock.heights.len();
+    for (what, tool, first, zs, depth) in [
+        ("cuts", flat10(), -1.0, [-2.0, -3.0, -1.5], 3.0),
+        ("rapids", flat10(), -1.0, [-2.0, -4.0, -1.5], 4.0),
+        ("shank", short10(), -12.0, [-13.0, -15.0, -12.5], 5.0),
+    ] {
+        let to: &dyn Fn(f64, f64, f64) -> Move = if what == "rapids" { &rapid } else { &feed };
+        let mut sim = if what == "cuts" { stock().with_part(vec![0.0; cells]).unwrap() } else { stock() };
+        sim.cut(3, &path(p(9.5, 30.0, first), along(first, to)), &tool).unwrap();
+        sim.cut(8, &path(p(70.0, 30.0, first), then(zs, to)), &tool).unwrap();
+        let listed: Vec<(usize, usize, f64)> = match what {
+            "cuts" => sim.gouges.iter().map(|hit| (hit.operation, hit.move_index, hit.depth)).collect(),
+            "rapids" => sim.rapid_hits.iter().map(|hit| (hit.operation, hit.move_index, hit.depth)).collect(),
+            _ => sim.body_hits.iter().map(|hit| (hit.operation, hit.move_index, hit.depth)).collect(),
+        };
+        let count = [sim.gouge_count, sim.rapid_hit_count, sim.body_hit_count].into_iter().max().unwrap();
+        assert!(count > MAX_LISTED + 20 && listed.len() == MAX_LISTED, "{what}: {count} and {}", listed.len());
+        let deepest = listed.iter().copied().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+        assert!(deepest.0 == 8 && deepest.1 == 1 && (deepest.2 - depth).abs() < 1e-9, "{what}: {deepest:?}");
+        // The others are the first there were, in their order.
+        assert!(listed[..MAX_LISTED - 1].iter().all(|hit| hit.0 == 3) && listed[..MAX_LISTED - 1].windows(2).all(|w| w[0].1 < w[1].1), "{what}");
+    }
+}
+
+#[test]
 fn a_cut_deeper_than_the_flutes_puts_the_shank_in_material() {
     // A slot 15 deep in one pass with 10 mm of flutes: 5 mm of the stock above the flutes is in
     // the way of what does not cut, in the slot. In the plunge before it the flutes have been there.

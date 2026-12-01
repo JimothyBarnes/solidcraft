@@ -3042,10 +3042,7 @@ impl PostForm {
                 // The program comes last: in a window too short for the form it is the program's
                 // pane that runs off the end, never the warning or what the operations had to say.
                 if let Some((_, program)) = self.worked.get() {
-                    for note in &program.notes {
-                        let note = in_units(ui, note);
-                        ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_post_program_note"));
-                    }
+                    program_notes(ui, "manufacture_post_program_note", &program.notes, &program.warnings);
                     let lines = solidcraft_ui_text::format("manufacture.post_program_lines", &[("lines", &program.lines.to_string())]);
                     ui_kit::text(ui, &lines, ui_kit::Text::Note("manufacture_post_program_lines"));
                     ui_kit::text_lines(ui, "manufacture_post_program", &program.text);
@@ -3057,6 +3054,17 @@ impl PostForm {
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }
+    }
+}
+
+/// What there is to say of a program, a line each: first what to check before it is run, as
+/// warnings, and then the rest.
+fn program_notes(ui: &mut egui::Ui, id: &'static str, notes: &[String], warnings: &[String]) {
+    for warning in warnings {
+        ui_kit::status_line(ui, &in_units(ui, warning), ui_kit::StatusTone::Warning);
+    }
+    for note in notes.iter().filter(|note| !warnings.contains(note)) {
+        ui_kit::text(ui, &in_units(ui, note), ui_kit::Text::Note(id));
     }
 }
 
@@ -3133,14 +3141,19 @@ pub(crate) struct Posted {
     /// The moves written, each read back and matched with its toolpath.
     pub moves: u64,
     pub notes: Vec<String>,
+    /// Those of the notes to check before it is run.
+    pub warnings: Vec<String>,
 }
 
 impl Posted {
     /// From `cam.post`'s reply for the file at `path`.
     fn new(result: &Value, path: String) -> Posted {
         let count = |key: &str| result.get(key).and_then(Value::as_u64).unwrap_or(0);
-        let notes = result.get("notes").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect());
-        Posted { path, lines: count("lines"), moves: count("moves"), notes: notes.unwrap_or_default() }
+        let said = |key: &str| -> Vec<String> {
+            let lines = result.get(key).and_then(Value::as_array);
+            lines.map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
+        };
+        Posted { path, lines: count("lines"), moves: count("moves"), notes: said("notes"), warnings: said("warnings") }
     }
 
     fn show(self, ctx: &egui::Context) -> Option<Posted> {
@@ -3151,10 +3164,7 @@ impl Posted {
             .show(ctx, true, |ui| {
                 ui_kit::text(ui, &written, ui_kit::Text::Report("manufacture_posted_lines", false));
                 ui_kit::text(ui, &checked, ui_kit::Text::Note("manufacture_posted_checked"));
-                for note in &self.notes {
-                    let note = in_units(ui, note);
-                    ui_kit::text(ui, &note, ui_kit::Text::Note("manufacture_posted_note"));
-                }
+                program_notes(ui, "manufacture_posted_note", &self.notes, &self.warnings);
                 ui_kit::status_line(ui, tr("manufacture.post_warning"), ui_kit::StatusTone::Warning);
             });
         (action == ui_kit::Action::None && !closed).then_some(self)
