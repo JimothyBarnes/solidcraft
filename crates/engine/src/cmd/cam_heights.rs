@@ -25,6 +25,9 @@ const MAX_RAYS: usize = 2_000_000;
 /// the tip of a drill's point has no outward normal. So near, the side of the point is far less
 /// above its tip than the cut into the part that a simulation calls a gouge.
 const BESIDE: f64 = 1e-3;
+/// How many rays are fired together: with one set-up of the body, and one at a time where any of
+/// them has an error.
+const TOGETHER: usize = 4096;
 /// How near a flat face's curved edges are followed when its cells are filled, mm.
 const EDGE_TOLERANCE: f64 = 1e-3;
 
@@ -80,6 +83,7 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
         }
         // The cells under those boxes, each asked once for this body.
         asked.fill(false);
+        let mut under: Vec<(usize, Vec2)> = Vec::new();
         for [lo, hi] in boxes {
             let corners = (0..8).map(|k| Vec3 {
                 x: if k & 1 == 0 { lo.x } else { hi.x },
@@ -103,21 +107,41 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
                     if rays > MAX_RAYS {
                         return Err(format!("the part's curved faces cover more than {MAX_RAYS} cells: simulate with a larger cell"));
                     }
-                    let down = |by: f64| {
-                        let centre = field.centre(i, j);
-                        body.fire_ray(plane.to_world(Vec2 { x: centre.x + by, y: centre.y + by }) + up * (top + 1.0), -up)
-                    };
-                    if let Some(hit) = down(0.0).or_else(|_| down(BESIDE)).map_err(said)?
-                        && let Some(height) = heights.get_mut(j * field.nx + i)
-                    {
-                        // Without the last bits of the ray's arithmetic.
-                        *height = height.max(((top + 1.0 - hit.depth) * 1e9).round() / 1e9);
-                    }
+                    under.push((j * field.nx + i, field.centre(i, j)));
+                }
+            }
+        }
+        let from = |at: Vec2| plane.to_world(at) + up * (top + 1.0);
+        let together = |at: &[Vec2]| body.fire_rays(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
+        let one = |at: Vec2, by: f64| body.fire_ray(from(Vec2 { x: at.x + by, y: at.y + by }), -up).map(|hit| hit.map(|hit| hit.depth));
+        for cells in under.chunks(TOGETHER) {
+            let at: Vec<Vec2> = cells.iter().map(|(_, at)| *at).collect();
+            for ((cell, _), depth) in cells.iter().zip(depths(&at, together, one).map_err(said)?) {
+                if let Some(depth) = depth
+                    && let Some(height) = heights.get_mut(*cell)
+                {
+                    // Without the last bits of the ray's arithmetic.
+                    *height = height.max(((top + 1.0 - depth) * 1e9).round() / 1e9);
                 }
             }
         }
     }
     Ok(heights)
+}
+
+/// How far down the body is at each place of `at`, `None` where there is nothing: all asked
+/// `together`, which is much faster. Where that has an error, or not an answer for each, `one` is
+/// asked for each place, and [`BESIDE`] it where that has an error: an error is never taken for
+/// nothing being there.
+fn depths<E>(
+    at: &[Vec2],
+    together: impl Fn(&[Vec2]) -> Result<Vec<Option<f64>>, E>,
+    one: impl Fn(Vec2, f64) -> Result<Option<f64>, E>,
+) -> Result<Vec<Option<f64>>, E> {
+    match together(at) {
+        Ok(depths) if depths.len() == at.len() => Ok(depths),
+        _ => at.iter().map(|at| one(*at, 0.0).or_else(|_| one(*at, BESIDE))).collect(),
+    }
 }
 
 /// Raises the cells of `heights` whose centres lie in the region `outlines` bound (the outer
@@ -233,4 +257,154 @@ fn hold_curve(curve: &Curve, reach: f64, held: &mut Held) -> Option<()> {
         Curve::SurfaceIntersection { leader, tolerance, .. } => hold_curve(leader, reach + tolerance.abs(), held)?,
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use serde_json::{Value, json};
+
+    fn run(s: &mut Session, id: &str, params: Value) {
+        s.execute(id, &params).unwrap_or_else(|e| panic!("{id} {params}: {e}"));
+    }
+
+    /// A plate 40 x 30 x 10 and what `more` does to it: its middle is at (20, 15) and its top at 10.
+    fn plate(more: &[(&str, Value)]) -> Session {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        for (id, params) in more {
+            let mut params = params.clone();
+            if params.get("operation").is_some() {
+                params["targets"] = json!(["Plate"]);
+            }
+            run(&mut s, id, params);
+        }
+        s
+    }
+
+    fn shapes() -> Vec<(&'static str, Session)> {
+        let on = |more: Value| {
+            let mut params = json!({"base": [20, 15, 10], "operation": "join"});
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            params
+        };
+        let edges = json!([[20, 0, 10], [20, 30, 10], [0, 15, 10], [40, 15, 10]]);
+        vec![
+            ("a cone with a flat top", plate(&[("solid.cone", on(json!({"diameter": 20, "top_diameter": 8, "height": 6})))])),
+            ("a cone with a point", plate(&[("solid.cone", on(json!({"diameter": 20, "top_diameter": 0, "height": 6})))])),
+            ("a dome", plate(&[("solid.sphere", json!({"diameter": 20, "center": [20, 15, 10], "operation": "join"}))])),
+            ("rounded edges and corners", plate(&[("solid.fillet", json!({"radius": 2, "edges": edges}))])),
+            ("a round edge on a boss", {
+                let boss = on(json!({"diameter": 16, "height": 5}));
+                plate(&[("solid.cylinder", boss), ("solid.fillet", json!({"radius": 2, "edges": [[28, 15, 15]]}))])
+            }),
+            ("a cylinder on its side", {
+                let mut lying = json!({"diameter": 12, "height": 20, "base": [10, 15, 10], "operation": "join"});
+                lying["axis"] = json!([1, 0, 0]);
+                plate(&[("solid.cylinder", lying)])
+            }),
+            ("a hole with a drill's point", {
+                let cone = json!({"diameter": 8, "top_diameter": 0, "height": 3, "base": [20, 15, 5], "axis": [0, 0, -1], "operation": "cut"});
+                plate(&[("solid.cylinder", json!({"diameter": 8, "height": 10, "base": [20, 15, 5], "operation": "cut"})), ("solid.cone", cone)])
+            }),
+        ]
+    }
+
+    #[test]
+    fn rays_fired_together_meet_the_body_where_one_at_a_time_does() {
+        let down = Vec3 { x: 0.0, y: 0.0, z: -1.0 };
+        for (what, s) in &shapes() {
+            let st = s.world_state().unwrap();
+            let body = &st.bodies[0].body;
+            // From 2 mm beside the plate to 2 mm past it, in steps of 1 and of a half: through its edges, its corners
+            // and its middle, where the tips, seams and rims are. And a little off them.
+            let mut at: Vec<Vec3> = Vec::new();
+            for (step, off) in [(1.0, 0.0), (0.5, 0.0), (1.0, 1e-7), (1.0, 1e-4), (0.7, 0.13)] {
+                let (nx, ny) = ((44.0 / step) as usize, (34.0 / step) as usize);
+                at.extend(
+                    (0..=nx).flat_map(|i| (0..=ny).map(move |j| Vec3 { x: step * i as f64 - 2.0 + off, y: step * j as f64 - 2.0 + off, z: 30.0 })),
+                );
+            }
+            let together = body.fire_rays(&at, down);
+            let together = together.unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(together.len(), at.len());
+            let (mut hits, mut refused) = (0, 0);
+            for (at, depth) in at.iter().zip(&together) {
+                match body.fire_ray(*at, down) {
+                    // The same solve: the very same depth, also through a seam, where the first face met is none
+                    // (`Body::raycast_face`) though the part is there.
+                    Ok(hit) => {
+                        hits += usize::from(hit.is_some());
+                        assert_eq!(*depth, hit.map(|hit| hit.depth), "{what}, at {} {}", at.x, at.y);
+                    }
+                    // One ray has an error at a tip, which has no normal. Together they answer it, as one beside it does.
+                    Err(_) => {
+                        refused += 1;
+                        let beside = Vec3 { x: at.x + BESIDE, y: at.y + BESIDE, z: at.z };
+                        let near = body.fire_ray(beside, down).unwrap().map(|hit| hit.depth).unwrap();
+                        assert!(depth.is_some_and(|depth| (depth - near).abs() < 2.0 * BESIDE), "{what}, at {} {}: {depth:?} and {near}", at.x, at.y);
+                    }
+                }
+            }
+            assert!(hits > 5000 && refused < 10, "{what}: {hits} and {refused}");
+        }
+    }
+
+    #[test]
+    fn the_heights_are_those_of_one_ray_at_a_time() {
+        for (what, s) in &shapes() {
+            let st = s.world_state().unwrap();
+            let body = &st.bodies[0].body;
+            let field = HeightField::flat(Vec2 { x: -2.0, y: -2.0 }, Vec2 { x: 42.0, y: 32.0 }, 0.5, 0.0).unwrap();
+            let heights = part_heights(&[("Plate", body)], &Plane::XY, &field, 30.0, -5.0).unwrap_or_else(|e| panic!("{what}: {e}"));
+            for j in 0..field.ny {
+                for i in 0..field.nx {
+                    let at = field.centre(i, j);
+                    let fire = |by: f64| body.fire_ray(Vec3 { x: at.x + by, y: at.y + by, z: 31.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
+                    let one = fire(0.0).or_else(|_| fire(BESIDE)).unwrap().map_or(-5.0, |hit| 31.0 - hit.depth);
+                    let height = heights[j * field.nx + i];
+                    assert!((height - one).abs() < 2e-3, "{what}, at {} {}: {height} and {one}", at.x, at.y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn where_rays_fired_together_have_an_error_each_is_fired_alone_and_none_is_taken_for_nothing_there() {
+        let at: Vec<Vec2> = (0..5).map(|k| Vec2 { x: k as f64, y: 0.0 }).collect();
+        // Alone the second has nothing there, the third an error which it has not beside its middle.
+        let one = |at: Vec2, by: f64| match at.x as usize {
+            1 => Ok(None),
+            2 if by == 0.0 => Err("at its middle"),
+            2 => Ok(Some(20.0 + by)),
+            k => Ok(Some(k as f64)),
+        };
+        let alone = Ok(vec![Some(0.0), None, Some(20.0 + BESIDE), Some(3.0), Some(4.0)]);
+        assert_eq!(depths(&at, |_| Err("one of them"), one), alone);
+        // Nor are too few answers, which would be another cell's.
+        assert_eq!(depths(&at, |at| Ok(vec![None; at.len() - 1]), one), alone);
+        assert_eq!(depths(&at, |at| Ok(vec![Some(7.0); at.len()]), |_, _| Err("not asked")), Ok(vec![Some(7.0); 5]));
+        // One that has an error both times is an error.
+        assert_eq!(depths(&at, |_| Err("together"), |at, _| if at.x > 3.0 { Err("alone") } else { Ok(None) }), Err("alone"));
+    }
+
+    #[test]
+    fn rays_that_are_not_finite_or_at_a_mesh_are_errors_and_none_are_nothing() {
+        let s = plate(&[]);
+        let st = s.world_state().unwrap();
+        let body = &st.bodies[0].body;
+        let (at, down) = (Vec3 { x: 5.0, y: 5.0, z: 30.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
+        assert_eq!(body.fire_rays(&[], down).unwrap(), vec![]);
+        assert_eq!(body.fire_rays(&[at], down).unwrap(), vec![Some(20.0)]);
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert!(body.fire_rays(&[at, Vec3 { x: bad, ..at }], down).is_err());
+            assert!(body.fire_rays(&[at], Vec3 { x: bad, ..down }).is_err());
+        }
+        assert!(body.fire_rays(&[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
+        let corner = |x: f64, y: f64, z: f64| Vec3 { x, y, z };
+        let corners = [corner(0.0, 0.0, 0.0), corner(20.0, 0.0, 0.0), corner(0.0, 20.0, 0.0), corner(0.0, 0.0, 20.0)];
+        let mesh = solidcraft_kernel::mesh_body(&corners, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]).unwrap();
+        assert!(mesh.fire_ray(at, down).unwrap().is_some() && mesh.fire_rays(&[at], down).is_err());
+    }
 }
