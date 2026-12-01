@@ -3355,6 +3355,30 @@ fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wid
 }
 
 #[test]
+fn a_ball_between_two_of_the_heights_the_part_is_read_at_is_not_missed() {
+    // A post 4 x 4 and 105 tall on a base whose top is at Z -106, with a ball 12 across round it. With the tip at Z -101
+    // the part is read every 8.333 mm further up, at Z -59.333 and -51, and the ball's middle is halfway, at Z -55.167: it
+    // is 4.31 from there to its side at both, and 6 at its middle. A tool of 6 that goes along beside it needs 9 from
+    // its middle, and is let past at 7.42 where only those two heights are looked at.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (away, hits) in [(8.0, true), (8.9, true), (9.2, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [48.0, 38.0, 5.0], [4.0, 4.0, 110.0], "join");
+        // Z 0 is 1 over the post's top, at Z 116 of the model.
+        let ball = json!({"radius": 6, "center": [50, 40, 116.0 - 55.0 - 1.0 / 6.0], "operation": "join", "targets": ["Plate"]});
+        run(&mut s, "solid.sphere", ball);
+        run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill =
+            json!({"holes": [[-30, away], [30, away]], "top": -106.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-101.0), "clearance": at(10.0)}, "drill": drill});
+        let what = format!("{away} from the ball's middle");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
+    }
+}
+
+#[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
     // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller.
