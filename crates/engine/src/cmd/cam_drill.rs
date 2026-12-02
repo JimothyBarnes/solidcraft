@@ -182,21 +182,26 @@ pub(super) fn holes_of(
 }
 
 /// How far `tool` drilling the points of `drill` is meant to cut into the part as the model has
-/// it, mm: a point picked is drilled where the model may have no hole yet (a spot, a hole to come),
-/// as deep as its hole goes below its own height, so the simulation does not call that a gouge.
-/// None for holes, which are the model's own.
-pub(super) fn into_part(drill: &DrillOp, holes: &[HoleAt], tool: &solidcraft_cam::Tool) -> f64 {
+/// it, and where: a point picked is drilled where the model may have no hole yet (a spot, a hole
+/// to come), as deep as its hole goes below its own height and as wide as the tool is at its top,
+/// so the simulation does not call that a gouge, and calls one as deep anywhere else one. None for
+/// holes, which are the model's own.
+pub(super) fn into_part(drill: &DrillOp, holes: &[HoleAt], tool: &solidcraft_cam::Tool) -> solidcraft_cam::IntoPart {
     if drill.points.is_empty() {
-        return 0.0;
+        return solidcraft_cam::IntoPart::default();
     }
     let point = tool.point_length();
-    holes
-        .iter()
-        .map(|h| match h.depth_to {
-            DepthTo::FullDiameter => h.depth + point,
-            DepthTo::Tip => h.depth,
-        })
-        .fold(0.0, f64::max)
+    let deep = |h: &HoleAt| match h.depth_to {
+        DepthTo::FullDiameter => h.depth + point,
+        DepthTo::Tip => h.depth,
+    };
+    let along = holes.iter().map(|h| {
+        let at = solidcore_record::Vec2 { x: h.at[0], y: h.at[1] };
+        let reach = tool.out(deep(h)).min(0.5 * tool.geometry.diameter);
+        solidcraft_cam::Along { a: at, b: at, reach, top: h.top, below: deep(h) }
+    });
+    let depth = holes.iter().map(deep).fold(0.0, f64::max);
+    solidcraft_cam::IntoPart { depth, at: Some(solidcraft_cam::Meant::Along(along.collect())) }
 }
 
 #[cfg(test)]

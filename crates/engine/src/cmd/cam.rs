@@ -1919,7 +1919,7 @@ fn worked_out(
                 let threaded = super::cam_drill::threaded(&each, tool);
                 warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, tool.geometry.diameter, Some(pitch)));
             }
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: into_part.into() })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
         }
         OperationKind::Face { face } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2076,9 +2076,10 @@ fn worked_out(
                 "width": done.width, "runs": done.runs.len(), "length": done.runs.iter().sum::<f64>()
             });
             let beside = super::cam_clear::engrave_warnings(s, cmd, setup, &placement, tool, &done);
+            // The model has no groove: a cut this deep along the curves, into the surface, is the engraving.
+            let into_part = super::cam_clear::engraved(&done).map_err(|e| bad(cmd, of(op, e)))?;
             let warnings = done.warnings.into_iter().chain(beside).collect();
-            // The model has no groove: a cut this deep along the curves is the engraving.
-            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: done.depth.into() })
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part })
         }
         OperationKind::Thread { thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;

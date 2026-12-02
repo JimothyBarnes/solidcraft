@@ -1,6 +1,7 @@
 //! How far a toolpath is meant to cut into the part as the model has it, and where (decisions 0018
-//! and 0058 of the CAM work): a chamfer on an edge the model leaves sharp. The simulation calls
-//! such a cut no gouge, and one as deep anywhere else it does.
+//! and 0058 of the CAM work): a chamfer on an edge the model leaves sharp, an engraving the model
+//! has no groove for, a hole at a point the model has none at. The simulation calls such a cut no
+//! gouge, and one as deep anywhere else it does.
 
 use solidcore_record::{Loop2, Vec2};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
@@ -19,8 +20,33 @@ const PAST: f64 = 0.05;
 pub struct IntoPart {
     /// How far below the model it may cut, mm.
     pub depth: f64,
-    /// The edges it may do so at; anywhere when `None`.
-    pub at: Option<BrokenEdges>,
+    /// Where it may do so; anywhere when `None`.
+    pub at: Option<Meant>,
+}
+
+/// Where a toolpath is meant to cut into the part.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Meant {
+    /// At the edges a chamfer breaks.
+    Edges(BrokenEdges),
+    /// Along a way, as wide as the tool cuts there: an engraving's lines, or the points holes are
+    /// drilled at.
+    Along(Vec<Along>),
+}
+
+/// A straight piece of a way that is meant to cut into the part, or a point (`a` and `b` the
+/// same), X and Y in the WCS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Along {
+    pub a: Vec2,
+    pub b: Vec2,
+    /// How far from it the tool cuts, mm.
+    pub reach: f64,
+    /// The height of the part it cuts into, and how far below that the part may already be cut
+    /// where it is meant to cut (a hole goes down through what is lower; an engraving only into
+    /// its own surface).
+    pub top: f64,
+    pub below: f64,
 }
 
 impl From<f64> for IntoPart {
@@ -51,7 +77,10 @@ impl IntoPart {
     /// The cells of `field` it may cut into the part at, given the part's height over each
     /// (`model`); `None` for all of them.
     pub(crate) fn cells(&self, field: &HeightField, model: &[f64]) -> Option<Vec<bool>> {
-        let at = self.at.as_ref()?;
+        let at = match self.at.as_ref()? {
+            Meant::Edges(at) => at,
+            Meant::Along(along) => return Some(along_cells(along, field, model)),
+        };
         let mut cells = vec![false; field.heights.len()];
         let wide = at.width + PAST;
         for edge in &at.edges {
@@ -76,6 +105,31 @@ impl IntoPart {
         }
         Some(cells)
     }
+}
+
+/// The cells of `field` that `along` may cut into the part at, given the part's height over each
+/// (`model`).
+fn along_cells(along: &[Along], field: &HeightField, model: &[f64]) -> Vec<bool> {
+    let mut cells = vec![false; field.heights.len()];
+    for piece in along {
+        let heights = piece.top - piece.below - PAST..=piece.top + PAST;
+        let seg = solidcore_record::Seg2::Line { a: piece.a, b: piece.b };
+        let reach = piece.reach + OUTSIDE;
+        let around = seg.bounds().inflated(reach);
+        let (Some((i0, i1)), Some((j0, j1))) = (field.columns(around.min.x, around.max.x), field.rows(around.min.y, around.max.y)) else {
+            continue;
+        };
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let k = j * field.nx + i;
+                let at_its_height = model.get(k).is_some_and(|height| heights.contains(height));
+                let Some(cell) = cells.get_mut(k).filter(|cell| at_its_height && !**cell) else { continue };
+                let p = field.centre(i, j);
+                *cell = apart(p, seg.point_at(seg.closest_param(p))) <= reach;
+            }
+        }
+    }
+    cells
 }
 
 impl BrokenEdge {

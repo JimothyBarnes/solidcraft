@@ -198,6 +198,20 @@ pub(super) fn way_at(toolpath: &Toolpath, from: f64, tip: f64) -> Result<Way, St
     if path.is_empty() { Err(format!("no cut was found at Z {tip:.3} mm")) } else { Ok(Way { from, tip, path }) }
 }
 
+/// Where the engraving `done` is meant to cut into the part: along its cuts, as wide as it is at
+/// its surface, and into that surface alone.
+pub(super) fn engraved(done: &Engraved) -> Result<solidcraft_cam::IntoPart, solidcraft_cam::Error> {
+    let pieces = done.toolpath.drawn(CHORDS)?;
+    let along = pieces.iter().filter(|(how, a, b)| *how != Drawn::Rapid && a.z.min(b.z) < done.top).map(|(_, a, b)| solidcraft_cam::Along {
+        a: Vec2 { x: a.x, y: a.y },
+        b: Vec2 { x: b.x, y: b.y },
+        reach: 0.5 * done.width,
+        top: done.top,
+        below: 0.0,
+    });
+    Ok(solidcraft_cam::IntoPart { depth: done.depth, at: Some(solidcraft_cam::Meant::Along(along.collect())) })
+}
+
 /// Where the engraving `done` goes, for what stands taller than its surface.
 pub(super) fn engrave_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, tool: &Tool, done: &Engraved) -> Vec<Warning> {
     looked(s, cmd, setup, placement, |reading| taller(reading, tool, &[way_at(&done.toolpath, done.top, done.z)?], &Cuts::Lines))
