@@ -3616,12 +3616,13 @@ fn a_ring_that_leans_is_looked_at_by_its_outline_and_not_by_its_edges_alone() {
 #[test]
 fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
     // A ball of 5 on the base, `up` over the base's edge with its middle `away` from where the tool's axis goes, along the
-    // edge. Between the edge and 9 over it the tool is `h + 1` from its axis to its side, h over the edge, and the ball is
-    // `sqrt(25 - (h - up)^2)`: the most that is needed is `up + 1 + 2 * 5 / sqrt(2)` (where `h - up` is 3.54), 11.57 with
-    // its middle 3.5 over the edge and 8.07 with it at the edge. Both are between where the tool turns, the first in the
-    // upper half and the second in the lower one.
-    for (up, needs) in [(3.5, 11.571), (0.0, 8.071)] {
-        for (more, hits) in [(-0.15, true), (0.2, false)] {
+    // edge. Over the edge the tool is `h + 1` from its axis to its side, h over the edge, up to 9, and the ball is
+    // `sqrt(25 - (h - up)^2)`: the most that is needed is `up + 1 + 2 * 5 / sqrt(2)`, where `h - up` is 3.54. That is
+    // 11.57 with its middle 3.5 over the edge, between the edge and the ball's top, 8.5 over it, in the upper half of
+    // that. With its middle 3 below the edge, its top is 2 over it, and 5.07 is needed 0.54 over the edge, in the lower
+    // half (and 5 at either end, so that it is looked at near enough to tell).
+    for (up, needs, nearer) in [(3.5, 11.571, -0.15), (-3.0, 5.071, -0.03)] {
+        for (more, hits) in [(nearer, true), (0.2, false)] {
             let away = needs + more;
             let mut s = Session::default();
             run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
