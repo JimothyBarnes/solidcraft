@@ -3798,16 +3798,20 @@ fn an_engraving_is_let_cut_into_its_own_surface_and_found_cutting_into_a_lower_f
 fn a_spot_is_let_cut_its_own_hole_and_found_cutting_into_a_wall_beside_it() {
     // A spot 1 deep with the 20 mm chamfer mill at a point picked on the base's top (one typed is taken for a hole the
     // model has), its hole 1 from its axis at the base's top and `h + 1` at h over it. A wall 0.5 taller than the base
-    // 1.2 from its axis is cut into by up to 0.3, less than the spot's own depth; one 1.6 from it is not cut.
-    for (away, found) in [(1.6, false), (1.2, true)] {
+    // 1.2 from its axis is cut into by up to 0.3, less than the spot's own depth; one 1.6 from it is not cut. Nor is a
+    // pilot hole of 1 that the part has there, 0.5 deep, which the spot goes 0.5 below.
+    for (away, pilot, found) in [(1.6, false, false), (1.2, false, true), (1.6, true, false)] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
         boxed(&mut s, [50.0 + away, 0.0, 5.0], [10.0, 80.0, 5.5], "join");
+        if pilot {
+            run(&mut s, "solid.cylinder", json!({"diameter": 1, "height": 0.5, "base": [50, 40, 9.5], "operation": "cut", "targets": ["Plate"]}));
+        }
         run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
         run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
         let drill = json!({"points": [[50, 40, 10]], "depth": 1.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
         run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 6, "drill": drill}));
-        assert_eq!(found_cut(&mut s, &format!("{away} away")), found, "{away} away");
+        assert_eq!(found_cut(&mut s, &format!("{away} away, a pilot: {pilot}")), found, "{away} away, a pilot: {pilot}");
     }
 }
 
