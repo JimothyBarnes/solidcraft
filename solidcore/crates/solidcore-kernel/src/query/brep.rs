@@ -1088,7 +1088,7 @@ impl<'a> BrepQuery<'a> {
 
     /// Mutable ray solve used by region nesting after stitching. Keeps lazy trim
     /// preparation in the original solve order.
-    pub(crate) fn ray_fire_live(
+    pub fn ray_fire_live(
         &self,
         k: &Kernel,
         b: &mut Brep,

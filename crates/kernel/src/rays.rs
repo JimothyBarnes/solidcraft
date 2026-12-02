@@ -1,7 +1,7 @@
 //! Rays fired together for how far each goes before it meets the body, and nothing more (the CAM
-//! work's Simulate heights, its decision 0062). [`Body::fire_rays`] also works out the face each
-//! ray meets and that face's normal there, which costs many times the ray itself, and which a ray
-//! onto a cone's tip has none of.
+//! work's Simulate heights, its decision 0062): in one solve session (`solidcore_ops::Body::ray_depths`),
+//! without the face each meets and its normal there, which a ray onto a cone's tip has none of.
+//! [`Body::fire_rays`] fires each ray in a session of its own, many times slower on curved faces.
 
 use solidcore_record::Vec3;
 use solidcraft_geom::prelude::*;
@@ -35,12 +35,22 @@ impl Body {
         let (ops, order) = &*form;
         let valid: Vec<([f64; 3], [f64; 3])> =
             unit.iter().filter_map(|ray| ray.as_ref().ok().map(|(o, d)| ([o.x, o.y, o.z], [d.x, d.y, d.z]))).collect();
-        let fired = ops.fire_rays(order, &valid).unwrap_or_else(|e| valid.iter().map(|_| Err(e.clone())).collect());
+        // All in one solve session, many times faster on curved faces; where one ray fails, none is
+        // answered that way, and each is fired by itself for its own answer or error.
+        let fired: Vec<Result<Option<f64>>> = match ops.ray_depths(&valid) {
+            Ok(depths) => depths.into_iter().map(Ok).collect(),
+            Err(_) => ops
+                .fire_rays(order, &valid)
+                .unwrap_or_else(|e| valid.iter().map(|_| Err(e.clone())).collect())
+                .into_iter()
+                .map(|hit| hit.map(|hit| hit.map(|hit| hit.distance)).map_err(|e| KernelError::Failed(format!("ray: {e}"))))
+                .collect(),
+        };
         let mut fired = fired.into_iter();
         unit.into_iter()
             .map(|ray| {
                 ray?;
-                fired.next().unwrap_or(Ok(None)).map(|hit| hit.map(|hit| hit.distance)).map_err(|e| KernelError::Failed(format!("ray: {e}")))
+                fired.next().unwrap_or(Ok(None))
             })
             .collect()
     }

@@ -113,6 +113,7 @@ pub mod profile;
 pub mod provenance;
 pub mod query;
 pub mod rational_rim;
+mod rays;
 #[doc(hidden)]
 pub use solidcore::eval::ray_spline;
 #[doc(hidden)]
