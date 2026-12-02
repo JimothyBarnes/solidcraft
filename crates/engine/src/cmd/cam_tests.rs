@@ -3636,14 +3636,15 @@ fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
 }
 
 #[test]
-fn a_free_form_belly_between_two_of_the_heights_the_part_is_read_at_is_found_by_its_outline() {
+fn a_free_form_belly_between_two_of_the_heights_the_part_is_read_at_is_said_to_be_where_a_hit_can_be_missed() {
     // A loft on a post through circles of 10, 40 and 10, 10 apart, with its belly halfway between the heights Z -56.42
-    // and -48.5 that the part is read at (from a way across at Z -96): there it is much less than its belly's 20. The
-    // way goes past it at each of its sides, as its seam is an edge at one of them. A tool of 6 needs 23. (Just over the
-    // base the kernel can't read the loft's trim, "no room for an inside reference point": there it is said that a hit
-    // can be missed beside it, and the rest is looked at.)
+    // and -48.5 that the part is read at (from a way across at Z -96): there it is much less than its belly's 20. A tool
+    // of 6 needs 23. The kernel's silhouettes of it, seen from above, have its belly at only one of its four sides (where
+    // its seam is, an edge that the shadow has as well), and just over the base it can't read its trim at all: so a hit
+    // beside it can be missed, and that is to be said, at each of its sides. What is more than 23 away is not hit, and far
+    // from it nothing is said.
     let at = |z: f64| json!({"from": "z", "offset": z});
-    for (away, hits) in [(22.5, true), (23.5, false)] {
+    for (away, hits, unsure) in [(22.5, None, true), (23.5, Some(false), true), (60.0, Some(false), false)] {
         for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
             let mut s = Session::default();
             run(&mut s, "solid.box", json!({"length": 200, "width": 160, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
@@ -3662,7 +3663,11 @@ fn a_free_form_belly_between_two_of_the_heights_the_part_is_read_at_is_found_by_
             let drill = json!({"holes": ends, "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
             let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
             let what = format!("{away} away at {x} {y}");
-            assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
+            let said = warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what);
+            if let Some(hits) = hits {
+                assert_eq!(said, hits, "{what}");
+            }
+            assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "can't be read exactly, where a hit can be missed", &what), unsure, "{what}");
         }
     }
 }
