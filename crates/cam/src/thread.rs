@@ -15,7 +15,7 @@
 use std::f64::consts::{PI, TAU};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Seg2, Vec2, Vec3};
+use solidcraft_kernel_api::{Seg2, Vec2, Vec3};
 
 use crate::Result;
 use crate::contour::{SAME_HEIGHT, bad, cut};

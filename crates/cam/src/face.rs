@@ -6,7 +6,7 @@
 //! uncut stock on its right, which is a climb cut for a spindle turning clockwise.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::feeds::op_feeds;
 use crate::placement::Placement;

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::cycle::{self, CycleMotion, DrillCycle, G98Rule};
 use crate::gcode_reader::{ReadBack, ReadSettings, read};

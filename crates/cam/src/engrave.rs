@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Seg2, Vec2, Vec3};
 use solidcraft_geom::Seg2Geom;
+use solidcraft_kernel_api::{Seg2, Vec2, Vec3};
 
 use crate::Result;
 use crate::contour::{MAX_LEAVE, SAME_HEIGHT, apart, bad, cut};

@@ -11,7 +11,7 @@
 //! one before it).
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::chamfer::ChamferOp;
 use crate::contour::ContourOp;

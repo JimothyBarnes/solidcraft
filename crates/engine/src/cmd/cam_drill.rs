@@ -2,8 +2,8 @@
 //! holes picked on the model of any size, each found among the holes the setup can drill each
 //! time the toolpath is worked out and drilled from its own top to its own bottom (decision 0012's
 //! rule), and points picked on the model, each drilled from its own height.
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_cam::{DepthTo, DrillCycle, DrillOp, HoleAt, Placement, Tool, ToolKind, Warning, measure};
+use solidcraft_kernel::api::{Vec2, Vec3};
 
 use super::About;
 
@@ -196,7 +196,7 @@ pub(super) fn into_part(drill: &DrillOp, holes: &[HoleAt], tool: &solidcraft_cam
         DepthTo::Tip => h.depth,
     };
     let along = holes.iter().map(|h| {
-        let at = solidcore_record::Vec2 { x: h.at[0], y: h.at[1] };
+        let at = solidcraft_kernel::api::Vec2 { x: h.at[0], y: h.at[1] };
         let reach = tool.out(deep(h)).min(0.5 * tool.geometry.diameter);
         solidcraft_cam::Along { a: at, b: at, reach, top: h.top, below: deep(h) }
     });

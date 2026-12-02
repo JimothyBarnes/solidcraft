@@ -13,7 +13,9 @@ workspace = true
 # pure Rust, no unsafe, MIT OR Apache-2.0; the same crate and version `solidcraft-io` reads Gerber
 # layers with.
 cavalier_contours = { version = "0.9.0", default-features = false }
-solidcore-record = { workspace = true }
+# The kernel-neutral values (points, planes, profiles), as app crates reach them (upstream's
+# docs/design/kernel-layer.md, section 3).
+solidcraft-kernel-api = { workspace = true }
 # Profile types' checks, ends and measures (src/offset.rs).
 solidcraft-geom = { workspace = true }
 serde = { workspace = true }

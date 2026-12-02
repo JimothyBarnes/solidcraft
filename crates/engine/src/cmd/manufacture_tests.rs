@@ -427,7 +427,8 @@ fn a_view_of_a_setup_has_its_placement_and_its_operations_as_drawn_pieces() {
     // Facing: 2 rapids in (the first goes nowhere and is left out: 1), a plunge, 4 passes and 3
     // steps, 2 rapids out.
     let face = view.operations[0].pieces.as_ref().unwrap();
-    let count = |pieces: &[(Drawn, solidcore_record::Vec3, solidcore_record::Vec3)], kind: Drawn| pieces.iter().filter(|x| x.0 == kind).count();
+    let count =
+        |pieces: &[(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)], kind: Drawn| pieces.iter().filter(|x| x.0 == kind).count();
     assert_eq!((count(face, Drawn::Rapid), count(face, Drawn::Plunge), count(face, Drawn::Cut)), (3, 1, 7));
     // Drilling starts where facing ended (X -43, Y -17 at the clearance height) and its pecks cut
     // straight down: six a hole.
@@ -491,7 +492,8 @@ fn a_form_previews_an_operation_before_it_is_made() {
     run(&mut s, "cam.tool.create", json!({"tool": mill20()}));
     let before = run(&mut s, "cam.data", json!({}));
     let preview = |s: &Session, command: &str, params: Value| crate::cmd::manufacture_preview(s, command, &params);
-    let count = |pieces: &[(Drawn, solidcore_record::Vec3, solidcore_record::Vec3)], kind: Drawn| pieces.iter().filter(|x| x.0 == kind).count();
+    let count =
+        |pieces: &[(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)], kind: Drawn| pieces.iter().filter(|x| x.0 == kind).count();
     // The facing `cam.op.face` would make (see the facing test): 200 m/min on a 20 mm tool, 0.05 mm
     // a tooth on four teeth; three rapids, a plunge, four passes and three steps. It cuts a 6 mm
     // plunge at half the feed and 378 mm at the feed: 1950 / rpm minutes, which is 0.195 pi.
@@ -1604,8 +1606,8 @@ fn round_parts_and_several_bodies_have_their_outlines() {
 
 #[test]
 fn an_outline_with_free_form_edges_is_fitted_with_arcs() {
-    use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
     use solidcraft_geom::prelude::*;
+    use solidcraft_kernel::api::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
     let q = |x: f64, y: f64| Vec2 { x, y };
     let post =
         |outline: Loop2| solidcraft_kernel::extrude(&Plane::XY, &[Region2 { outer: outline, holes: Vec::new() }], 0.0, 10.0).unwrap().remove(0);
@@ -3357,10 +3359,10 @@ fn a_tool_on_its_way_across_is_looked_at_beside_a_cone_where_its_holder_gets_wid
 #[test]
 fn a_part_far_from_the_origin_is_cut_as_the_same_one_near_it() {
     use crate::cmd::cam_outline::{cut_faces, reaching_past};
-    use solidcore_record::{Plane, Seg2, Vec3};
     use solidcraft_geom::Seg2Geom as _;
     use solidcraft_geom::prelude::*;
     use solidcraft_kernel::Body;
+    use solidcraft_kernel::api::{Plane, Seg2, Vec3};
     // A base with a boss whose top edges are rounded, a ball on a post, a ring that lies on the base, and a lid that
     // reaches out past a post under it.
     let made = |at: Vec3| {
@@ -3410,7 +3412,7 @@ fn a_part_far_from_the_origin_is_cut_as_the_same_one_near_it() {
         // What reaches out past the section there is found at both: at 10.5 the ball and the lid do, and at 36, in the
         // lid, nothing does.
         let outlines = |above: &crate::cmd::cam_outline::Above| above.faces.iter().filter_map(|face| face.first().cloned()).collect::<Vec<_>>();
-        let past = |body: &Body, at: Vec3, loops: &[solidcore_record::Loop2]| {
+        let past = |body: &Body, at: Vec3, loops: &[solidcraft_kernel::api::Loop2]| {
             reaching_past(&[("Plate", body)], &plane(at, z), loops).unwrap().map(str::to_string)
         };
         let found = (past(&near, Vec3::ZERO, &outlines(&here)), past(&far, away, &outlines(&there)));
@@ -3711,7 +3713,7 @@ fn a_thin_post_that_leans_is_not_missed_beside_a_hole() {
         // Where its middle is at that height, and how wide it is each way.
         let x = 25.25 + (58.125 - 5.0) * 50.0 / 110.0;
         let body = s.world_state().unwrap().bodies[0].body.clone();
-        let plane = solidcore_record::Plane { origin: [0.0, 0.0, 58.125].into(), x: [1.0, 0.0, 0.0].into(), y: [0.0, 1.0, 0.0].into() };
+        let plane = solidcraft_kernel::api::Plane { origin: [0.0, 0.0, 58.125].into(), x: [1.0, 0.0, 0.0].into(), y: [0.0, 1.0, 0.0].into() };
         let cut = crate::cmd::cam_outline::cut_faces(&body, &plane).unwrap().unwrap();
         let ring: solidcraft_geom::Aabb2 = solidcraft_geom::Loop2Geom::polyline(&cut.faces[0][0], 1e-3).iter().copied().collect();
         assert!((ring.center().x - x).abs() < 1e-6 && (ring.size().x - 0.5).abs() < 1e-6 && (ring.size().y - 2.0).abs() < 1e-6, "{ring:?}");
@@ -5173,7 +5175,7 @@ fn a_point_picked_on_the_model_is_of_the_pocket_it_is_in() {
     let of_floor = |floor: f64| pockets.iter().position(|pocket| pocket["floor"].as_f64() == Some(floor)).unwrap_or(usize::MAX);
     let (big, small, round) = (of_floor(-7.0), of_floor(-10.0), of_floor(-5.0));
     assert!(pockets.len() == 3 && big < 3 && small < 3 && round < 3, "{found:#}");
-    let at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_pocket_at(&s, "setup-1", solidcore_record::Vec3 { x, y, z }).unwrap();
+    let at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_pocket_at(&s, "setup-1", solidcraft_kernel::api::Vec3 { x, y, z }).unwrap();
     // On a floor: that pocket.
     assert_eq!((at(40.0, 50.0, 14.0), at(60.0, 35.0, 11.0), at(10.0, 70.0, 16.0)), (Some(big), Some(small), Some(round)));
     // On a wall, anywhere between the floor and the part's top: a flat wall, the island's side
@@ -5192,11 +5194,11 @@ fn a_point_picked_on_the_model_is_of_the_pocket_it_is_in() {
     for hostile in [f64::NAN, f64::INFINITY, -f64::INFINITY, 1e300] {
         assert_eq!((at(hostile, 50.0, 14.0), at(40.0, hostile, 14.0), at(40.0, 50.0, hostile)), (None, None, None), "{hostile}");
     }
-    let origin = solidcore_record::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    let origin = solidcraft_kernel::api::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
     assert!(crate::cmd::manufacture_pocket_at(&s, "setup-9", origin).err().is_some_and(|why| why.contains("no setup 'setup-9'")));
     // A part with no pockets has none to be on.
     let plain = plate();
-    assert_eq!(crate::cmd::manufacture_pocket_at(&plain, "setup-1", solidcore_record::Vec3 { x: 50.0, y: 40.0, z: 20.0 }), Ok(None));
+    assert_eq!(crate::cmd::manufacture_pocket_at(&plain, "setup-1", solidcraft_kernel::api::Vec3 { x: 50.0, y: 40.0, z: 20.0 }), Ok(None));
 }
 
 #[test]
@@ -5205,7 +5207,7 @@ fn a_point_picked_on_the_model_is_of_the_hole_it_is_on() {
     // 10 down, the fourth of 6 under its counterbore, and the counterbore of 12. In the model
     // the block's corner is at the origin and its top at Z 20.
     let s = holed();
-    let at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_hole_at(&s, "setup-1", solidcore_record::Vec3 { x, y, z }).unwrap();
+    let at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_hole_at(&s, "setup-1", solidcraft_kernel::api::Vec3 { x, y, z }).unwrap();
     // On a wall, anywhere down it: the group and the hole's place in it (by Y, then X).
     assert_eq!((at(53.0, 10.0, 12.0), at(10.0, 33.0, 5.0), at(47.0, 30.0, 18.0)), (Some((0, 0)), Some((0, 1)), Some((0, 2))));
     assert_eq!((at(34.0, 10.0, 15.0), at(30.0, 26.0, 19.0)), (Some((1, 0)), Some((1, 1))));
@@ -5224,7 +5226,7 @@ fn a_point_picked_on_the_model_is_of_the_hole_it_is_on() {
     for hostile in [f64::NAN, f64::INFINITY, -f64::INFINITY, 1e300] {
         assert_eq!((at(hostile, 10.0, 12.0), at(53.0, hostile, 12.0), at(53.0, 10.0, hostile)), (None, None, None), "{hostile}");
     }
-    let origin = solidcore_record::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    let origin = solidcraft_kernel::api::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
     assert!(crate::cmd::manufacture_hole_at(&s, "setup-9", origin).err().is_some_and(|why| why.contains("no setup 'setup-9'")));
 }
 
@@ -5246,7 +5248,7 @@ fn a_point_picked_on_the_model_is_of_the_opening_or_the_slot_it_is_in() {
     let of_size = |size: [f64; 2]| openings.iter().position(|opening| opening["size"] == json!(size)).unwrap_or(usize::MAX);
     let (window, pocket, slot) = (of_size([30.0, 20.0]), of_size([20.0, 20.0]), of_size([40.0, 10.0]));
     assert!(window < 3 && pocket < 3 && slot < 3 && openings[window]["through"] == true, "{openings:#?}");
-    let point = |x: f64, y: f64, z: f64| solidcore_record::Vec3 { x, y, z };
+    let point = |x: f64, y: f64, z: f64| solidcraft_kernel::api::Vec3 { x, y, z };
     let opening_at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_opening_at(&s, "setup-1", point(x, y, z)).unwrap();
     let slot_at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_slot_at(&s, "setup-1", point(x, y, z)).unwrap();
     // The window's wall, anywhere down the part.
@@ -5338,7 +5340,7 @@ fn a_chamfer_breaks_the_edges_picked_and_a_point_on_the_model_says_which() {
     let (pocket, hole) = (rims.iter().position(in_pocket).unwrap(), rims.iter().position(in_hole).unwrap());
     // A point of the model says which edge: the pocket's wall, its floor and the post's side
     // are the pocket's rim; the hole's wall the hole's; the plate's own walls the outside edge.
-    let rim_at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_rim_at(&s, &asked, solidcore_record::Vec3 { x, y, z }).unwrap();
+    let rim_at = |x: f64, y: f64, z: f64| crate::cmd::manufacture_rim_at(&s, &asked, solidcraft_kernel::api::Vec3 { x, y, z }).unwrap();
     assert_eq!(
         (rim_at(10.0, 40.0, 15.0), rim_at(20.0, 30.0, 12.0), rim_at(41.0, 40.0, 15.0)),
         (Some(pocket + 1), Some(pocket + 1), Some(pocket + 1))
@@ -5359,7 +5361,7 @@ fn a_chamfer_breaks_the_edges_picked_and_a_point_on_the_model_says_which() {
     ] {
         assert_eq!(rim_at(x, y, z), None, "{x} {y} {z}");
     }
-    let nowhere = solidcore_record::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    let nowhere = solidcraft_kernel::api::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
     assert!(
         crate::cmd::manufacture_rim_at(&s, &json!({"setup": "setup-9", "tool": 6}), nowhere)
             .err()
@@ -5441,7 +5443,7 @@ fn a_hole_in_what_stands_in_a_pocket_is_an_opening_of_its_own_to_a_chamfer() {
         }
         // So do a click on the pocket's floor and one on the hole's, each away from every wall.
         for (what, k, (x, y)) in [("the pocket", pocket, (15.0, 25.0)), ("the hole", hole, (35.0, 40.0))] {
-            let got = crate::cmd::manufacture_rim_at(&s, &asked, solidcore_record::Vec3 { x, y, z: 12.0 }).unwrap();
+            let got = crate::cmd::manufacture_rim_at(&s, &asked, solidcraft_kernel::api::Vec3 { x, y, z: 12.0 }).unwrap();
             if got != Some(k + 1) {
                 wrong.push(format!("joined: {joined}, a click on the floor of {what}: {got:?}, not {:?}", k + 1));
             }

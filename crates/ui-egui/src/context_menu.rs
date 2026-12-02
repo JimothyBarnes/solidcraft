@@ -743,12 +743,13 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::Workspace => {
             let rendering = crate::render_workspace::active(app);
             let drawing = crate::drawing_workspace::active(app) || crate::workspace::sheet_scope(app);
-            let manufacture = crate::manufacture_workspace::active(app);
             // Design, then Drawing (the owner's order), then Render: the workspaces there are. Ones still
             // to come aren't listed.
             let plugin = crate::plugin_workspaces::active_id(app).is_some();
+            // Design isn't current in Manufacture (the CAM fork's workspace) either.
+            let plugin = plugin || crate::manufacture_workspace::active(app);
             let mut items = vec![
-                act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if rendering || drawing || plugin || manufacture {
+                act("ui.workspace.design", "Design", "ws_design").with(json!({"workspace":"design"})).key(if rendering || drawing || plugin {
                     ""
                 } else {
                     "current"

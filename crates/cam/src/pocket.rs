@@ -32,8 +32,8 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 use crate::contour::{
     CutDirection, DEFAULT_CONTOUR_CLEAR, DEFAULT_LEAD_RADIUS, MAX_LEAVE, MIN_STEP, Round, SAME_HEIGHT, WALL_TOOLS, apart, bad, cut, moved_at_least,

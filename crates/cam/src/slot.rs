@@ -15,8 +15,8 @@
 use std::f64::consts::{PI, TAU};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Region2, Seg2, Vec2, Vec3};
 
 use crate::contour::{MIN_STEP, SAME_HEIGHT, WALL_TOOLS, apart, bad, cut};
 use crate::feeds::op_feeds;

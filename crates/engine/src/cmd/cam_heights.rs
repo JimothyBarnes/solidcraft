@@ -9,11 +9,11 @@
 //! cells those are is the box round the face, or the whole body's where that can't be told
 //! ([`around`]). A face may reach out past its edges: a free-form one lies within the control
 //! points of its surface, and not within its edges' (a loft's belly).
-use solidcore_record::brep::blend::BlendDefinition;
-use solidcore_record::brep::{Curve, Surface};
-use solidcore_record::{Loop2, Plane, Vec2, Vec3};
 use solidcraft_cam::{HeightField, measure};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::brep::blend::BlendDefinition;
+use solidcraft_kernel::api::record::brep::{Curve, Surface};
+use solidcraft_kernel::api::{Loop2, Plane, Vec2, Vec3};
 use solidcraft_kernel::{Body, FaceSurface};
 
 use super::cam_outline::face_rings;

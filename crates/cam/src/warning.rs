@@ -207,7 +207,7 @@ pub(crate) fn ridges(tool: &Tool, apart: f64, depth: f64) -> Option<Warning> {
 pub(crate) mod testing {
     use std::f64::consts::PI;
 
-    use solidcore_record::Vec3;
+    use solidcraft_kernel_api::Vec3;
 
     use super::*;
     use crate::placement::Bounds;

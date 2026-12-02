@@ -18,10 +18,10 @@
 //! list of a part's pockets, which a form shows as it opens, looks up from places along each
 //! pocket's wall with rays instead (a sample, as the holes' list is), so a part with dozens of
 //! counterbores lists at once. What the rays miss is refused, with the reason, when it is cut.
-use solidcore_record::brep::Loop;
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_cam::measure;
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::brep::Loop;
+use solidcraft_kernel::api::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{Body, BoolOp};
 
 use super::cam_outline::{cut_faces, face_rings, hair_of};

@@ -6262,8 +6262,8 @@ dependencies = [
  "cavalier_contours",
  "serde",
  "serde_json",
- "solidcore-record",
  "solidcraft-geom",
+ "solidcraft-kernel-api",
  "thiserror 2.0.21",
 ]
 

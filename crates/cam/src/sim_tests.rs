@@ -453,7 +453,7 @@ fn a_part_faced_pocketed_and_contoured_loses_the_stock_that_is_not_part_and_noth
     use crate::face::FaceOp;
     use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
     use crate::pocket::{PocketOp, PocketShape};
-    use solidcore_record::{Loop2, Region2, Seg2};
+    use solidcraft_kernel_api::{Loop2, Region2, Seg2};
     // A plate 100 x 80 x 20 with a pocket 60 x 40, 6 deep, in the middle of its top, in stock
     // 1 mm bigger all round and on top; the WCS over the middle at the stock's top. In the WCS
     // the plate's top is Z -1, the pocket's floor -7, the plate's bottom (and the stock's) -21.

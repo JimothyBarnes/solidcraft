@@ -9,12 +9,12 @@
 //! place is in it is another question, for the part's highest point there ([`super::cam_heights`]).
 //!
 //! What can't be read is an error, and never taken for nothing being there.
-use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
 use solidcraft_cam::PartAt;
 use solidcraft_doc::project::extruded_along;
 use solidcraft_geom::prelude::*;
 use solidcraft_geom::section::CurveAccuracy;
 use solidcraft_geom::{Aabb2, Seg2Geom};
+use solidcraft_kernel::api::{Loop2, Plane, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{Body, PlanarPiece, hlr, projection};
 
 use super::cam_heights::around;

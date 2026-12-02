@@ -2,10 +2,10 @@
 //! cylinder walls of a body that run along a direction, measured exactly on its B-rep, never on
 //! its mesh. Upstream's engine measures bore walls the same way for fastener seats
 //! (`cmd/parts.rs`).
-use solidcore_record::Vec3;
 use solidcraft_cam::measure;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::Body;
+use solidcraft_kernel::api::Vec3;
 
 /// One hole of a body along a direction, in the body's coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]

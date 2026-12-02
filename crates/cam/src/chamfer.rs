@@ -12,8 +12,8 @@
 //! upper edge.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Vec2, Vec3};
 
 use crate::contour::{CutDirection, MAX_LEAVE, Round, SAME_HEIGHT, apart, bad, cut, go_round, moved_at_least, round, round_within};
 use crate::feeds::op_feeds;

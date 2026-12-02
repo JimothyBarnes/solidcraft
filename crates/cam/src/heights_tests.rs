@@ -1,7 +1,7 @@
 use super::*;
 use crate::manufacture::{BoxAnchor, BoxOffsets, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 /// The vise setup on a 100 x 80 x 20 block with 1 mm of stock round it and on top: the WCS at the
 /// stock's top, so the block's top is Z -1 and its bottom Z -21; clearance 25, retract 5.

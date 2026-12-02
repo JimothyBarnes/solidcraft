@@ -1,4 +1,4 @@
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use super::*;
 use crate::placement::Bounds;

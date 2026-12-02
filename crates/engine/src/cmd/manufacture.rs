@@ -454,10 +454,10 @@ fn holes(s: &Session, cmd: &str, setup: &Setup) -> Result<Vec<HoleGroup>> {
         Ok(all)
     })?;
     // A WCS coordinate without the last bits of rounding, so equal holes read equal.
-    let along = |v: solidcore_record::Vec3, a: solidcore_record::Vec3| ((v.x * a.x + v.y * a.y + v.z * a.z) * 1e9).round() / 1e9;
+    let along = |v: solidcraft_kernel::api::Vec3, a: solidcraft_kernel::api::Vec3| ((v.x * a.x + v.y * a.y + v.z * a.z) * 1e9).round() / 1e9;
     let mut groups: Vec<HoleGroup> = Vec::new();
     for h in found {
-        let from = solidcore_record::Vec3 { x: h.top.x - p.origin.x, y: h.top.y - p.origin.y, z: h.top.z - p.origin.z };
+        let from = solidcraft_kernel::api::Vec3 { x: h.top.x - p.origin.x, y: h.top.y - p.origin.y, z: h.top.z - p.origin.z };
         let (x, y, top) = (along(from, p.x_axis), along(from, p.y_axis), along(from, p.z_axis));
         let (diameter, depth) = ((2.0 * h.radius * 1e9).round() / 1e9, (h.depth * 1e9).round() / 1e9);
         let bottom = match h.floor {
@@ -509,7 +509,7 @@ const HOLE_PICK_REACH: f64 = 0.5;
 /// further from its axis than its wall and a little more, no higher than its top, and no lower
 /// than a drill's point may reach under its wall's end (the hole's own width). Of several (a
 /// counterbore over a smaller hole) the one whose wall the point is nearest.
-pub(super) fn hole_picked(groups: &[HoleGroup], at: solidcore_record::Vec3) -> Option<(usize, usize)> {
+pub(super) fn hole_picked(groups: &[HoleGroup], at: solidcraft_kernel::api::Vec3) -> Option<(usize, usize)> {
     if !(at.x.is_finite() && at.y.is_finite() && at.z.is_finite()) {
         return None;
     }
@@ -520,7 +520,8 @@ pub(super) fn hole_picked(groups: &[HoleGroup], at: solidcore_record::Vec3) -> O
             continue;
         }
         for (h, hole) in group.holes.iter().enumerate() {
-            let from_axis = measure::apart(solidcore_record::Vec2 { x: at.x, y: at.y }, solidcore_record::Vec2 { x: hole[0], y: hole[1] });
+            let from_axis =
+                measure::apart(solidcraft_kernel::api::Vec2 { x: at.x, y: at.y }, solidcraft_kernel::api::Vec2 { x: hole[0], y: hole[1] });
             let off_wall = (from_axis - radius).abs();
             if from_axis <= radius + HOLE_PICK_REACH && best.is_none_or(|(_, nearest)| off_wall < nearest) {
                 best = Some(((g, h), off_wall));
@@ -535,7 +536,7 @@ pub(super) fn hole_picked(groups: &[HoleGroup], at: solidcore_record::Vec3) -> O
 /// `None` where the point is on no hole. For a form to turn a click on the model into a hole;
 /// why not, when the setup can't be placed or a body can't be read. It reads the design and
 /// changes nothing.
-pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcore_record::Vec3) -> std::result::Result<Option<(usize, usize)>, String> {
+pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcraft_kernel::api::Vec3) -> std::result::Result<Option<(usize, usize)>, String> {
     const CMD: &str = "cam.setup.holes";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
@@ -546,7 +547,7 @@ pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcore_record::Vec3) ->
 
 /// The outlines read lately ([`outline_at`]), each under a number made of its bodies' geometry and
 /// its plane. Only outlines that were read are kept, never a refusal.
-static OUTLINES: std::sync::Mutex<Vec<(u64, Vec<solidcore_record::Loop2>)>> = std::sync::Mutex::new(Vec::new());
+static OUTLINES: std::sync::Mutex<Vec<(u64, Vec<solidcraft_kernel::api::Loop2>)>> = std::sync::Mutex::new(Vec::new());
 const OUTLINES_KEPT: usize = 16;
 
 /// The outline a contour goes round (decision 0013 of the CAM work): the outer loop of every piece
@@ -559,14 +560,14 @@ fn outline_at(
     setup: &Setup,
     p: &Placement,
     z: Option<f64>,
-) -> std::result::Result<(f64, Vec<solidcore_record::Loop2>), String> {
+) -> std::result::Result<(f64, Vec<solidcraft_kernel::api::Loop2>), String> {
     let floor = p.model.min.z;
     let z = z.map_or(floor, |z| z.max(floor));
     if !(z.abs() <= solidcraft_cam::MAX_COORDINATE) {
         return Err(format!("the height to read the outline at must be finite and within {} mm", solidcraft_cam::MAX_COORDINATE));
     }
     // The WCS at that height: a section read in this plane is in the WCS's own X and Y.
-    let plane = solidcore_record::Plane { origin: p.origin + p.z_axis * z, x: p.x_axis, y: p.y_axis };
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin + p.z_axis * z, x: p.x_axis, y: p.y_axis };
     let loops = with_bodies(s, cmd, setup, |bodies| {
         // Reading an outline cuts the bodies, and a form asks again at every change of a number
         // that leaves the outline as it was: one read lately from the same geometry is kept.
@@ -623,7 +624,7 @@ fn setup_outline(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The pockets read lately ([`pockets_of`]), each list under a number made of its bodies'
 /// geometry, the plane and the points asked for. Only pockets that were read are kept.
-static POCKETS: std::sync::Mutex<Vec<(u64, Vec<(solidcore_record::Vec2, super::cam_pockets::Pocket)>)>> = std::sync::Mutex::new(Vec::new());
+static POCKETS: std::sync::Mutex<Vec<(u64, Vec<(solidcraft_kernel::api::Vec2, super::cam_pockets::Pocket)>)>> = std::sync::Mutex::new(Vec::new());
 
 /// Pockets of the setup's bodies (decision 0014 of the CAM work), in its WCS, each with the point
 /// on its floor it was found at: the pockets at `points` in their order, or every closed pocket
@@ -634,9 +635,9 @@ fn pockets_of(
     setup: &Setup,
     p: &Placement,
     points: Option<&[[f64; 2]]>,
-) -> std::result::Result<Vec<(solidcore_record::Vec2, super::cam_pockets::Pocket)>, String> {
+) -> std::result::Result<Vec<(solidcraft_kernel::api::Vec2, super::cam_pockets::Pocket)>, String> {
     // The WCS itself: floors are heights above its XY plane, regions are in its X and Y.
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     with_bodies(s, cmd, setup, |bodies| {
         let key = bodies.iter().map(|b| b.geometry_key()).collect::<Option<Vec<u64>>>().map(|geometry| {
             use std::hash::{Hash, Hasher};
@@ -659,7 +660,7 @@ fn pockets_of(
             Some(points) => {
                 let mut found = Vec::with_capacity(points.len());
                 for at in points {
-                    let at = solidcore_record::Vec2 { x: at[0], y: at[1] };
+                    let at = solidcraft_kernel::api::Vec2 { x: at[0], y: at[1] };
                     found.push((at, finder.pocket_at(at).map_err(|e| bad(cmd, e))?));
                 }
                 found
@@ -687,8 +688,8 @@ fn rims_of(
     p: &Placement,
     at: f64,
     tip: f64,
-) -> std::result::Result<(Vec<solidcore_record::Region2>, usize), String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+) -> std::result::Result<(Vec<solidcraft_kernel::api::Region2>, usize), String> {
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     with_bodies(s, cmd, setup, |bodies| {
         read_or_kept(&RIMS, reading_key(bodies, &plane, &[p.model.max.z, at, tip]), || {
             let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
@@ -701,21 +702,22 @@ fn rims_of(
 /// Which of the openings `rims` are the air of `point` is in, if any: inside its wall, on the air
 /// or on what stands in it. A hole in what stands in a pocket is inside the pocket's wall too: it
 /// is the smallest of them.
-fn rim_of(rims: &[solidcore_record::Region2], point: solidcore_record::Vec2) -> Option<usize> {
-    let round_it = |rim: &solidcore_record::Region2| solidcore_record::Region2 { outer: rim.outer.ccw(), holes: Vec::new() }.contains(point);
-    let size = |rim: &solidcore_record::Region2| rim.outer.signed_area().abs();
+fn rim_of(rims: &[solidcraft_kernel::api::Region2], point: solidcraft_kernel::api::Vec2) -> Option<usize> {
+    let round_it =
+        |rim: &solidcraft_kernel::api::Region2| solidcraft_kernel::api::Region2 { outer: rim.outer.ccw(), holes: Vec::new() }.contains(point);
+    let size = |rim: &solidcraft_kernel::api::Region2| rim.outer.signed_area().abs();
     rims.iter().enumerate().filter(|(_, rim)| round_it(rim)).min_by(|a, b| size(a.1).total_cmp(&size(b.1))).map(|(k, _)| k)
 }
 
 /// The rims and the openings read lately ([`rims_of`], [`openings_at`]), each under a number made
 /// of what the reading depends on ([`reading_key`]).
-static RIMS: std::sync::Mutex<Vec<(u64, (Vec<solidcore_record::Region2>, usize))>> = std::sync::Mutex::new(Vec::new());
+static RIMS: std::sync::Mutex<Vec<(u64, (Vec<solidcraft_kernel::api::Region2>, usize))>> = std::sync::Mutex::new(Vec::new());
 static OPENINGS: std::sync::Mutex<Vec<(u64, Vec<super::cam_pockets::Pocket>)>> = std::sync::Mutex::new(Vec::new());
 
 /// A number for what a reading of `bodies` in `plane` depends on: their geometry and names, the
 /// plane, and what else was asked of it (`asked`: heights, points). `None` when a body's
 /// geometry has no number, and nothing can be kept.
-pub(super) fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidcore_record::Plane, asked: &[f64]) -> Option<u64> {
+pub(super) fn reading_key(bodies: &[&solidcraft_doc::ModelBody], plane: &solidcraft_kernel::api::Plane, asked: &[f64]) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let geometry = bodies.iter().map(|b| b.geometry_key()).collect::<Option<Vec<u64>>>()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -764,18 +766,19 @@ static CHAINS_CLEAR: std::sync::Mutex<Vec<(u64, Option<String>)>> = std::sync::M
 
 /// What stands above the bottom of a contour along open chains, as read lately: by a number for
 /// the geometry, the chains and the bottom. The walls, or why they can't be cut beside.
-static OPEN_WALLS: std::sync::Mutex<Vec<(u64, std::result::Result<Vec<solidcore_record::Region2>, String>)>> = std::sync::Mutex::new(Vec::new());
+static OPEN_WALLS: std::sync::Mutex<Vec<(u64, std::result::Result<Vec<solidcraft_kernel::api::Region2>, String>)>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// What a contour along chains of edges picked cuts, in the setup's WCS.
 struct PickedChains {
     /// The bottom it is cut down to.
     bottom: f64,
     /// The closed chains, as loops, counter-clockwise: cut round.
-    loops: Vec<solidcore_record::Loop2>,
+    loops: Vec<solidcraft_kernel::api::Loop2>,
     /// The open chains, their pieces end to end, and what stands above the bottom beside them
     /// (decision 0043): cut along, on the side away from it.
-    open: Vec<Vec<solidcore_record::Seg2>>,
-    walls: Vec<solidcore_record::Region2>,
+    open: Vec<Vec<solidcraft_kernel::api::Seg2>>,
+    walls: Vec<solidcraft_kernel::api::Region2>,
 }
 
 /// The chains of level edges `picks` name (points on edges, in model coordinates) for a contour
@@ -795,8 +798,8 @@ fn picked_chains(
     (bottom, offset): (Option<f64>, f64),
     inside: bool,
 ) -> std::result::Result<PickedChains, String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
-    let points: Vec<solidcore_record::Vec3> = picks.iter().map(|at| solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let points: Vec<solidcraft_kernel::api::Vec3> = picks.iter().map(|at| solidcraft_kernel::api::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
     let flat: Vec<f64> = picks.iter().flatten().copied().collect();
     with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
@@ -809,9 +812,9 @@ fn picked_chains(
             return Err(bad(cmd, format!("the chains picked are at different heights (Z {:.3} and Z {:.3} mm): make a contour for each", z, other.z)));
         }
         let bottom = bottom.unwrap_or(z + offset);
-        let loops: Vec<solidcore_record::Loop2> =
-            chains.iter().filter(|c| c.closed).map(|c| solidcore_record::Loop2 { segs: c.segs.clone() }.ccw()).collect();
-        let open: Vec<Vec<solidcore_record::Seg2>> = chains.iter().filter(|c| !c.closed).map(|c| c.segs.clone()).collect();
+        let loops: Vec<solidcraft_kernel::api::Loop2> =
+            chains.iter().filter(|c| c.closed).map(|c| solidcraft_kernel::api::Loop2 { segs: c.segs.clone() }.ccw()).collect();
+        let open: Vec<Vec<solidcraft_kernel::api::Seg2>> = chains.iter().filter(|c| !c.closed).map(|c| c.segs.clone()).collect();
         if !loops.is_empty() && !open.is_empty() {
             return Err(bad(cmd, "the chains picked are closed and open: a contour goes round closed chains or along open ones, so make one contour of each"));
         }
@@ -875,8 +878,8 @@ fn chain_pockets(
     picks: &[[f64; 3]],
     bottom: Option<f64>,
 ) -> std::result::Result<Vec<(String, super::cam_pockets::Pocket)>, String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
-    let points: Vec<solidcore_record::Vec3> = picks.iter().map(|at| solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let points: Vec<solidcraft_kernel::api::Vec3> = picks.iter().map(|at| solidcraft_kernel::api::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
     let flat: Vec<f64> = picks.iter().flatten().copied().collect();
     with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
@@ -887,7 +890,7 @@ fn chain_pockets(
             return Err(bad(cmd, "no edges are picked"));
         }
         if let Some(top) = chains.iter().find(|c| !c.closed && !c.foot) {
-            let end = top.segs.last().map(|seg| seg.end()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+            let end = top.segs.last().map(|seg| seg.end()).unwrap_or(solidcraft_kernel::api::Vec2 { x: 0.0, y: 0.0 });
             return Err(bad(
                 cmd,
                 format!(
@@ -899,13 +902,13 @@ fn chain_pockets(
         let mut asked = flat.clone();
         asked.extend([f64::from(u8::from(bottom.is_some())), bottom.unwrap_or(0.0), p.model.max.z]);
         read_or_kept(&CHAIN_POCKETS, reading_key(bodies, &plane, &asked), || {
-            let as_loop = |c: &super::cam_chains::Chain| solidcore_record::Loop2 { segs: c.segs.clone() }.ccw();
+            let as_loop = |c: &super::cam_chains::Chain| solidcraft_kernel::api::Loop2 { segs: c.segs.clone() }.ccw();
             let mut finder = super::cam_pockets::Finder::new(&named, &plane, p.model.max.z);
             let mut found: Vec<(String, super::cam_pockets::Pocket)> = Vec::new();
             let closed: Vec<super::cam_chains::Chain> = chains.iter().filter(|c| c.closed).cloned().collect();
             for (wall, islands) in super::cam_chains::walls(&closed) {
                 let Some(chain) = closed.get(wall) else { continue };
-                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcraft_kernel::api::Vec2 { x: 0.0, y: 0.0 });
                 let what = format!("the pocket inside the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
                 // A micron below the part's top is still its top.
                 if bottom.is_none() && p.model.max.z - chain.z <= 1e-3 {
@@ -916,14 +919,14 @@ fn chain_pockets(
                         ),
                     ));
                 }
-                let islands: Vec<solidcore_record::Loop2> = islands.iter().filter_map(|&i| closed.get(i)).map(as_loop).collect();
+                let islands: Vec<solidcraft_kernel::api::Loop2> = islands.iter().filter_map(|&i| closed.get(i)).map(as_loop).collect();
                 let pocket = finder.inside_chain(bottom.unwrap_or(chain.z), &as_loop(chain), &islands, &what).map_err(|e| bad(cmd, e))?;
                 found.push((what, pocket));
             }
             // Beside each open chain, the foot of a wall: the floor on its open side, cut as the
             // pocket found there is (decision 0043), once however many chains border it.
             for chain in chains.iter().filter(|c| !c.closed) {
-                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcraft_kernel::api::Vec2 { x: 0.0, y: 0.0 });
                 let what = format!("the pocket beside the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
                 let pocket = finder.beside_chain(&chain.segs, chain.z, &what).map_err(|e| bad(cmd, e))?;
                 if !found.iter().any(|(_, known)| *known == pocket) {
@@ -954,8 +957,8 @@ fn chamfer_chains(
     picks: &[[f64; 3]],
     (leg, tip, reach): (f64, f64, f64),
 ) -> std::result::Result<Vec<solidcraft_cam::ChamferChain>, String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
-    let points: Vec<solidcore_record::Vec3> = picks.iter().map(|at| solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let points: Vec<solidcraft_kernel::api::Vec3> = picks.iter().map(|at| solidcraft_kernel::api::Vec3 { x: at[0], y: at[1], z: at[2] }).collect();
     let flat: Vec<f64> = picks.iter().flatten().copied().collect();
     with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
@@ -966,7 +969,7 @@ fn chamfer_chains(
             return Err(bad(cmd, "no edges are picked"));
         }
         if let Some(open) = chains.iter().find(|c| !c.closed) {
-            let end = open.segs.last().map(|seg| seg.end()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+            let end = open.segs.last().map(|seg| seg.end()).unwrap_or(solidcraft_kernel::api::Vec2 { x: 0.0, y: 0.0 });
             return Err(bad(
                 cmd,
                 format!(
@@ -981,9 +984,9 @@ fn chamfer_chains(
             let mut finder = super::cam_pockets::Finder::new(&named, &plane, p.model.max.z);
             let mut found = Vec::with_capacity(chains.len());
             for chain in &chains {
-                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcore_record::Vec2 { x: 0.0, y: 0.0 });
+                let start = chain.segs.first().map(|seg| seg.start()).unwrap_or(solidcraft_kernel::api::Vec2 { x: 0.0, y: 0.0 });
                 let what = format!("the chain at X {:.3} mm Y {:.3} mm Z {:.3} mm", start.x, start.y, chain.z);
-                let ring = solidcore_record::Loop2 { segs: chain.segs.clone() }.ccw();
+                let ring = solidcraft_kernel::api::Loop2 { segs: chain.segs.clone() }.ccw();
                 let wall = finder.chamfer_wall(&ring, chain.z - leg - CHAMFER_WALL_BELOW, chain.z - tip, reach, &what).map_err(|e| bad(cmd, e))?;
                 found.push(solidcraft_cam::ChamferChain { top: chain.z, wall });
             }
@@ -1012,8 +1015,8 @@ pub fn manufacture_chain_at(s: &Session, id: &str, at: [f64; 3]) -> std::result:
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
     let p = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
-    let point = solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] };
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let point = solidcraft_kernel::api::Vec3 { x: at[0], y: at[1], z: at[2] };
     with_bodies(s, CMD, setup, |bodies| {
         let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
         let chains = super::cam_chains::chains(&named, &plane, &[point]).map_err(|e| bad(CMD, e))?;
@@ -1039,7 +1042,7 @@ fn openings_at(
     points: &[[f64; 2]],
     bottom: Option<f64>,
 ) -> std::result::Result<Vec<super::cam_pockets::Pocket>, String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     // What the reading was asked: the part's top and bottom, the bottom given (or that none
     // was), and the points.
     let asked: Vec<f64> = [p.model.max.z, p.model.min.z, f64::from(u8::from(bottom.is_some())), bottom.unwrap_or(0.0)]
@@ -1052,7 +1055,7 @@ fn openings_at(
             let mut finder = super::cam_pockets::Finder::new(&named, &plane, p.model.max.z);
             let mut found = Vec::with_capacity(points.len());
             for at in points {
-                let at = solidcore_record::Vec2 { x: at[0], y: at[1] };
+                let at = solidcraft_kernel::api::Vec2 { x: at[0], y: at[1] };
                 found.push(finder.opening_at(at, bottom, p.model.min.z).map_err(|e| bad(cmd, e))?);
             }
             Ok(found)
@@ -1073,7 +1076,7 @@ fn openings_of(
     p: &Placement,
     points: &[[f64; 2]],
     bottom: Option<f64>,
-) -> std::result::Result<(f64, Vec<solidcore_record::Region2>), String> {
+) -> std::result::Result<(f64, Vec<solidcraft_kernel::api::Region2>), String> {
     let found = openings_at(s, cmd, setup, p, points, bottom)?;
     let Some(floor) = found.first().map(|opening| opening.floor) else { return Err("an inside contour needs an opening to go round".into()) };
     if let Some(other) = found.iter().find(|opening| (opening.floor - floor).abs() > 1e-6) {
@@ -1089,7 +1092,7 @@ fn openings_of(
 /// `widest` across: twice how far its walls can move in before it comes apart or an island's
 /// room meets a wall's or another island's. Looked for from the walls inwards (a part that
 /// comes apart and then vanishes would look whole again), in sixteen steps and then six halvings.
-fn passes_everywhere(region: &solidcore_record::Region2, widest: f64) -> f64 {
+fn passes_everywhere(region: &solidcraft_kernel::api::Region2, widest: f64) -> f64 {
     let whole = |moved: f64| {
         solidcraft_cam::offset_region(region, moved)
             .is_ok_and(|left| left.len() == 1 && left.first().is_some_and(|one| one.holes.len() == region.holes.len()))
@@ -1126,7 +1129,7 @@ fn found_pockets(s: &Session, cmd: &str, setup: &Setup) -> std::result::Result<V
         // A pocket open at a side is its whole floor, the outlines of all its faces. It has no
         // wall all round to fit a tool in: a tool must be narrower than the widest place
         // between what stands on its floor and round it.
-        let outlines: Vec<&solidcore_record::Loop2> = match &pocket.open {
+        let outlines: Vec<&solidcraft_kernel::api::Loop2> = match &pocket.open {
             None => vec![&pocket.region.outer],
             Some(open) => open.floor.iter().map(|face| &face.outer).collect(),
         };
@@ -1179,7 +1182,7 @@ pub fn manufacture_pockets(s: &Session, id: &str) -> std::result::Result<Vec<Fou
 /// the point is on no pocket (decision 0030 of the CAM work). For a form to turn a click on the
 /// model into a pocket; why not, when the setup can't be placed or a body can't be read. It
 /// reads the design and changes nothing.
-pub fn manufacture_pocket_at(s: &Session, id: &str, at: solidcore_record::Vec3) -> std::result::Result<Option<usize>, String> {
+pub fn manufacture_pocket_at(s: &Session, id: &str, at: solidcraft_kernel::api::Vec3) -> std::result::Result<Option<usize>, String> {
     const CMD: &str = "cam.setup.pockets";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
@@ -1189,17 +1192,17 @@ pub fn manufacture_pocket_at(s: &Session, id: &str, at: solidcore_record::Vec3) 
 }
 
 /// A point of the model in a placed setup's WCS, where what was found on the model is measured.
-pub(super) fn in_wcs(p: &Placement, at: solidcore_record::Vec3) -> solidcore_record::Vec3 {
-    let from = solidcore_record::Vec3 { x: at.x - p.origin.x, y: at.y - p.origin.y, z: at.z - p.origin.z };
-    let along = |axis: solidcore_record::Vec3| from.x * axis.x + from.y * axis.y + from.z * axis.z;
-    solidcore_record::Vec3 { x: along(p.x_axis), y: along(p.y_axis), z: along(p.z_axis) }
+pub(super) fn in_wcs(p: &Placement, at: solidcraft_kernel::api::Vec3) -> solidcraft_kernel::api::Vec3 {
+    let from = solidcraft_kernel::api::Vec3 { x: at.x - p.origin.x, y: at.y - p.origin.y, z: at.z - p.origin.z };
+    let along = |axis: solidcraft_kernel::api::Vec3| from.x * axis.x + from.y * axis.y + from.z * axis.z;
+    solidcraft_kernel::api::Vec3 { x: along(p.x_axis), y: along(p.y_axis), z: along(p.z_axis) }
 }
 
 /// The diameter of a wall that is a circle: arcs about one centre, of one radius.
-fn round_wall(wall: &solidcore_record::Loop2) -> Option<f64> {
-    let mut circle: Option<(solidcore_record::Vec2, f64)> = None;
+fn round_wall(wall: &solidcraft_kernel::api::Loop2) -> Option<f64> {
+    let mut circle: Option<(solidcraft_kernel::api::Vec2, f64)> = None;
     for seg in &wall.segs {
-        let solidcore_record::Seg2::Arc { center, radius, .. } = *seg else { return None };
+        let solidcraft_kernel::api::Seg2::Arc { center, radius, .. } = *seg else { return None };
         match circle {
             None => circle = Some((center, radius)),
             Some((about, of)) if measure::apart(about, center) <= 1e-6 && (of - radius).abs() <= 1e-6 => {}
@@ -1211,14 +1214,14 @@ fn round_wall(wall: &solidcore_record::Loop2) -> Option<f64> {
 
 /// An opening of a placed setup as it is found: whether it goes through the part, a point in it
 /// and its region.
-type FoundRegion = (bool, (solidcore_record::Vec2, super::cam_pockets::Pocket));
+type FoundRegion = (bool, (solidcraft_kernel::api::Vec2, super::cam_pockets::Pocket));
 
 /// The openings of a placed setup with their regions, in the setup's WCS: the ones through the
 /// part, then its closed pockets, each kind the largest first, and whether each goes through.
 /// What the lists of openings and of slots are made from, and what a picked point is looked
 /// for in.
 fn found_regions(s: &Session, cmd: &str, setup: &Setup, p: &Placement) -> std::result::Result<Vec<FoundRegion>, String> {
-    let plane = solidcore_record::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.x_axis, y: p.y_axis };
     let windows = with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &solidcraft_kernel::Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
         super::cam_pockets::Finder::new(&named, &plane, p.model.max.z).windows(p.model.min.z).map_err(|e| bad(cmd, e))
@@ -1233,7 +1236,7 @@ fn found_regions(s: &Session, cmd: &str, setup: &Setup, p: &Placement) -> std::r
 /// the model was picked on, on its wall or on its floor: its place in that list, or `None`
 /// where the point is on no opening (decision 0030 of the CAM work). It reads the design and
 /// changes nothing.
-pub fn manufacture_opening_at(s: &Session, id: &str, at: solidcore_record::Vec3) -> std::result::Result<Option<usize>, String> {
+pub fn manufacture_opening_at(s: &Session, id: &str, at: solidcraft_kernel::api::Vec3) -> std::result::Result<Option<usize>, String> {
     const CMD: &str = "cam.setup.openings";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
@@ -1245,7 +1248,7 @@ pub fn manufacture_opening_at(s: &Session, id: &str, at: solidcore_record::Vec3)
 /// Which of the slots [`manufacture_slots`] lists for the setup `id` the point `at` of the model
 /// was picked on: its place in that list, or `None` where the point is on no slot (an opening
 /// that is no slot is none). It reads the design and changes nothing.
-pub fn manufacture_slot_at(s: &Session, id: &str, at: solidcore_record::Vec3) -> std::result::Result<Option<usize>, String> {
+pub fn manufacture_slot_at(s: &Session, id: &str, at: solidcraft_kernel::api::Vec3) -> std::result::Result<Option<usize>, String> {
     const CMD: &str = "cam.setup.slots";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
@@ -1265,11 +1268,11 @@ const ENGRAVE_PLANE_LEAN: f64 = 1e-6;
 /// and arcs, both in the setup's WCS. Drawn curves are what a profile is made of: not
 /// construction or centre lines, and not what is projected from the model, but text is.
 /// Free-form curves come as short straight lines within [`ENGRAVE_CURVE_TOLERANCE`] of them.
-fn sketch_curves(s: &Session, p: &Placement, name: &str) -> std::result::Result<(f64, Vec<solidcore_record::Seg2>), String> {
-    use solidcore_record::{Seg2, Vec2};
+fn sketch_curves(s: &Session, p: &Placement, name: &str) -> std::result::Result<(f64, Vec<solidcraft_kernel::api::Seg2>), String> {
+    use solidcraft_kernel::api::{Seg2, Vec2};
     let world = s.world_state().map_err(|e| e.to_string())?;
     let found = world.sketches.iter().find(|ss| ss.name == name).ok_or_else(|| format!("the design has no sketch '{name}'"))?;
-    let dot = |a: solidcore_record::Vec3, b: solidcore_record::Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
+    let dot = |a: solidcraft_kernel::api::Vec3, b: solidcraft_kernel::api::Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
     let plane = &found.plane;
     // The sketch's own X and Y as the setup sees them: flat in its XY when the plane faces the tool.
     let (xx, xy, yx, yy) = (dot(plane.x, p.x_axis), dot(plane.x, p.y_axis), dot(plane.y, p.x_axis), dot(plane.y, p.y_axis));
@@ -1333,7 +1336,7 @@ pub fn manufacture_sketches(s: &Session, id: &str) -> std::result::Result<Vec<cr
 /// could break, in the setup's WCS: where the setup sits, the Z of the edge, the chamfer's
 /// width, the part's outline at the chamfer's lower edge, and the openings in the part's top
 /// whose rims the tool can break (each open as far down as its point goes).
-type ChamferEdgesFound = (Placement, f64, f64, Vec<solidcore_record::Loop2>, Vec<solidcore_record::Region2>);
+type ChamferEdgesFound = (Placement, f64, f64, Vec<solidcraft_kernel::api::Loop2>, Vec<solidcraft_kernel::api::Region2>);
 
 fn chamfer_edges(s: &Session, params: &Value) -> std::result::Result<ChamferEdgesFound, String> {
     const CMD: &str = "cam.op.chamfer";
@@ -1374,7 +1377,8 @@ pub fn manufacture_rims(s: &Session, params: &Value) -> std::result::Result<Vec<
     Ok(rims
         .iter()
         .map(|rim| {
-            let air = solidcore_record::Region2 { outer: rim.outer.ccw(), holes: rim.holes.iter().map(|island| island.ccw().reversed()).collect() };
+            let air =
+                solidcraft_kernel::api::Region2 { outer: rim.outer.ccw(), holes: rim.holes.iter().map(|island| island.ccw().reversed()).collect() };
             // To the micron's thousandth: a point well inside stays inside, and reads as a number.
             let at = air.interior_point();
             [(at.x * 1e6).round() / 1e6, (at.y * 1e6).round() / 1e6]
@@ -1387,7 +1391,7 @@ pub fn manufacture_rims(s: &Session, params: &Value) -> std::result::Result<Vec<
 /// them the tool can break. It reads the design and changes nothing.
 pub fn manufacture_rims_with(s: &Session, params: &Value, points: &[[f64; 2]]) -> std::result::Result<Vec<Option<usize>>, String> {
     let (.., rims) = chamfer_edges(s, params)?;
-    Ok(points.iter().map(|at| rim_of(&rims, solidcore_record::Vec2 { x: at[0], y: at[1] })).collect())
+    Ok(points.iter().map(|at| rim_of(&rims, solidcraft_kernel::api::Vec2 { x: at[0], y: at[1] })).collect())
 }
 
 /// How far a picked point may be from an edge's wall and still be on it, mm, more than the
@@ -1399,10 +1403,10 @@ const RIM_PICK_REACH: f64 = 0.05;
 /// [`manufacture_rims`] (on its wall, on its floor, or on what stands in it), `None` where it
 /// says neither: on the part's top, which is next to every edge, or in an opening the tool's
 /// point has no room in. The nearest wall wins. It reads the design and changes nothing.
-pub fn manufacture_rim_at(s: &Session, params: &Value, at: solidcore_record::Vec3) -> std::result::Result<Option<usize>, String> {
+pub fn manufacture_rim_at(s: &Session, params: &Value, at: solidcraft_kernel::api::Vec3) -> std::result::Result<Option<usize>, String> {
     let (p, top, width, outline, rims) = chamfer_edges(s, params)?;
     let at = in_wcs(&p, at);
-    let q = solidcore_record::Vec2 { x: at.x, y: at.y };
+    let q = solidcraft_kernel::api::Vec2 { x: at.x, y: at.y };
     let reach = width + RIM_PICK_REACH;
     let on_the_part = at.z < top - 1e-6
         && at.z >= p.model.min.z - reach
@@ -1411,17 +1415,18 @@ pub fn manufacture_rim_at(s: &Session, params: &Value, at: solidcore_record::Vec
     if !on_the_part {
         return Ok(None);
     }
-    let within = |l: &solidcore_record::Loop2| solidcore_record::Region2 { outer: l.ccw(), holes: Vec::new() }.contains(q);
-    let from =
-        |l: &solidcore_record::Loop2| l.segs.iter().map(|seg| measure::apart(seg.point_at(seg.closest_param(q)), q)).fold(f64::INFINITY, f64::min);
+    let within = |l: &solidcraft_kernel::api::Loop2| solidcraft_kernel::api::Region2 { outer: l.ccw(), holes: Vec::new() }.contains(q);
+    let from = |l: &solidcraft_kernel::api::Loop2| {
+        l.segs.iter().map(|seg| measure::apart(seg.point_at(seg.closest_param(q)), q)).fold(f64::INFINITY, f64::min)
+    };
     // The part's own outside: the outlines that are in no other (what stands in a pocket has
     // an outline of its own just under the top, which is an inside edge).
-    let outer: Vec<&solidcore_record::Loop2> = outline
+    let outer: Vec<&solidcraft_kernel::api::Loop2> = outline
         .iter()
         .filter(|l| {
             l.segs.first().is_some_and(|first| {
                 !outline.iter().any(|other| {
-                    !std::ptr::eq(other, *l) && solidcore_record::Region2 { outer: other.ccw(), holes: Vec::new() }.contains(first.start())
+                    !std::ptr::eq(other, *l) && solidcraft_kernel::api::Region2 { outer: other.ccw(), holes: Vec::new() }.contains(first.start())
                 })
             })
         })
@@ -1518,7 +1523,7 @@ fn found_slots(s: &Session, cmd: &str, setup: &Setup) -> std::result::Result<Vec
                 depth: round(p.model.max.z - opening.floor),
                 width: round(slot.width),
                 length: round(solidcraft_geom::Seg2Geom::length(&slot.line)),
-                curved: matches!(slot.line, solidcore_record::Seg2::Arc { .. }),
+                curved: matches!(slot.line, solidcraft_kernel::api::Seg2::Arc { .. }),
             })
         })
         .collect())
@@ -1694,7 +1699,7 @@ fn proposed_heights(cmd: &str, p: &Value) -> Result<Option<Heights>> {
 /// The WCS Z of the point a height is from, when it is from one: without the last bits of the
 /// placement's arithmetic, so that a point on a face at Z 20 reads as that face's height.
 fn point_height(placement: &Placement, height: &HeightRef) -> Option<f64> {
-    height.at.map(|at| (in_wcs(placement, solidcore_record::Vec3 { x: at[0], y: at[1], z: at[2] }).z * 1e9).round() / 1e9)
+    height.at.map(|at| (in_wcs(placement, solidcraft_kernel::api::Vec3 { x: at[0], y: at[1], z: at[2] }).z * 1e9).round() / 1e9)
 }
 
 /// The top and bottom an operation's heights give it on its setup's placement (decision 0037 of
@@ -1843,7 +1848,7 @@ fn work(
     d: &ManufactureData,
     setup: &Setup,
     op: &Operation,
-    start: Option<solidcore_record::Vec3>,
+    start: Option<solidcraft_kernel::api::Vec3>,
     placed: &mut Option<Placement>,
 ) -> Result<Worked> {
     let mut worked = worked_out(s, cmd, d, setup, op, start, placed)?;
@@ -1880,7 +1885,7 @@ fn worked_out(
     d: &ManufactureData,
     setup: &Setup,
     op: &Operation,
-    start: Option<solidcore_record::Vec3>,
+    start: Option<solidcraft_kernel::api::Vec3>,
     placed: &mut Option<Placement>,
 ) -> Result<Worked> {
     let failed = |e: solidcraft_cam::Error| bad(cmd, of(op, e));
@@ -1966,8 +1971,8 @@ fn worked_out(
                 let round = if picked.loops.is_empty() {
                     None
                 } else if inside {
-                    let openings: Vec<solidcore_record::Region2> =
-                        picked.loops.into_iter().map(|outer| solidcore_record::Region2 { outer, holes: Vec::new() }).collect();
+                    let openings: Vec<solidcraft_kernel::api::Region2> =
+                        picked.loops.into_iter().map(|outer| solidcraft_kernel::api::Region2 { outer, holes: Vec::new() }).collect();
                     Some(contour.toolpath_inside(start, tool, &placement, material, &openings).map_err(failed)?)
                 } else {
                     Some(contour.toolpath(start, tool, &placement, material, &picked.loops).map_err(failed)?)
@@ -2137,7 +2142,7 @@ fn worked_out(
                     let (openings, left_out) = if picked {
                         let mut named = Vec::with_capacity(chamfer.openings.len());
                         for at in &chamfer.openings {
-                            let point = solidcore_record::Vec2 { x: at[0], y: at[1] };
+                            let point = solidcraft_kernel::api::Vec2 { x: at[0], y: at[1] };
                             let Some(rim) = rim_of(&openings, point).and_then(|k| openings.get(k)) else {
                                 return Err(bad(
                                     cmd,
@@ -2305,7 +2310,7 @@ pub struct OperationView {
     pub name: String,
     /// Its toolpath as straight pieces in the setup's WCS (how each moves, its two ends), or why
     /// it has none.
-    pub pieces: std::result::Result<Vec<(Drawn, solidcore_record::Vec3, solidcore_record::Vec3)>, String>,
+    pub pieces: std::result::Result<Vec<(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)>, String>,
 }
 
 /// One setup as a view draws it: where it sits on the model, and its operations' toolpaths.
@@ -2359,7 +2364,7 @@ pub struct OperationPreview {
     /// Where its setup sits on the model.
     pub placement: Placement,
     /// Its toolpath as straight pieces in the setup's WCS: how each moves and its two ends.
-    pub pieces: Vec<(Drawn, solidcore_record::Vec3, solidcore_record::Vec3)>,
+    pub pieces: Vec<(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)>,
     /// Spindle speed, rev/min.
     pub rpm: f64,
     /// Cutting feed, mm/min.
@@ -2501,7 +2506,7 @@ pub struct ToolAt {
     pub operation: usize,
     pub tool: Tool,
     /// Its tip, in the setup's WCS.
-    pub at: solidcore_record::Vec3,
+    pub at: solidcraft_kernel::api::Vec3,
     /// How far along that operation's toolpath it is, mm, and the time it has spent in it
     /// cutting and dwelling, minutes.
     pub along: f64,
@@ -2665,7 +2670,7 @@ fn blank_of(
     let cell = cell.unwrap_or_else(|| (size.x.max(size.y) / SIMULATION_CELLS).clamp(SIMULATION_CELL.0, SIMULATION_CELL.1));
     let stock = solidcraft_cam::Simulation::new(placement.stock, cell, SIMULATION_TOLERANCE).map_err(|e| e.to_string())?;
     // The part over the stock's cells, in the WCS: anything below the stock where there is none.
-    let plane = solidcore_record::Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
+    let plane = solidcraft_kernel::api::Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
     let (top, below) = (placement.model.max.z, placement.stock.min.z - 1.0);
     let part = with_bodies(s, cmd, setup, |bodies| {
         let grid = &stock.stock;

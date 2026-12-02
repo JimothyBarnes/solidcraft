@@ -9,9 +9,9 @@
 //! The picking starts when the pointer is first put to use on the model while the form is open
 //! (moved there, or pressed there), not when the form opens: until then nothing about the app
 //! is other than it was before a form could take picks.
-use solidcore_record::Vec3;
 use solidcraft_engine::Sel;
 use solidcraft_engine::cmd::{HoleGroup, manufacture_hole_at};
+use solidcraft_kernel::api::Vec3;
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;

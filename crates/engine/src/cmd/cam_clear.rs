@@ -7,19 +7,19 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use solidcore_record::{Plane, Vec2, Vec3};
 use solidcraft_cam::{
     Chamfered, DepthTo, Drawn, Engraved, HoleAt, Move, PartAt, Placement, Setup, TooNear, Tool, Toolpath, Warning, measure, too_near,
     too_near_between,
 };
 use solidcraft_geom::PlaneGeom as _;
+use solidcraft_kernel::api::{Plane, Vec2, Vec3};
 use solidcraft_kernel::{Body, FaceSurface};
 
 use super::About;
-use super::manufacture::{read_or_keep, reading_key, said, with_bodies};
 use super::cam_heights::tops_at;
 use super::cam_outline::{cut_faces, hair_of};
 use super::cam_shadow::{Shadow, shadow};
+use super::manufacture::{read_or_keep, reading_key, said, with_bodies};
 use crate::{Session, params::bad};
 
 /// How near the straight pieces that the path is looked at as are to its arcs, mm.

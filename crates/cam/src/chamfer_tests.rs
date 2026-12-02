@@ -7,7 +7,7 @@ use crate::sim::Simulation;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry};
 use crate::toolpath::{ArcDirection, Plane};
 use crate::warning::testing::{KINDS, of_kind};
-use solidcore_record::Seg2;
+use solidcraft_kernel_api::Seg2;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }

@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use solidcore_record::{Loop2, Seg2, Vec2};
 use solidcraft_geom::{Aabb2, Loop2Geom, Ring, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Seg2, Vec2};
 
 use crate::measure::apart;
 use crate::sim::ToolShape;

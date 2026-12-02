@@ -20,7 +20,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use solidcore_record::{Vec2, Vec3};
+use solidcraft_kernel_api::{Vec2, Vec3};
 
 use crate::cycle::{self, CycleMotion};
 use crate::into_part::IntoPart;
