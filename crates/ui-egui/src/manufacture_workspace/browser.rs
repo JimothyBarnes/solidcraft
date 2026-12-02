@@ -35,7 +35,7 @@ fn menu(delete: &str, params: Value) -> Vec<Item> {
 
 /// An operation's menu: Edit, a copy, out of the program and back in, earlier and later in its
 /// setup's order (`place` of `count`), and Delete.
-fn operation_menu(id: &str, suppressed: bool, place: usize, count: usize, duplicate: &str) -> Vec<Item> {
+pub(super) fn operation_menu(id: &str, suppressed: bool, place: usize, count: usize, duplicate: &str) -> Vec<Item> {
     vec![
         Item::action(EDIT, "Edit", "edit"),
         Item::action("cam.op.duplicate", duplicate, "copy").with(json!({"id": id})),

@@ -157,25 +157,28 @@ pub(super) fn tops_at(bodies: &[(&str, &Body)], plane: &Plane, at: &[Vec2], top:
 }
 
 /// How far along `dir` the ray from each of `from` first meets `body`, `None` where it meets
-/// nothing: each ray fired as one alone is ([`Body::fire_rays`]), over the search structure the body
-/// keeps. Any ray's error is the answer for them all.
-fn fired(body: &Body, from: &[Vec3], dir: Vec3) -> solidcraft_kernel::Result<Vec<Option<f64>>> {
+/// nothing: each ray's own answer or error, as one fired alone gives it ([`Body::fire_rays`]), over
+/// the search structure the body keeps.
+fn fired(body: &Body, from: &[Vec3], dir: Vec3) -> Vec<solidcraft_kernel::Result<Option<f64>>> {
     body.fire_rays(&from.iter().map(|at| (*at, dir)).collect::<Vec<_>>()).into_iter().map(|hit| hit.map(|hit| hit.map(|hit| hit.depth))).collect()
 }
 
 /// How far down the body is at each place of `at`, `None` where there is nothing: all asked
-/// `together`, which is much faster. Where that has an error, or not an answer for each, `one` is
-/// asked for each place, and [`BESIDE`] it where that has an error: an error is never taken for
-/// nothing being there.
+/// `together`, which is much faster, each with its own answer. One with an error (a ray onto a
+/// cone's tip, which has no normal) is asked again [`BESIDE`] its place, by `one`, and the others
+/// aren't asked again. Where it has an error there too, so does the answer: an error is never
+/// taken for nothing being there. Too few or too many answers would be other places': then each
+/// place is asked alone.
 fn depths<E>(
     at: &[Vec2],
-    together: impl Fn(&[Vec2]) -> Result<Vec<Option<f64>>, E>,
+    together: impl Fn(&[Vec2]) -> Vec<Result<Option<f64>, E>>,
     one: impl Fn(Vec2, f64) -> Result<Option<f64>, E>,
 ) -> Result<Vec<Option<f64>>, E> {
-    match together(at) {
-        Ok(depths) if depths.len() == at.len() => Ok(depths),
-        _ => at.iter().map(|at| one(*at, 0.0).or_else(|_| one(*at, BESIDE))).collect(),
+    let met = together(at);
+    if met.len() != at.len() {
+        return at.iter().map(|at| one(*at, 0.0).or_else(|_| one(*at, BESIDE))).collect();
     }
+    at.iter().zip(met).map(|(at, depth)| depth.or_else(|_| one(*at, BESIDE))).collect()
 }
 
 /// Raises the cells of `heights` whose centres lie in the region `outlines` bound (the outer
@@ -410,23 +413,35 @@ mod tests {
                 );
             }
             let together = fired(body, &at, down);
-            let together = together.unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(together.len(), at.len());
+            // And as the heights take them: a ray with an error asked again beside its place.
+            let from = |p: Vec2| Vec3 { x: p.x, y: p.y, z: 30.0 };
+            let places: Vec<Vec2> = at.iter().map(|at| Vec2 { x: at.x, y: at.y }).collect();
+            let found = depths(
+                &places,
+                |places| fired(body, &places.iter().map(|p| from(*p)).collect::<Vec<_>>(), down),
+                |p, by| body.fire_ray(from(Vec2 { x: p.x + by, y: p.y + by }), down).map(|hit| hit.map(|hit| hit.depth)),
+            )
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
             let (mut hits, mut refused) = (0, 0);
-            for (at, depth) in at.iter().zip(&together) {
+            for ((at, depth), found) in at.iter().zip(&together).zip(&found) {
                 match body.fire_ray(*at, down) {
                     // The same solve: the very same depth, also through a seam, where the first face met is none
                     // (`Body::raycast_face`) though the part is there.
                     Ok(hit) => {
                         hits += usize::from(hit.is_some());
-                        assert_eq!(*depth, hit.map(|hit| hit.depth), "{what}, at {} {}", at.x, at.y);
+                        let alone = hit.map(|hit| hit.depth);
+                        assert!(matches!(depth, Ok(depth) if *depth == alone), "{what}, at {} {}: {depth:?} and {alone:?}", at.x, at.y);
+                        assert_eq!(*found, alone, "{what}, at {} {}", at.x, at.y);
                     }
-                    // One ray has an error at a tip, which has no normal. Together they answer it, as one beside it does.
+                    // One ray has an error at a tip, which has no normal: together it has that error too, and the heights
+                    // take the depth beside it.
                     Err(_) => {
                         refused += 1;
+                        assert!(depth.is_err(), "{what}, at {} {}: {depth:?}", at.x, at.y);
                         let beside = Vec3 { x: at.x + BESIDE, y: at.y + BESIDE, z: at.z };
                         let near = body.fire_ray(beside, down).unwrap().map(|hit| hit.depth).unwrap();
-                        assert!(depth.is_some_and(|depth| (depth - near).abs() < 2.0 * BESIDE), "{what}, at {} {}: {depth:?} and {near}", at.x, at.y);
+                        assert!(found.is_some_and(|found| (found - near).abs() < 2.0 * BESIDE), "{what}, at {} {}: {found:?} and {near}", at.x, at.y);
                     }
                 }
             }
@@ -526,12 +541,16 @@ mod tests {
             k => Ok(Some(k as f64)),
         };
         let alone = Ok(vec![Some(0.0), None, Some(20.0 + BESIDE), Some(3.0), Some(4.0)]);
-        assert_eq!(depths(&at, |_| Err("one of them"), one), alone);
-        // Nor are too few answers, which would be another cell's.
-        assert_eq!(depths(&at, |at| Ok(vec![None; at.len() - 1]), one), alone);
-        assert_eq!(depths(&at, |at| Ok(vec![Some(7.0); at.len()]), |_, _| Err("not asked")), Ok(vec![Some(7.0); 5]));
+        // Together each has its own answer, the third its error: that one alone is asked again, beside its middle.
+        let together = |at: &[Vec2]| -> Vec<Result<Option<f64>, &str>> { at.iter().map(|at| one(*at, 0.0)).collect() };
+        assert_eq!(depths(&at, together, one), alone);
+        let only_the_third = |at: Vec2, by: f64| if at.x as usize == 2 && by == BESIDE { one(at, by) } else { Err("asked again") };
+        assert_eq!(depths(&at, together, only_the_third), alone);
+        // Not too few answers, which would be another place's: each is asked alone.
+        assert_eq!(depths(&at, |at| vec![Ok(None); at.len() - 1], one), alone);
+        assert_eq!(depths(&at, |at| vec![Ok(Some(7.0)); at.len()], |_, _| Err("not asked")), Ok(vec![Some(7.0); 5]));
         // One that has an error both times is an error.
-        assert_eq!(depths(&at, |_| Err("together"), |at, _| if at.x > 3.0 { Err("alone") } else { Ok(None) }), Err("alone"));
+        assert_eq!(depths(&at, |at| vec![Err("together"); at.len()], |at, _| if at.x > 3.0 { Err("alone") } else { Ok(None) }), Err("alone"));
     }
 
     #[test]
@@ -540,19 +559,23 @@ mod tests {
         let st = s.world_state().unwrap();
         let body = &st.bodies[0].body;
         let (at, down) = (Vec3 { x: 5.0, y: 5.0, z: 30.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
-        assert_eq!(fired(body, &[], down).unwrap(), vec![]);
-        assert_eq!(fired(body, &[at], down).unwrap(), vec![Some(20.0)]);
+        assert!(fired(body, &[], down).is_empty());
+        let met = fired(body, &[at], down);
+        assert!(matches!(&met[..], [Ok(Some(depth))] if *depth == 20.0), "{met:?}");
+        // Each ray has its own answer: one that isn't finite is an error, and the ray beside it is still answered.
         for bad in [f64::NAN, f64::INFINITY] {
-            assert!(fired(body, &[at, Vec3 { x: bad, ..at }], down).is_err());
-            assert!(fired(body, &[at], Vec3 { x: bad, ..down }).is_err());
+            let met = fired(body, &[at, Vec3 { x: bad, ..at }], down);
+            assert!(matches!(&met[..], [Ok(Some(_)), Err(_)]), "{met:?}");
+            assert!(matches!(&fired(body, &[at], Vec3 { x: bad, ..down })[..], [Err(_)]));
         }
-        assert!(fired(body, &[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
+        assert!(matches!(&fired(body, &[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 })[..], [Err(_)]));
         let corner = |x: f64, y: f64, z: f64| Vec3 { x, y, z };
         let corners = [corner(0.0, 0.0, 0.0), corner(20.0, 0.0, 0.0), corner(0.0, 20.0, 0.0), corner(0.0, 0.0, 20.0)];
         let mesh = solidcraft_kernel::mesh_body(&corners, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]).unwrap();
         // Heights refuse a mesh before any ray is fired; fired at, it answers as one ray does.
         let alone = mesh.fire_ray(at, down).unwrap().map(|hit| hit.depth);
         assert!(alone.is_some());
-        assert_eq!(fired(&mesh, &[at], down).unwrap(), vec![alone]);
+        let met = fired(&mesh, &[at], down);
+        assert!(matches!(&met[..], [Ok(depth)] if *depth == alone), "{met:?}");
     }
 }

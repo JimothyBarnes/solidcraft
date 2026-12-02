@@ -2491,9 +2491,17 @@ fn the_browser_copies_reorders_and_leaves_out_operations() {
     assert_eq!(order(&mut h), ["op-2 Contour 2", "op-1 Face 1"]);
     row_menu(&mut h, "Face 1 (T1)", "manufacture.move_up");
     assert_eq!(order(&mut h), ["op-1 Face 1", "op-2 Contour 2"]);
-    // (Their entries are there, greyed: asked all the same, nothing moves.)
-    row_menu(&mut h, "Face 1 (T1)", "manufacture.move_up");
-    row_menu(&mut h, "Contour 2 (T1)", "manufacture.move_down");
+    // Their entries are there, greyed: the first's way up and the last's way down. (A click on a greyed entry runs
+    // nothing in the app; this harness's click on one reaches the entry below it, so they're read, not clicked.)
+    let greyed = |place: usize| -> Vec<String> {
+        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, "Duplicate");
+        menu.iter().filter(|item| !item.enabled).map(|item| item.id.clone()).collect()
+    };
+    assert_eq!((greyed(0), greyed(1)), (vec!["manufacture.move_up".to_string()], vec!["manufacture.move_down".to_string()]));
+    // Asked all the same, nothing moves.
+    h.app.run("cam.op.move", json!({"id": "op-1", "to": 0})).unwrap();
+    h.app.run("cam.op.move", json!({"id": "op-2", "to": 2})).unwrap();
+    h.frames(3);
     assert_eq!(order(&mut h), ["op-1 Face 1", "op-2 Contour 2"]);
     // Duplicate adds a copy right after, named for what it copies.
     row_menu(&mut h, "Face 1 (T1)", "cam.op.duplicate");
