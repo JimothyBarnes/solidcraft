@@ -3524,7 +3524,7 @@ fn a_rod_that_lies_is_not_missed_on_the_way_across() {
 fn a_free_form_side_is_looked_at_and_where_the_tool_reaches_it_that_a_hit_can_be_missed_is_said_once() {
     // A way across at Z -96, 5 over the base, beside a loft through circles of 10, 40 and 10, 50 apart: its belly is 20
     // from its middle, and a tool of 6 needs 23. Far from it nothing is said. (The drill's own check and the rapids' both
-    // reach it.) Beside an ellipse that goes straight up, 60 by 40 at its axes, nothing is unsure: it is seen edge-on.
+    // reach it, and it is said once.) Beside an ellipse that goes straight up, 60 by 40 at its axes, nothing is unsure: it is seen edge-on.
     let at = |z: f64| json!({"from": "z", "offset": z});
     for (lofted, away, hits, unsure) in
         [(true, 22.5, true, true), (true, 23.5, false, true), (true, 70.0, false, false), (false, 22.8, true, false), (false, 23.2, false, false)]
@@ -3550,7 +3550,7 @@ fn a_free_form_side_is_looked_at_and_where_the_tool_reaches_it_that_a_hit_can_be
         run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
         run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
         let drill =
-            json!({"holes": [[-60, away], [60, away]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            json!({"holes": [[-25, away], [25, away]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
         let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
         let what = format!("lofted: {lofted}, {away} away");
         assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
@@ -3605,6 +3605,58 @@ fn a_ring_that_leans_is_looked_at_by_its_outline_and_not_by_its_edges_alone() {
             let drill = json!({"holes": [[x, -60], [x, 60]], "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
             let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
             assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &format!("at X {x}")), hits, "at X {x}");
+        }
+    }
+}
+
+#[test]
+fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
+    // A ball of 5 on the base, `up` over the base's edge with its middle `away` from where the tool's axis goes, along the
+    // edge. Between the edge and 9 over it the tool is `h + 1` from its axis to its side, h over the edge, and the ball is
+    // `sqrt(25 - (h - up)^2)`: the most that is needed is `up + 1 + 2 * 5 / sqrt(2)` (where `h - up` is 3.54), 11.57 with
+    // its middle 3.5 over the edge and 8.07 with it at the edge. Both are between where the tool turns, the first in the
+    // upper half and the second in the lower one.
+    for (up, needs) in [(3.5, 11.571), (0.0, 8.071)] {
+        for (more, hits) in [(-0.15, true), (0.2, false)] {
+            let away = needs + more;
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+            run(&mut s, "solid.sphere", json!({"radius": 5, "center": [50, away - 0.5, 10.0 + up], "operation": "join", "targets": ["Plate"]}));
+            run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            let params = half_wide(json!({"edges": "chains", "chains": [[50, 0, 10]]}));
+            let what = format!("{up} over the edge, {away} away");
+            assert_eq!(warned_in(&mut s, "cam.op.chamfer", &params, TALLER, &what), hits, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_free_form_belly_between_two_of_the_heights_the_part_is_read_at_is_found_by_its_outline() {
+    // A loft on a post through circles of 10, 40 and 10, 10 apart, with its belly halfway between the heights Z -56.42
+    // and -48.5 that the part is read at (from a way across at Z -96): there it is much less than its belly's 20. The
+    // way goes past it at each of its sides, as its seam is an edge at one of them. A tool of 6 needs 23.
+    let at = |z: f64| json!({"from": "z", "offset": z});
+    for (away, hits) in [(22.5, true), (23.5, false)] {
+        for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 200, "width": 160, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+            boxed(&mut s, [98.0, 78.0, 5.0], [4.0, 4.0, 105.0], "join");
+            for (name, z, diameter) in [("S0", 48.55, 10), ("S1", 58.55, 40), ("S2", 68.55, 10)] {
+                run(&mut s, "sketch.create", json!({"plane": {"origin": [100, 80, z], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name}));
+                run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": diameter}));
+                run(&mut s, "sketch.finish", json!({}));
+            }
+            let sections = json!([{"sketch": "S0"}, {"sketch": "S1"}, {"sketch": "S2"}]);
+            run(&mut s, "solid.loft", json!({"sections": sections, "operation": "join", "targets": ["Plate"]}));
+            run(&mut s, "cam.tool.create", json!({"tool": narrow(6)}));
+            run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+            // Along the side, 60 to each side of the middle.
+            let ends = [[x * away - y * 60.0, y * away - x * 60.0], [x * away + y * 60.0, y * away + x * 60.0]];
+            let drill = json!({"holes": ends, "top": -101.0, "depth": 3.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+            let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
+            let what = format!("{away} away at {x} {y}");
+            assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
         }
     }
 }
@@ -3683,10 +3735,11 @@ fn the_simulation_finds_a_cut_into_a_free_form_side_that_bulges_out_past_its_edg
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is
-    // where the drill touches it. One of 9.9 is too narrow for it, and all of it is taller. The same with a free-form
+    // where the drill touches it, and 0.02 less than the drill is its own as well. One of 9.9 is too narrow for it, and
+    // all of it is taller. The same with a free-form
     // loft 30 high on the block, far from the hole: then the walls above it are not all upright.
     for lofted in [false, true] {
-        for (wide, says) in [(10.0, false), (10.5, false), (9.9, true)] {
+        for (wide, says) in [(10.0, false), (9.98, false), (10.5, false), (9.9, true)] {
             let mut s = Session::default();
             run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 50, "corner": [0, 0, 0], "body_name": "Block"}));
             let mut top = -7.0;
