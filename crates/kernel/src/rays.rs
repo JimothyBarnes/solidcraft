@@ -35,18 +35,7 @@ impl Body {
         let (ops, order) = &*form;
         let valid: Vec<([f64; 3], [f64; 3])> =
             unit.iter().filter_map(|ray| ray.as_ref().ok().map(|(o, d)| ([o.x, o.y, o.z], [d.x, d.y, d.z]))).collect();
-        // All in one solve session, many times faster on curved faces; where one ray fails, none is
-        // answered that way, and each is fired by itself for its own answer or error.
-        let fired: Vec<Result<Option<f64>>> = match ops.ray_depths(&valid) {
-            Ok(depths) => depths.into_iter().map(Ok).collect(),
-            Err(_) => ops
-                .fire_rays(order, &valid)
-                .unwrap_or_else(|e| valid.iter().map(|_| Err(e.clone())).collect())
-                .into_iter()
-                .map(|hit| hit.map(|hit| hit.map(|hit| hit.distance)).map_err(|e| KernelError::Failed(format!("ray: {e}"))))
-                .collect(),
-        };
-        let mut fired = fired.into_iter();
+        let mut fired = shared(ops, order, &valid).into_iter();
         unit.into_iter()
             .map(|ray| {
                 ray?;
@@ -54,6 +43,55 @@ impl Body {
             })
             .collect()
     }
+}
+
+/// A batch of this many rays or more is shared out over threads.
+const SHARED_FROM: usize = 256;
+
+/// The most threads a batch is shared out over: the rest of the machine's cores are left to the
+/// window and whatever else runs.
+const MOST_THREADS: usize = 8;
+
+/// `rays` shared out over a thread a core (up to [`MOST_THREADS`]), each part fired at a copy of
+/// the body of its own (`solidcore_ops::Body::copy`: the same faces in the same order), so that their
+/// solves don't wait on one body's lock: each ray's solve on a curved face is certified, which
+/// costs. Each ray's answer is the one it has alone. A short batch, one machine core, or the browser
+/// build runs on this thread; a part whose body can't be copied fires at the body itself.
+fn shared(ops: &solidcore_ops::Body, order: &solidcore_ops::Order, rays: &[([f64; 3], [f64; 3])]) -> Vec<Result<Option<f64>>> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MOST_THREADS);
+    if rays.len() < SHARED_FROM || threads < 2 {
+        return together(ops, order, rays);
+    }
+    let parts: Vec<&[([f64; 3], [f64; 3])]> = rays.chunks(rays.len().div_ceil(threads)).collect();
+    let answers = crate::par::map_on_threads(&parts, threads, |part| match ops.copy() {
+        Ok(copy) => together(&copy, order, part),
+        Err(_) => together(ops, order, part),
+    });
+    answers
+        .into_iter()
+        .zip(&parts)
+        .flat_map(|(answer, part)| answer.unwrap_or_else(|| part.iter().map(|_| Err(KernelError::Failed("ray: its thread failed".into()))).collect()))
+        .collect()
+}
+
+/// `rays` fired in one solve session (`solidcore_ops::Body::ray_depths`), many times faster on curved
+/// faces. Where one of them fails, none is answered that way: each half is fired so again, down to
+/// the rays that fail, which are fired by themselves for each one's own answer or error.
+fn together(ops: &solidcore_ops::Body, order: &solidcore_ops::Order, rays: &[([f64; 3], [f64; 3])]) -> Vec<Result<Option<f64>>> {
+    if let Ok(depths) = ops.ray_depths(rays) {
+        return depths.into_iter().map(Ok).collect();
+    }
+    if rays.len() > 1 {
+        let (first, rest) = rays.split_at(rays.len() / 2);
+        let mut depths = together(ops, order, first);
+        depths.extend(together(ops, order, rest));
+        return depths;
+    }
+    ops.fire_rays(order, rays)
+        .unwrap_or_else(|e| rays.iter().map(|_| Err(e.clone())).collect())
+        .into_iter()
+        .map(|hit| hit.map(|hit| hit.map(|hit| hit.distance)).map_err(|e| KernelError::Failed(format!("ray: {e}"))))
+        .collect()
 }
 
 #[cfg(test)]
