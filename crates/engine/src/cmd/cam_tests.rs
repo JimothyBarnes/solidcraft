@@ -3763,6 +3763,58 @@ fn the_simulation_finds_a_cut_into_a_free_form_side_that_bulges_out_past_its_edg
     }
 }
 
+/// Whether the simulation, and the program after it, find the part cut into by setup-1's operations.
+fn found_cut(s: &mut Session, what: &str) -> bool {
+    let simulated = run(s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.05}));
+    let found = simulated["gouge_count"].as_u64().unwrap() > 0;
+    let said = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}))["notes"].to_string();
+    assert_eq!(said.contains("cut into the part"), found, "{what}: {said}");
+    found
+}
+
+#[test]
+fn an_engraving_is_let_cut_into_its_own_surface_and_found_cutting_into_a_lower_floor() {
+    // 1 deep with the 20 mm chamfer mill, along a line from X 20 to 80 of the model on the base's top: with the base a
+    // step 0.5 lower from X 50 on, it cuts 0.5 into that floor, less than its own depth, a groove 1 wide (so that the
+    // program's own grid sees it too). Without the step, nothing.
+    for (step, found) in [(false, false), (true, true)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        if step {
+            boxed(&mut s, [50.0, 0.0, 9.5], [50.0, 80.0, 1.0], "cut");
+        }
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 10}));
+        run(&mut s, "sketch.line", json!({"points": [[20, 40], [80, 40]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let sketch = crate::cmd::manufacture_sketches(&s, "setup-1").unwrap()[0].name.clone();
+        run(&mut s, "cam.op.engrave", json!({"setup": "setup-1", "tool": 6, "engrave": {"sketch": sketch, "depth": 1.0}}));
+        assert_eq!(found_cut(&mut s, &format!("a step: {step}")), found, "a step: {step}");
+    }
+}
+
+#[test]
+fn a_spot_is_let_cut_its_own_hole_and_found_cutting_into_a_wall_beside_it() {
+    // A spot 1 deep with the 20 mm chamfer mill at a point picked on the base's top (one typed is taken for a hole the
+    // model has), its hole 1 from its axis at the base's top and `h + 1` at h over it. A wall 0.5 taller than the base
+    // 1.2 from its axis is cut into by up to 0.3, less than the spot's own depth; one 1.6 from it is not cut. Nor is a
+    // pilot hole of 1 that the part has there, 0.5 deep, which the spot goes 0.5 below.
+    for (away, pilot, found) in [(1.6, false, false), (1.2, false, true), (1.6, true, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        boxed(&mut s, [50.0 + away, 0.0, 5.0], [10.0, 80.0, 5.5], "join");
+        if pilot {
+            run(&mut s, "solid.cylinder", json!({"diameter": 1, "height": 0.5, "base": [50, 40, 9.5], "operation": "cut", "targets": ["Plate"]}));
+        }
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        let drill = json!({"points": [[50, 40, 10]], "depth": 1.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 6, "drill": drill}));
+        assert_eq!(found_cut(&mut s, &format!("{away} away, a pilot: {pilot}")), found, "{away} away, a pilot: {pilot}");
+    }
+}
+
 #[test]
 fn a_drill_in_a_hole_of_its_own_width_is_not_warned_of_the_holes_wall() {
     // A hole of 10 through the block, drilled on with a drill of 10 from 6 below the block's top: above that its wall is

@@ -17,7 +17,7 @@ use solidcraft_geom::{Loop2Geom, Seg2Geom};
 
 use crate::contour::{CutDirection, MAX_LEAVE, Round, SAME_HEIGHT, apart, bad, cut, go_round, moved_at_least, round, round_within};
 use crate::feeds::op_feeds;
-use crate::into_part::{BrokenEdge, BrokenEdges, IntoPart};
+use crate::into_part::{BrokenEdge, BrokenEdges, IntoPart, Meant};
 use crate::offset::{JOINT_TOLERANCE, MAX_OFFSET_SEGMENTS, winding};
 use crate::placement::Placement;
 use crate::tool::{Engagement, Tool, ToolKind};
@@ -144,7 +144,7 @@ pub struct Chamfered {
 impl Chamfered {
     /// What it is meant to cut into the part: the chamfer, at the edges it breaks.
     pub fn into_part(&self) -> IntoPart {
-        IntoPart { depth: self.leg, at: Some(BrokenEdges { width: self.width, edges: self.broken.clone() }) }
+        IntoPart { depth: self.leg, at: Some(Meant::Edges(BrokenEdges { width: self.width, edges: self.broken.clone() })) }
     }
 }
 

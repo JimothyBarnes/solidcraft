@@ -63,7 +63,7 @@ pub use face::{DEFAULT_FACE_CLEAR, DEFAULT_FACE_STEPOVER, FACING_TOOLS, FaceOp, 
 pub use feeds::GENERIC_MAX_RPM;
 pub use gcode_reader::{MAX_LINE_CHARS, MAX_LINES, ReadBack, ReadSettings, read as read_gcode};
 pub use heights::{HeightFrom, HeightRef, Heights};
-pub use into_part::{BrokenEdge, BrokenEdges, IntoPart};
+pub use into_part::{Along, BrokenEdge, BrokenEdges, IntoPart, Meant};
 pub use machine::{BUILTIN_MACHINES, GENERIC_MILL, Machine, machine};
 
 pub use manufacture::{
