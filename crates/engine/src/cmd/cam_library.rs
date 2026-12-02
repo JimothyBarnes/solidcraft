@@ -7,9 +7,9 @@ use serde_json::Value;
 use solidcraft_cam::{TOOL_LIBRARY_FORMAT, Tool, ToolLibrary};
 
 use super::CommandSpec;
-use super::cam::{load, store};
+use super::manufacture::{load, store};
 use super::cam_tools::sharing_note;
-use crate::schema::cam::{
+use crate::schema::manufacture::{
     CamLibraryExportParams, CamLibraryExported, CamLibraryImportParams, CamLibraryImported, CamLibraryReadParams, CamLibraryTool,
     CamLibraryToolStatus, CamLibraryTools,
 };
@@ -64,7 +64,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let json = library.to_json().map_err(|e| bad(CMD, e.to_string()))?;
     let bytes = json.into_bytes();
-    super::cam::write_file(CMD, &p.path, &bytes, p.overwrite, "the tool library")?;
+    super::manufacture::write_file(CMD, &p.path, &bytes, p.overwrite, "the tool library")?;
     reply(CMD, CamLibraryExported { path: p.path, tools: library.tools.len(), bytes: bytes.len() })
 }
 
@@ -172,7 +172,7 @@ fn read(s: &mut Session, p: &Value) -> Result<Value> {
 /// list while a path is typed; why not, in plain words. It reads the file and changes nothing.
 pub fn manufacture_library(doc: &solidcraft_doc::Document, path: &str) -> std::result::Result<CamLibraryTools, String> {
     const CMD: &str = "cam.library.read";
-    let data = super::cam::manufacture_data(doc)?;
+    let data = super::manufacture::manufacture_data(doc)?;
     listed(CMD, &data.tools, path).map_err(|e| match e {
         crate::EngineError::BadParams { msg, .. } => msg,
         other => other.to_string(),

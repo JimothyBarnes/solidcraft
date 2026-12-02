@@ -15,7 +15,7 @@ use solidcraft_cam::{Bounds, Placement, Setup, WcsOrigin, measure};
 use solidcraft_doc::{ModelBody, ModelState, construct, naming};
 use solidcraft_kernel as kernel;
 
-use super::cam::model_box;
+use super::manufacture::model_box;
 use crate::{Result, Sel, Session, params::bad};
 
 /// How near a corner or an edge of the model a point given for it has to be, mm.

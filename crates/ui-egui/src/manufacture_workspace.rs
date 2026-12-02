@@ -71,13 +71,10 @@ pub(crate) fn show_toolpath(app: &mut SolveApp, id: &str, visible: bool) {
     }
 }
 
-/// How the workspace menu shows Manufacture.
-pub(crate) const STYLE: crate::ui_kit::WorkspaceStyle = crate::ui_kit::WorkspaceStyle {
-    slug: "manufacture",
-    description: "ui.workspace_manufacture_cam_description",
-    tabs: Some("ui.workspace_manufacture_tabs"),
-    ramp: None,
-};
+/// How the workspace menu shows Manufacture: the slug of its handle (`workspace:menu:manufacture`),
+/// the message ids of its description and of its tab list, and its accent ramp (the main accent).
+pub(crate) const STYLE: (&str, &str, &str, Option<solidcraft_theme::AccentRamp>) =
+    ("manufacture", "ui.workspace_manufacture_cam_description", "ui.workspace_manufacture_tabs", None);
 
 /// Manufacture's row in the workspace menu: current while shown, waiting while an operation is under way.
 pub(crate) fn menu_item(app: &SolveApp) -> crate::ui_kit::Item {

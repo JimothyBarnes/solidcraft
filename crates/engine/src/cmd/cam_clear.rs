@@ -16,7 +16,7 @@ use solidcraft_geom::PlaneGeom as _;
 use solidcraft_kernel::{Body, FaceSurface};
 
 use super::About;
-use super::cam::{read_or_keep, reading_key, said, with_bodies};
+use super::manufacture::{read_or_keep, reading_key, said, with_bodies};
 use super::cam_heights::tops_at;
 use super::cam_outline::{cut_faces, hair_of};
 use super::cam_shadow::{Shadow, shadow};

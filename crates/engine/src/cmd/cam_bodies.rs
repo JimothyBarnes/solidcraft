@@ -5,7 +5,7 @@
 //! every body that is shown, so that hiding or showing one can move its zero and change its program.
 use solidcraft_cam::Setup;
 
-use super::cam::{load, store};
+use super::manufacture::{load, store};
 use crate::{Result, Session};
 
 /// The most bodies a note names.
