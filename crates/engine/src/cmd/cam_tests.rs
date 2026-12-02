@@ -3619,9 +3619,8 @@ fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
     // edge. Over the edge the tool is `h + 1` from its axis to its side, h over the edge, up to 9, and the ball is
     // `sqrt(25 - (h - up)^2)`: the most that is needed is `up + 1 + 2 * 5 / sqrt(2)`, where `h - up` is 3.54. That is
     // 11.57 with its middle 3.5 over the edge, between the edge and the ball's top, 8.5 over it, in the upper half of
-    // that. With its middle 3 below the edge, its top is 2 over it, and 5.07 is needed 0.54 over the edge, in the lower
-    // half (and 5 at either end, so that it is looked at near enough to tell).
-    for (up, needs, nearer) in [(3.5, 11.571, -0.15), (-3.0, 5.071, -0.03)] {
+    // that. (One that is nearer the edge than that is refused by Chamfer: below, a spot drilled beside it.)
+    for (up, needs, nearer) in [(3.5, 11.571, -0.15)] {
         for (more, hits) in [(nearer, true), (0.2, false)] {
             let away = needs + more;
             let mut s = Session::default();
@@ -3633,6 +3632,26 @@ fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
             let what = format!("{up} over the edge, {away} away");
             assert_eq!(warned_in(&mut s, "cam.op.chamfer", &params, TALLER, &what), hits, "{what}");
         }
+    }
+}
+
+#[test]
+fn a_ball_below_a_holes_top_is_found_where_it_comes_nearest_in_the_lower_half() {
+    // A spot 1 deep with the 20 mm chamfer mill, `away` from the middle of a ball of 5 that is 3 below the top of the
+    // hole: h over that top the tool is `h + 1` from its axis to its side, and the ball's top is 2 over it. The most that
+    // is needed is 5.071, 0.54 over the top, in the lower half of those 2, and 5 at either end of them. A drill may touch
+    // its own hole by 0.02, so it hits up to 5.051.
+    for (away, hits) in [(5.02, true), (5.3, false)] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+        run(&mut s, "solid.sphere", json!({"radius": 5, "center": [50, 40.0 + away, 7], "operation": "join", "targets": ["Plate"]}));
+        run(&mut s, "cam.tool.create", json!({"tool": chamfer20()}));
+        run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+        // Z 0 is 1 over the ball's top, 2 over the base's.
+        let drill = json!({"holes": [[0, 0]], "top": -3.0, "depth": 1.0, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}});
+        let params = json!({"setup": "setup-1", "tool": 6, "drill": drill});
+        let what = format!("{away} away");
+        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits what stands taller than the top of its hole", &what), hits, "{what}");
     }
 }
 
