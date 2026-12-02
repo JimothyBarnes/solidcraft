@@ -41,8 +41,9 @@ pub(super) struct Shadow {
     pub measured: PartAt,
     /// How far off those are at the samples at the most, mm.
     pub measured_off: f64,
-    /// The boxes round its free-form faces, seen from above, but for those that go straight up: the
-    /// kernel can miss parts of the silhouettes of the others. Each holds all of its face.
+    /// The boxes round its free-form faces, seen from above, but for those that go straight up (the
+    /// kernel can miss parts of the silhouettes of the others), and round those it can't read the
+    /// trim of, but for flat ones. Each holds all of its face.
     pub freeform: Option<PartAt>,
 }
 
@@ -101,8 +102,12 @@ fn silhouettes(kept: &Body, plane: &Plane, found: &mut Found) -> Result<(), Stri
     let said = |e: hlr::HlrError| format!("its outline can't be found ({e:?})");
     let mut opts = hlr::Options { trim_samples: SAMPLES, threads: 1, ..hlr::Options::default() };
     let def = hlr::prepare(kept.record(), &opts).map_err(said)?;
-    if let Some((_, why)) = def.report.unsupported_trims.first() {
-        return Err(format!("a face can't be read ({why})"));
+    // A face whose trim the kernel can't read has no silhouettes: as a free-form face, unless it is flat or
+    // goes straight up, when its edges are all there is of it seen from above.
+    for (face, _) in &def.report.unsupported_trims {
+        if kept.planar_face(*face).is_none() && !extruded_along(kept.record(), *face, plane.normal()) {
+            found.freeform.push(seen_box(kept, *face, plane)?);
+        }
     }
     // A face that goes straight up is seen edge-on all over: its edges are all there is of it.
     let others = def.report.freeform_faces.iter().copied().filter(|face| !extruded_along(kept.record(), *face, plane.normal()));

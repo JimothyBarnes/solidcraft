@@ -3554,7 +3554,11 @@ fn a_free_form_side_is_looked_at_and_where_the_tool_reaches_it_that_a_hit_can_be
         let params = json!({"setup": "setup-1", "tool": 6, "heights": {"retract": at(-96.0), "clearance": at(10.0)}, "drill": drill});
         let what = format!("lofted: {lofted}, {away} away");
         assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "hits the part on its way across", &what), hits, "{what}");
-        assert_eq!(warned_in(&mut s, "cam.op.drill", &params, "has free-form faces, where a hit can be missed", &what), unsure, "{what}");
+        assert_eq!(
+            warned_in(&mut s, "cam.op.drill", &params, "has faces that are free-form or can't be read exactly, where a hit can be missed", &what),
+            unsure,
+            "{what}"
+        );
     }
 }
 
@@ -3635,7 +3639,9 @@ fn a_ball_beside_a_chamfer_mills_cone_is_found_where_it_comes_nearest() {
 fn a_free_form_belly_between_two_of_the_heights_the_part_is_read_at_is_found_by_its_outline() {
     // A loft on a post through circles of 10, 40 and 10, 10 apart, with its belly halfway between the heights Z -56.42
     // and -48.5 that the part is read at (from a way across at Z -96): there it is much less than its belly's 20. The
-    // way goes past it at each of its sides, as its seam is an edge at one of them. A tool of 6 needs 23.
+    // way goes past it at each of its sides, as its seam is an edge at one of them. A tool of 6 needs 23. (Just over the
+    // base the kernel can't read the loft's trim, "no room for an inside reference point": there it is said that a hit
+    // can be missed beside it, and the rest is looked at.)
     let at = |z: f64| json!({"from": "z", "offset": z});
     for (away, hits) in [(22.5, true), (23.5, false)] {
         for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {

@@ -56,7 +56,7 @@ const HAIR_ABOVE: f64 = THIN;
 /// yet.
 const A_LITTLE: f64 = 1e-6;
 /// What is said of free-form faces that the tool reaches.
-const UNSURE: &str = "has free-form faces, where a hit can be missed";
+const UNSURE: &str = "has faces that are free-form or can't be read exactly, where a hit can be missed";
 /// How many readings between two heights are kept, and how many shadows: more than an operation
 /// with as many heights as may be looked at asks for, as otherwise all of them are read each time.
 const BETWEEN_KEPT: usize = 2 * MOST_HEIGHTS;
@@ -332,7 +332,8 @@ struct Along<'a> {
 struct Found {
     /// The place that misses the most room, with the height that is said of it.
     worst: Option<(TooNear, f64)>,
-    /// A place where the tool reaches a free-form face, or what may be one, with its tip's height.
+    /// A place where the tool reaches a face that is free-form or can't be read exactly, or what may
+    /// be one, with its tip's height.
     unsure: Option<(Vec2, f64)>,
 }
 
