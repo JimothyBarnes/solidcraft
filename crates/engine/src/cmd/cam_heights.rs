@@ -157,16 +157,15 @@ pub(super) fn tops_at(bodies: &[(&str, &Body)], plane: &Plane, at: &[Vec2], top:
 }
 
 /// How far along `dir` the ray from each of `from` first meets `body`, `None` where it meets
-/// nothing: each ray's own answer or error, as one fired alone gives it ([`Body::fire_rays`]), over
-/// the search structure the body keeps.
+/// nothing: each ray's own answer or error ([`Body::ray_depths`]: the distances alone, not the faces
+/// met and their normals, which cost many times the rays).
 fn fired(body: &Body, from: &[Vec3], dir: Vec3) -> Vec<solidcraft_kernel::Result<Option<f64>>> {
-    body.fire_rays(&from.iter().map(|at| (*at, dir)).collect::<Vec<_>>()).into_iter().map(|hit| hit.map(|hit| hit.map(|hit| hit.depth))).collect()
+    body.ray_depths(&from.iter().map(|at| (*at, dir)).collect::<Vec<_>>())
 }
 
 /// How far down the body is at each place of `at`, `None` where there is nothing: all asked
-/// `together`, which is much faster, each with its own answer. One with an error (a ray onto a
-/// cone's tip, which has no normal) is asked again [`BESIDE`] its place, by `one`, and the others
-/// aren't asked again. Where it has an error there too, so does the answer: an error is never
+/// `together`, which is much faster, each with its own answer. One with an error is asked again
+/// [`BESIDE`] its place, by `one`, and the others aren't asked again. Where it has an error there too, so does the answer: an error is never
 /// taken for nothing being there. Too few or too many answers would be other places': then each
 /// place is asked alone.
 fn depths<E>(
@@ -434,14 +433,16 @@ mod tests {
                         assert!(matches!(depth, Ok(depth) if *depth == alone), "{what}, at {} {}: {depth:?} and {alone:?}", at.x, at.y);
                         assert_eq!(*found, alone, "{what}, at {} {}", at.x, at.y);
                     }
-                    // One ray has an error at a tip, which has no normal: together it has that error too, and the heights
+                    // One ray alone has an error: at a tip, which has no normal, or where its solve fails. Together, by its
+                    // depth alone, a tip is answered, as one beside it is; a failed solve is the same error. The heights
                     // take the depth beside it.
                     Err(_) => {
                         refused += 1;
-                        assert!(depth.is_err(), "{what}, at {} {}: {depth:?}", at.x, at.y);
                         let beside = Vec3 { x: at.x + BESIDE, y: at.y + BESIDE, z: at.z };
                         let near = body.fire_ray(beside, down).unwrap().map(|hit| hit.depth).unwrap();
-                        assert!(found.is_some_and(|found| (found - near).abs() < 2.0 * BESIDE), "{what}, at {} {}: {found:?} and {near}", at.x, at.y);
+                        let close = |depth: Option<f64>| depth.is_some_and(|depth| (depth - near).abs() < 2.0 * BESIDE);
+                        assert!(depth.as_ref().map_or(true, |depth| close(*depth)), "{what}, at {} {}: {depth:?} and {near}", at.x, at.y);
+                        assert!(close(*found), "{what}, at {} {}: {found:?} and {near}", at.x, at.y);
                     }
                 }
             }

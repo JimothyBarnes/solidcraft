@@ -153,6 +153,7 @@ mod prism_measure;
 pub mod profile;
 pub mod provenance;
 mod ray_pick;
+mod rays;
 pub mod record;
 #[cfg(test)]
 mod record_eval_tests;
