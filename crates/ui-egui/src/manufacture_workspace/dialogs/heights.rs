@@ -187,7 +187,7 @@ impl HeightsForm {
             }
             let names = labels(froms(k));
             let Some(row) = self.rows.get_mut(k) else { continue };
-            helped(ui, help, |ui| ui_kit::choice_row(ui, tr(label), &format!("manufacture_height_{key}"), &mut row.from, &names));
+            helped(ui, help, |ui| ui_kit::choice_row(ui, tr(*label), &format!("manufacture_height_{key}"), &mut row.from, &names));
             helped(ui, "manufacture.help_height_offset", |ui| {
                 ui_kit::row(ui, &offset, |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
             });

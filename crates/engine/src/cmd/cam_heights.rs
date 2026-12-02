@@ -115,7 +115,7 @@ pub(super) fn part_heights(bodies: &[(&str, &Body)], plane: &Plane, field: &Heig
             }
         }
         let from = |at: Vec2| plane.to_world(at) + up * (top + 1.0);
-        let together = |at: &[Vec2]| body.fire_rays(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
+        let together = |at: &[Vec2]| fired(body, &at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
         let one = |at: Vec2, by: f64| body.fire_ray(from(Vec2 { x: at.x + by, y: at.y + by }), -up).map(|hit| hit.map(|hit| hit.depth));
         for cells in under.chunks(TOGETHER) {
             let at: Vec<Vec2> = cells.iter().map(|(_, at)| *at).collect();
@@ -143,7 +143,7 @@ pub(super) fn tops_at(bodies: &[(&str, &Body)], plane: &Plane, at: &[Vec2], top:
         if body.is_mesh() {
             return Err(format!("body '{name}' is a mesh and has no exact faces: convert it to a solid first"));
         }
-        let together = |at: &[Vec2]| body.fire_rays(&at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
+        let together = |at: &[Vec2]| fired(body, &at.iter().map(|at| from(*at)).collect::<Vec<_>>(), -up);
         let one = |at: Vec2, by: f64| body.fire_ray(from(Vec2 { x: at.x + by, y: at.y + by }), -up).map(|hit| hit.map(|hit| hit.depth));
         for (places, tops) in at.chunks(TOGETHER).zip(tops.chunks_mut(TOGETHER)) {
             let met = depths(places, together, one).map_err(|e| format!("body '{name}': {e}"))?;
@@ -154,6 +154,13 @@ pub(super) fn tops_at(bodies: &[(&str, &Body)], plane: &Plane, at: &[Vec2], top:
         }
     }
     Ok(tops)
+}
+
+/// How far along `dir` the ray from each of `from` first meets `body`, `None` where it meets
+/// nothing: each ray fired as one alone is ([`Body::fire_rays`]), over the search structure the body
+/// keeps. Any ray's error is the answer for them all.
+fn fired(body: &Body, from: &[Vec3], dir: Vec3) -> solidcraft_kernel::Result<Vec<Option<f64>>> {
+    body.fire_rays(&from.iter().map(|at| (*at, dir)).collect::<Vec<_>>()).into_iter().map(|hit| hit.map(|hit| hit.map(|hit| hit.depth))).collect()
 }
 
 /// How far down the body is at each place of `at`, `None` where there is nothing: all asked
@@ -210,7 +217,8 @@ fn fill(heights: &mut [f64], field: &HeightField, outlines: &[Vec<Vec2>], height
 /// - A sphere or a torus: by its own size.
 /// - A flat face, a cylinder and a cone: by its edges ([`hold_edges`]), and a cone by its tip. Each
 ///   place of it lies on a straight line in it that ends at its edges, or at that tip.
-/// - Any other: by the control points of its surface ([`hold_net`]).
+/// - Any other: by the control points of its surface ([`hold_net`]), and as far again as its net
+///   can be from it. An offset of a blend can't be told: its record doesn't keep that.
 pub(super) fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
     let mut held = Held::default();
     match solidcraft_kernel::face_surface(body, face) {
@@ -227,6 +235,9 @@ pub(super) fn around(body: &Body, face: usize) -> Option<[Vec3; 2]> {
                 Surface::Blend { definition } => match definition.as_ref() {
                     BlendDefinition::Procedural(blend) => blend.bound,
                     BlendDefinition::ExactRound(_) => 0.0,
+                    BlendDefinition::Offset(offset) => offset.bound,
+                    // Its net's bound is worked out by the kernel when it reads it, not kept.
+                    BlendDefinition::BlendOffset(_) => return None,
                 },
                 _ => 0.0,
             };
@@ -398,7 +409,7 @@ mod tests {
                     (0..=nx).flat_map(|i| (0..=ny).map(move |j| Vec3 { x: step * i as f64 - 2.0 + off, y: step * j as f64 - 2.0 + off, z: 30.0 })),
                 );
             }
-            let together = body.fire_rays(&at, down);
+            let together = fired(body, &at, down);
             let together = together.unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(together.len(), at.len());
             let (mut hits, mut refused) = (0, 0);
@@ -524,21 +535,24 @@ mod tests {
     }
 
     #[test]
-    fn rays_that_are_not_finite_or_at_a_mesh_are_errors_and_none_are_nothing() {
+    fn rays_that_are_not_finite_are_errors_none_are_nothing_and_a_mesh_answers_as_one_ray_does() {
         let s = plate(&[]);
         let st = s.world_state().unwrap();
         let body = &st.bodies[0].body;
         let (at, down) = (Vec3 { x: 5.0, y: 5.0, z: 30.0 }, Vec3 { x: 0.0, y: 0.0, z: -1.0 });
-        assert_eq!(body.fire_rays(&[], down).unwrap(), vec![]);
-        assert_eq!(body.fire_rays(&[at], down).unwrap(), vec![Some(20.0)]);
+        assert_eq!(fired(body, &[], down).unwrap(), vec![]);
+        assert_eq!(fired(body, &[at], down).unwrap(), vec![Some(20.0)]);
         for bad in [f64::NAN, f64::INFINITY] {
-            assert!(body.fire_rays(&[at, Vec3 { x: bad, ..at }], down).is_err());
-            assert!(body.fire_rays(&[at], Vec3 { x: bad, ..down }).is_err());
+            assert!(fired(body, &[at, Vec3 { x: bad, ..at }], down).is_err());
+            assert!(fired(body, &[at], Vec3 { x: bad, ..down }).is_err());
         }
-        assert!(body.fire_rays(&[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
+        assert!(fired(body, &[at], Vec3 { x: 0.0, y: 0.0, z: 0.0 }).is_err());
         let corner = |x: f64, y: f64, z: f64| Vec3 { x, y, z };
         let corners = [corner(0.0, 0.0, 0.0), corner(20.0, 0.0, 0.0), corner(0.0, 20.0, 0.0), corner(0.0, 0.0, 20.0)];
         let mesh = solidcraft_kernel::mesh_body(&corners, &[[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]]).unwrap();
-        assert!(mesh.fire_ray(at, down).unwrap().is_some() && mesh.fire_rays(&[at], down).is_err());
+        // Heights refuse a mesh before any ray is fired; fired at, it answers as one ray does.
+        let alone = mesh.fire_ray(at, down).unwrap().map(|hit| hit.depth);
+        assert!(alone.is_some());
+        assert_eq!(fired(&mesh, &[at], down).unwrap(), vec![alone]);
     }
 }
