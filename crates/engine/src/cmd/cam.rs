@@ -734,7 +734,12 @@ pub(super) fn read_or_kept<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key
 }
 
 /// As [`read_or_kept`], with `most` of them kept.
-fn read_or_keep<T: Clone>(kept: &std::sync::Mutex<Vec<(u64, T)>>, key: Option<u64>, most: usize, read: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn read_or_keep<T: Clone>(
+    kept: &std::sync::Mutex<Vec<(u64, T)>>,
+    key: Option<u64>,
+    most: usize,
+    read: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let known = key.and_then(|k| kept.lock().ok().and_then(|kept| kept.iter().find(|(at, _)| *at == k).map(|(_, found)| found.clone())));
     if let Some(found) = known {
         return Ok(found);
@@ -1851,6 +1856,7 @@ fn work(
             worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
         }
         worked.warnings.extend(super::cam_clear::rapid_warnings(s, cmd, setup, &placement, tool, &worked.toolpath, goes_on(d, setup, op)));
+        super::cam_clear::say_unsure_once(&mut worked.warnings);
     }
     if let Some(text) = too_fast(setup, &worked.toolpath) {
         worked.warnings.insert(0, Warning { about: About::Tool, text });

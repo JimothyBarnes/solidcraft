@@ -71,6 +71,12 @@ impl PartAt {
         PartAt { up_to, pieces, edges }
     }
 
+    /// Edges alone, with nothing inside them: whether a place is in what they are the edges of is
+    /// to be asked of something else.
+    pub fn of_edges(up_to: f64, edges: Vec<Seg2>) -> PartAt {
+        PartAt { up_to, pieces: Arc::new([]), edges: edges.into_iter().map(|seg| (seg.bounds(), seg)).collect() }
+    }
+
     fn inside(&self, p: Vec2) -> bool {
         let in_it = |(bounds, drawn): &(Aabb2, Ring<Vec2>)| bounds.contains(p) && drawn.contains(p);
         self.pieces.iter().any(|rings| rings.split_first().is_some_and(|(outline, holes)| in_it(outline) && !holes.iter().any(in_it)))

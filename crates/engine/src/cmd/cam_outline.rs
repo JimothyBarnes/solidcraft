@@ -11,6 +11,7 @@
 use solidcore_record::brep::{Loop, OrientedEdge};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_cam::measure;
+use solidcraft_geom::Aabb3;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::{Body, BoolOp, PlanarPiece, PlanarSpline};
 
@@ -25,6 +26,30 @@ const HAIR_OF_SIZE: f64 = 1e-4;
 pub(super) fn hair_of(size: f64) -> f64 {
     HAIR.max(HAIR_OF_SIZE * size)
 }
+/// How far from the origin the middle of what is cut may be, mm, before it is moved there to be
+/// cut. Further away a cut can take a hundred times as long: 1 to 3 s for 10 to 25 ms beside a
+/// ball or a ring 1.2 m away (decision 0061 of the CAM work).
+const FAR: f64 = 250.0;
+
+/// `body` moved by `by`.
+fn moved(body: &Body, by: Vec3) -> solidcraft_kernel::Result<Body> {
+    solidcraft_kernel::transform(body, by, Vec3::ZERO, Vec3::Z, 0.0)
+}
+
+/// `plane` moved by `by`: what is in it keeps its coordinates there.
+fn moved_plane(plane: &Plane, by: Vec3) -> Plane {
+    Plane { origin: plane.origin + by, ..*plane }
+}
+
+/// What `body`, whose middle is at `middle`, has above `plane`.
+fn part_above(body: &Body, plane: &Plane, middle: Vec3) -> solidcraft_kernel::Result<Option<Body>> {
+    if !(middle.len() > FAR) {
+        return Ok(solidcraft_kernel::half_space(body, plane, true)?.0);
+    }
+    let near = solidcraft_kernel::half_space(&moved(body, -middle)?, &moved_plane(plane, -middle), true)?.0;
+    near.map(|kept| moved(&kept, middle)).transpose()
+}
+
 /// How near the arcs fitted to a free-form edge stay to it, mm: well inside [`HAIR`], so the
 /// fitted outline grown by a hair still holds the part.
 const FIT: f64 = 0.002;
@@ -65,7 +90,7 @@ pub(super) fn cut_faces(body: &Body, plane: &Plane) -> Result<Option<Above>, Str
     let kept = if middle - spread >= -tol {
         body.clone()
     } else {
-        let Some(kept) = solidcraft_kernel::half_space(body, plane, true).map_err(said)?.0 else { return Ok(None) };
+        let Some(kept) = part_above(body, plane, bounds.center()).map_err(said)? else { return Ok(None) };
         kept
     };
     let mut faces = Vec::new();
@@ -111,6 +136,20 @@ pub(super) fn outline(bodies: &[(&str, &Body)], plane: &Plane) -> Result<Vec<Loo
 /// just above the highest body, is cut from what each body has above the plane, and nothing may
 /// be left. The name of the body that reaches out, when one does.
 pub(super) fn reaching_past<'a>(bodies: &[(&'a str, &Body)], plane: &Plane, loops: &[Loop2]) -> Result<Option<&'a str>, String> {
+    // Far from the origin, all of it is moved there together, with the plane that the loops are in.
+    let mut around = Aabb3::EMPTY;
+    for (name, body) in bodies {
+        around = around.union(&body.exact_bounds().map_err(|e| format!("body '{name}': {e}"))?);
+    }
+    let middle = around.center();
+    if middle.len() > FAR {
+        let mut near = Vec::with_capacity(bodies.len());
+        for &(name, body) in bodies {
+            near.push((name, moved(body, -middle).map_err(|e| format!("body '{name}': {e}"))?));
+        }
+        let near: Vec<(&'a str, &Body)> = near.iter().map(|(name, body)| (*name, body)).collect();
+        return reaching_past(&near, &moved_plane(plane, -middle), loops);
+    }
     let mut above: Vec<(&str, Body)> = Vec::new();
     let (mut top, mut size) = (0.0_f64, 0.0_f64);
     for &(name, body) in bodies {

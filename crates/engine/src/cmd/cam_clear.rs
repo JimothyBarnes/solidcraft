@@ -16,8 +16,10 @@ use solidcraft_geom::PlaneGeom as _;
 use solidcraft_kernel::{Body, FaceSurface};
 
 use super::About;
-use super::cam::{read_or_kept, reading_key, said, with_bodies};
+use super::cam::{read_or_keep, reading_key, said, with_bodies};
+use super::cam_heights::tops_at;
 use super::cam_outline::{cut_faces, hair_of};
+use super::cam_shadow::{Shadow, shadow};
 use crate::{Session, params::bad};
 
 /// How near the straight pieces that the path is looked at as are to its arcs, mm.
@@ -27,6 +29,8 @@ const CHORDS: f64 = 0.002;
 /// between two heights they are read at, too.
 const CLOSE: f64 = 0.005;
 const BULGE: f64 = 0.1;
+/// Both, for all but a hole, whose own wall is meant to be touched.
+const OTHERS: [f64; 2] = [CLOSE, BULGE];
 /// How much less than the tool's width will do below the edge, mm: there it touches its own wall.
 const AT_THE_WALL: f64 = 0.02;
 /// The cosine between an upright wall's normal and the tool's axis is no more than this.
@@ -38,8 +42,25 @@ const SAME: f64 = THIN;
 const SIDEWAYS: f64 = 1e-4;
 /// The most heights an operation may cut from to be looked at.
 const MOST_HEIGHTS: usize = 64;
-/// The most heights the part is read at where a tool turns, over all the heights its tip is at.
-const MOST_TURNS: usize = 256;
+/// Where walls are not upright the part is looked at from above (decision 0061). Between two heights
+/// the tool widens by no more than this, mm, before it is said to hit or to all but touch there.
+const NARROW: f64 = 0.02;
+/// The most times the heights between two turns of the tool are halved, on one way. After that the
+/// tool is taken to be as wide as it is at the upper one.
+const MOST_HALVED: usize = 64;
+/// How much worse something between two heights may be than what was found to be looked for, mm.
+const MUCH_WORSE: f64 = 0.05;
+/// How far above a height its shadow is cut, mm, off any face that lies there.
+const HAIR_ABOVE: f64 = THIN;
+/// Just above and just below a height where the tool turns, mm: there it has turned already, and not
+/// yet.
+const A_LITTLE: f64 = 1e-6;
+/// What is said of free-form faces that the tool reaches.
+const UNSURE: &str = "has faces that are free-form or can't be read exactly, where a hit can be missed";
+/// How many readings between two heights are kept, and how many shadows: more than an operation
+/// with as many heights as may be looked at asks for, as otherwise all of them are read each time.
+const BETWEEN_KEPT: usize = 2 * MOST_HEIGHTS;
+const SHADOWS_KEPT: usize = 512;
 /// Where walls are not upright: the heights the part is read at between its level faces. The steps
 /// from the lowest one up and how many of them, and how many (and how small at the least) all the
 /// way up.
@@ -58,7 +79,8 @@ struct Between {
 
 /// What was read lately: by a number for the bodies' geometry, the plane and the heights.
 static BETWEEN: Mutex<Vec<(u64, Between)>> = Mutex::new(Vec::new());
-static AT: Mutex<Vec<(u64, Vec<PartAt>)>> = Mutex::new(Vec::new());
+static SAMPLED: Mutex<Vec<(u64, Between)>> = Mutex::new(Vec::new());
+static SHADOWS: Mutex<Vec<(u64, Shadow)>> = Mutex::new(Vec::new());
 
 /// The way a tool goes with its tip at one height, for what stands taller than where it cuts.
 pub(super) struct Way {
@@ -80,11 +102,10 @@ pub(super) enum Cuts {
 
 impl Cuts {
     /// How much more room than the tool's width is asked for, mm, beside upright walls and others.
-    fn allow(&self, upright: bool) -> f64 {
+    fn allow(&self) -> [f64; 2] {
         match self {
-            Cuts::Holes => -AT_THE_WALL,
-            _ if upright => CLOSE,
-            _ => BULGE,
+            Cuts::Holes => [-AT_THE_WALL; 2],
+            _ => OTHERS,
         }
     }
 
@@ -98,11 +119,18 @@ impl Cuts {
     }
 }
 
-/// The part between two heights, and at places ([`cut_at`]), read once and kept.
+/// The part as it is read for what is beside a way, each reading once and kept.
 struct Reading<'a> {
     highest: f64,
+    /// The part between two heights, where its walls there are upright: with no sections where
+    /// they are not.
     between: &'a dyn Fn(f64, f64) -> Result<Between, String>,
-    at: &'a dyn Fn(&[(f64, f64)]) -> Result<Vec<PartAt>, String>,
+    /// The same with sections at many heights where they are not.
+    sampled: &'a dyn Fn(f64, f64) -> Result<Between, String>,
+    /// The part above a height, seen from above.
+    shadow: &'a dyn Fn(f64) -> Result<Shadow, String>,
+    /// The part's highest point at each of these places.
+    tops: &'a dyn Fn(&[Vec2]) -> Result<Vec<Option<f64>>, String>,
 }
 
 /// What `look` finds of the setup's bodies; where they can't be looked at, that is said.
@@ -110,15 +138,24 @@ fn looked(s: &Session, cmd: &str, setup: &Setup, placement: &Placement, look: im
     let plane = Plane { origin: placement.origin, x: placement.x_axis, y: placement.y_axis };
     let found = with_bodies(s, cmd, setup, |bodies| {
         let named: Vec<(&str, &Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
-        let between = |from: f64, to: f64| {
+        let read = |kept: &Mutex<Vec<(u64, Between)>>, from: f64, to: f64, sampled: bool| {
             let key = reading_key(bodies, &plane, &[from, to]);
-            read_or_kept(&BETWEEN, key, || between(&named, &plane, (from, to)).map_err(|e| bad(cmd, e))).map_err(said)
+            let read = || between(&named, &plane, (from, to), sampled).map_err(|e| bad(cmd, e));
+            read_or_keep(kept, key, BETWEEN_KEPT, read).map_err(said)
         };
-        let at = |places: &[(f64, f64)]| {
-            let asked: Vec<f64> = places.iter().flat_map(|(z, up_to)| [*z, *up_to]).collect();
-            read_or_kept(&AT, reading_key(bodies, &plane, &asked), || cut_at(&named, &plane, places).map_err(|e| bad(cmd, e))).map_err(said)
+        let shadow = |z: f64| {
+            let key = reading_key(bodies, &plane, &[z]);
+            read_or_keep(&SHADOWS, key, SHADOWS_KEPT, || shadow(&named, &plane.offset(z)).map_err(|e| bad(cmd, e))).map_err(said)
         };
-        look(&Reading { highest: placement.model.max.z, between: &between, at: &at }).map_err(|e| bad(cmd, e))
+        let highest = placement.model.max.z;
+        let reading = Reading {
+            highest,
+            between: &|from, to| read(&BETWEEN, from, to, false),
+            sampled: &|from, to| read(&SAMPLED, from, to, true),
+            shadow: &shadow,
+            tops: &|at| tops_at(&named, &plane, at, highest),
+        };
+        look(&reading).map_err(|e| bad(cmd, e))
     });
     found.unwrap_or_else(|why| {
         let why = said(why);
@@ -169,7 +206,8 @@ pub(super) fn engrave_warnings(s: &Session, cmd: &str, setup: &Setup, placement:
 /// The worst place along `ways`, in words, where one has less room beside what is taller than the
 /// tool needs.
 fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<Vec<Warning>, String> {
-    let mut worst: Option<(TooNear, f64)> = None;
+    let turns = tool.turns();
+    let mut found = Found::default();
     let mut heights: Vec<f64> = Vec::new();
     for way in ways.iter().filter(|way| reading.highest > way.from + THIN) {
         if !heights.contains(&way.from) {
@@ -178,25 +216,18 @@ fn taller(reading: &Reading, tool: &Tool, ways: &[Way], cuts: &Cuts) -> Result<V
         if heights.len() > MOST_HEIGHTS {
             return Err(format!("it cuts from more than {MOST_HEIGHTS} heights"));
         }
-        let wide = |part: &PartAt| tool.widest(part.up_to - way.tip);
-        let found = (reading.between)(way.from, reading.highest)?;
-        let allow = cuts.allow(found.upright);
-        keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.from);
-        if !found.upright {
-            // A sloping wall and the tool's side are both straight between these.
-            let turns = tool.turns().into_iter().map(|turn| way.tip + turn).filter(|z| *z > way.from + THIN && *z < reading.highest - THIN);
-            let part = (reading.at)(&turns.map(|z| (z, z + THIN)).collect::<Vec<_>>())?;
-            keep(&mut worst, too_near(&way.path, &part, wide, allow).map_err(|e| e.to_string())?, way.from);
-        }
+        let along = Along { tip: way.tip, from: way.from, width: &|up| tool.widest(up), turns: &turns, allow: cuts.allow() };
+        beside(reading, &way.path, &along, way.from, &mut found)?;
     }
-    let Some((found, from)) = worst else { return Ok(Vec::new()) };
+    let unsure = found.unsure(tool);
+    let Some((found, from)) = found.worst else { return Ok(unsure.into_iter().collect()) };
     let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
     let (above, out) = cuts.words();
     let text = format!(
         "tool {} {hits} what stands taller than {above} (Z {from:.3} mm): at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its cutter, shank or holder needs {:.3} mm. Do not run it like this: use a narrower or a longer tool, or leave that {out} out",
         tool.number, found.at.x, found.at.y, found.room, found.needs
     );
-    Ok(vec![Warning { about: About::Tool, text }])
+    Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
 }
 
 /// What to check where the shank or the holder of `tool` is too near the part as it goes along
@@ -207,31 +238,22 @@ pub(super) fn body_warnings(s: &Session, cmd: &str, setup: &Setup, placement: &P
     let Some(begins) = tool.body_from() else { return Vec::new() };
     looked(s, cmd, setup, placement, |reading| {
         let ways = lowest_ways(toolpath)?;
-        let lowest = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
-        let from = lowest + begins;
-        if !(reading.highest > from + THIN) {
-            return Ok(Vec::new());
-        }
-        // Read once, from where it begins at the lowest: for the others it is not there yet lower down.
-        let found = (reading.between)(from, reading.highest)?;
-        let allow = if found.upright { CLOSE } else { BULGE };
+        // From where it begins at the lowest, for all of them: for the others it is not there yet lower down.
+        let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min) + begins;
         let turns: Vec<f64> = tool.turns().into_iter().filter(|turn| *turn >= begins).collect();
-        let turned = if found.upright { Vec::new() } else { at_turns(reading, &ways, &turns, from)? };
-        let mut worst: Option<(TooNear, f64)> = None;
+        let mut found = Found::default();
         for way in &ways {
-            let wide = |part: &PartAt| tool.body(part.up_to - way.tip);
-            keep(&mut worst, too_near(&way.path, &found.part, wide, allow).map_err(|e| e.to_string())?, way.tip);
-            for part in turned.iter().filter(|part| turns_at(way, &turns, part)) {
-                keep(&mut worst, too_near(&way.path, std::slice::from_ref(part), wide, allow).map_err(|e| e.to_string())?, way.tip);
-            }
+            let along = Along { tip: way.tip, from, width: &|up| tool.body(up), turns: &turns, allow: OTHERS };
+            beside(reading, &way.path, &along, way.tip, &mut found)?;
         }
-        let Some((found, tip)) = worst else { return Ok(Vec::new()) };
+        let unsure = found.unsure(tool);
+        let Some((found, tip)) = found.worst else { return Ok(unsure.into_iter().collect()) };
         let hits = if found.missing() > 0.0 { "hits" } else { "all but touches" };
         let text = format!(
             "tool {}: its shank or holder {hits} the part, with its tip at Z {tip:.3} mm: at X {:.3} mm Y {:.3} mm its axis is {:.3} mm from it, and its shank or holder needs {:.3} mm. Do not run it like this: use a longer tool, or a narrower holder",
             tool.number, found.at.x, found.at.y, found.room, found.needs
         );
-        Ok(vec![Warning { about: About::Tool, text }])
+        Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
     })
 }
 
@@ -252,23 +274,16 @@ pub(super) fn rapid_warnings(
     looked(s, cmd, setup, placement, |reading| {
         let ways = ways_across(toolpath, reading.highest, from_start)?;
         let from = ways.iter().map(|way| way.tip).fold(f64::INFINITY, f64::min);
-        if ways.is_empty() {
-            return Ok(Vec::new());
-        }
-        let found = (reading.between)(from, reading.highest)?;
-        let allow = if found.upright { CLOSE } else { BULGE };
         let turns = tool.turns();
-        let turned = if found.upright { Vec::new() } else { at_turns(reading, &ways, &turns, from)? };
-        let (mut straight, mut bent): (Option<(TooNear, f64)>, Option<(TooNear, f64)>) = (None, None);
+        let (mut straight, mut bent) = (Found::default(), Found::default());
         for way in &ways {
             // There is nothing of it below its tip.
-            let wide = |part: &PartAt| if part.up_to > way.tip + THIN { tool.widest(part.up_to - way.tip).max(THIN) } else { 0.0 };
-            let own = turned.iter().filter(|part| turns_at(way, &turns, part)).map(std::slice::from_ref);
-            for part in std::iter::once(found.part.as_slice()).chain(own) {
-                keep(&mut straight, too_near(&way.path, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
-                for (a, b) in way.path.iter().filter(|(a, b)| straight.is_none() && sideways(a.x, b.x) && sideways(a.y, b.y)) {
-                    keep(&mut bent, too_near_between(*a, *b, part, wide, allow).map_err(|e| e.to_string())?, way.tip);
-                }
+            let width = |up: f64| if up > 0.0 { tool.widest(up).max(THIN) } else { 0.0 };
+            let along = Along { tip: way.tip, from, width: &width, turns: &turns, allow: OTHERS };
+            beside(reading, &way.path, &along, way.tip, &mut straight)?;
+            if straight.worst.is_none() {
+                let across: Vec<(Vec2, Vec2)> = way.path.iter().copied().filter(|(a, b)| sideways(a.x, b.x) && sideways(a.y, b.y)).collect();
+                beside_boxes(reading, &across, &along, way.tip, &mut bent)?;
             }
         }
         let place = |(found, tip): (TooNear, f64)| {
@@ -277,42 +292,190 @@ pub(super) fn rapid_warnings(
                 found.at.x, found.at.y, found.room, found.needs
             )
         };
-        let text = if let Some(worst) = straight {
+        let unsure = straight.unsure(tool).or_else(|| bent.unsure(tool));
+        let text = if let Some(worst) = straight.worst {
             let hits = if worst.0.missing() > 0.0 { "hits" } else { "all but touches" };
             format!(
                 "tool {} {hits} the part on its way across at the rapid rate, {}. Do not run it like this: raise the height it goes across at",
                 tool.number,
                 place(worst)
             )
-        } else if let Some(worst) = bent {
+        } else if let Some(worst) = bent.worst {
             format!(
                 "tool {} may hit the part on its way across at the rapid rate, where the machine does not go in a straight line, {}. Raise the height it goes across at, or make sure of how the machine goes",
                 tool.number,
                 place(worst)
             )
         } else {
-            return Ok(Vec::new());
+            return Ok(unsure.into_iter().collect());
         };
-        Ok(vec![Warning { about: About::Tool, text }])
+        Ok([Warning { about: About::Tool, text }].into_iter().chain(unsure).collect())
     })
 }
 
-/// The part where the tool turns at `turns` above its tip, for all of `ways`, from `from` up. All of
-/// it is read together, each height once, as only what was read lately is kept.
-fn at_turns(reading: &Reading, ways: &[Way], turns: &[f64], from: f64) -> Result<Vec<PartAt>, String> {
-    let mut heights: Vec<f64> = ways.iter().flat_map(|way| turns.iter().map(|turn| way.tip + turn)).collect();
-    heights.retain(|z| *z > from + THIN && *z < reading.highest - THIN);
-    heights.sort_by(f64::total_cmp);
-    heights.dedup();
-    if heights.len() > MOST_TURNS {
-        return Err(format!("the part would have to be read at more than {MOST_TURNS} heights"));
-    }
-    (reading.at)(&heights.iter().map(|z| (*z, z + THIN)).collect::<Vec<_>>())
+/// How a tool goes along a way, for what is beside it.
+struct Along<'a> {
+    tip: f64,
+    /// From which height up it is looked at.
+    from: f64,
+    /// How far from its axis it is at the most anywhere up to so far above its tip: 0 where there
+    /// is nothing of it yet.
+    width: &'a dyn Fn(f64) -> f64,
+    /// How far above its tip its side turns or steps.
+    turns: &'a [f64],
+    /// How much more room than that is asked for, mm (less, below 0), beside upright walls and others.
+    allow: [f64; 2],
 }
 
-/// Whether `part` was read ([`at_turns`]) where the tool turns on `way`.
-fn turns_at(way: &Way, turns: &[f64], part: &PartAt) -> bool {
-    turns.iter().any(|turn| way.tip + turn + THIN == part.up_to)
+/// What is found beside an operation's ways.
+#[derive(Default)]
+struct Found {
+    /// The place that misses the most room, with the height that is said of it.
+    worst: Option<(TooNear, f64)>,
+    /// A place where the tool reaches a face that is free-form or can't be read exactly, or what may
+    /// be one, with its tip's height.
+    unsure: Option<(Vec2, f64)>,
+}
+
+impl Found {
+    /// What to check beside free-form faces, where the tool reaches any.
+    fn unsure(&self, tool: &Tool) -> Option<Warning> {
+        let (at, tip) = self.unsure?;
+        let text = format!(
+            "tool {}: what is beside its way near X {:.3} mm Y {:.3} mm, with its tip at Z {tip:.3} mm, {UNSURE}: measure that the tool, its shank and its holder clear them",
+            tool.number, at.x, at.y
+        );
+        Some(Warning { about: About::Tool, text })
+    }
+}
+
+/// Leaves the first of `warnings` that says there are free-form faces: an operation is looked at
+/// for more than one thing, and one says it for all.
+pub(super) fn say_unsure_once(warnings: &mut Vec<Warning>) {
+    let mut said = false;
+    warnings.retain(|warning| !warning.text.contains(UNSURE) || !std::mem::replace(&mut said, true));
+}
+
+/// How near something is to a way: the place that misses the most of the room it needs at each of
+/// these, where one misses any of it and what is allowed.
+type Near<'a> = &'a dyn Fn(&[PartAt], &dyn Fn(&PartAt) -> f64, f64) -> Result<Option<TooNear>, String>;
+
+/// Adds to `found` what is beside `path`, with the height `z`.
+fn beside(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found) -> Result<(), String> {
+    looked_beside(reading, path, along, z, found, &|part, needs, allow| too_near(path, part, needs, allow).map_err(|e| e.to_string()))
+}
+
+/// As [`beside`], where the tool may go by any way in the box between the ends of each of `pieces`.
+fn beside_boxes(reading: &Reading, pieces: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found) -> Result<(), String> {
+    looked_beside(reading, pieces, along, z, found, &|part, needs, allow| {
+        let mut found: Option<TooNear> = None;
+        for (a, b) in pieces {
+            let here = too_near_between(*a, *b, part, needs, allow).map_err(|e| e.to_string())?;
+            found = here.filter(|here| found.is_none_or(|was| here.missing() > was.missing())).or(found);
+        }
+        Ok(found)
+    })
+}
+
+fn looked_beside(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found, near: Near) -> Result<(), String> {
+    if path.is_empty() || !(reading.highest > along.from + THIN) {
+        return Ok(());
+    }
+    let wide = |part: &PartAt| if part.up_to > along.tip + THIN { (along.width)(part.up_to - along.tip) } else { 0.0 };
+    let [upright, sloping] = along.allow;
+    let between = (reading.between)(along.from, reading.highest)?;
+    if between.upright {
+        keep(&mut found.worst, near(&between.part, &wide, upright)?, z);
+        return Ok(());
+    }
+    if below_shadows(reading, path, along, z, found, near)? {
+        // The kernel can miss parts of a free-form face's silhouettes: these are not proof, and neither
+        // are sections, but one may show what the other does not.
+        keep(&mut found.worst, near(&(reading.sampled)(along.from, reading.highest)?.part, &wide, sloping)?, z);
+    }
+    Ok(())
+}
+
+/// Looks for what is beside `path` in the part's shadows; whether the tool reaches any free-form
+/// faces in them, or what may be one.
+///
+/// Between two heights the tool is at least as wide as just above the lower one, and no wider than
+/// just below the upper one. Everything of the part there is in the shadow at the lower one. So it hits
+/// where it is nearer to that than the first, and is clear where it is as far as the second. Where
+/// neither is so, the heights between are halved. Between two turns of a tool whose side is
+/// upright there both are the same, and one shadow is all that is read.
+fn below_shadows(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64, found: &mut Found, near: Near) -> Result<bool, String> {
+    // Where each run of it begins: if that is not in a shadow and it goes near none of its edges, none
+    // of the run is in it.
+    let mut starts: Vec<Vec2> = Vec::new();
+    let mut end: Option<Vec2> = None;
+    for (a, b) in path {
+        if end != Some(*a) {
+            starts.push(*a);
+        }
+        end = Some(*b);
+    }
+    let tops = (reading.tops)(&starts)?;
+    let mut heights: Vec<f64> =
+        along.turns.iter().map(|turn| along.tip + turn).filter(|z| *z > along.from + THIN && *z < reading.highest - THIN).collect();
+    heights.extend([along.from, reading.highest]);
+    heights.sort_by(f64::total_cmp);
+    heights.dedup_by(|a, b| (*a - *b).abs() <= 2.0 * A_LITTLE);
+    // The lowest last, to be looked at first: a shadow there holds all those above it.
+    let mut bands: Vec<(f64, f64)> =
+        heights.windows(2).rev().filter_map(|band| <[f64; 2]>::try_from(band).ok()).map(|[low, high]| (low, high)).collect();
+    let [_, sloping] = along.allow;
+    let (mut halved, mut freeform) = (0, false);
+    while let Some((low, high)) = bands.pop() {
+        let least = (along.width)(low - along.tip + A_LITTLE);
+        let most = (along.width)(high - along.tip - A_LITTLE).max(least);
+        // Nothing of it is there.
+        if !(most > 0.0) {
+            continue;
+        }
+        let shadow = (reading.shadow)(low + HAIR_ABOVE.min(0.25 * (high - low)))?;
+        if !freeform
+            && let Some(boxes) = &shadow.freeform
+            && let Some(reached) = near(std::slice::from_ref(boxes), &|_| most, 0.0)?
+        {
+            freeform = true;
+            found.unsure = found.unsure.or(Some((reached.at, along.tip)));
+        }
+        // Nothing there can be worse than what was found.
+        if found.worst.is_some_and(|(worst, _)| most <= worst.missing()) {
+            continue;
+        }
+        let inside = starts.iter().zip(&tops).find(|(_, top)| top.is_some_and(|top| top > low + THIN)).map(|(at, _)| *at);
+        let within = |needs: f64, allow: f64, measured: f64| -> Result<Option<TooNear>, String> {
+            if let Some(at) = inside {
+                return Ok(Some(TooNear { at, room: 0.0, needs }));
+            }
+            let exact = near(std::slice::from_ref(&shadow.part), &|_| needs, allow)?;
+            let other = near(std::slice::from_ref(&shadow.measured), &|_| needs, measured)?;
+            Ok(other.filter(|other| exact.is_none_or(|exact| other.missing() > exact.missing())).or(exact))
+        };
+        // What is only measured has that 0.1 mm more whatever is cut: no wall that is meant to be touched is.
+        let Some(may) = within(most, sloping + shadow.off, sloping.max(BULGE) + shadow.measured_off)? else { continue };
+        // A hole's own wall is meant to be touched here as well.
+        let touches = sloping.min(0.0);
+        let does = if least > 0.0 { within(least, touches, touches)? } else { None };
+        if does.is_some_and(|does| does.missing() > 0.0) {
+            keep(&mut found.worst, does, z);
+        }
+        if found.worst.is_some_and(|(worst, _)| may.missing() <= worst.missing() + MUCH_WORSE) {
+            continue;
+        }
+        if most - least <= NARROW {
+            keep(&mut found.worst, Some(TooNear { needs: least, ..may }), z);
+        } else if halved < MOST_HALVED {
+            halved += 1;
+            let middle = 0.5 * (low + high);
+            bands.extend([(middle, high), (low, middle)]);
+        } else {
+            keep(&mut found.worst, Some(may), z);
+        }
+    }
+    Ok(freeform)
 }
 
 /// Where `toolpath` first goes from its start, when that is somewhere else and at the rapid rate.
@@ -406,7 +569,7 @@ fn beside_chamfer(reading: &Reading, tool: &Tool, done: &Chamfered) -> Result<Ve
         // Below the chamfer, whose own wall is as far away as the tool is wide at its lower edge.
         let edge = way.from - done.leg;
         if edge > way.tip + THIN {
-            let found = (reading.between)(way.tip, edge)?;
+            let found = (reading.sampled)(way.tip, edge)?;
             let wide = |part: &PartAt| tool.widest(part.up_to - way.tip);
             keep(&mut lower, too_near(&way.path, &found.part, wide, -AT_THE_WALL).map_err(|e| e.to_string())?, way.tip);
         }
@@ -421,8 +584,9 @@ fn beside_chamfer(reading: &Reading, tool: &Tool, done: &Chamfered) -> Result<Ve
     Ok(warnings)
 }
 
-/// The part from the height `from` up to `to`.
-fn between(bodies: &[(&str, &Body)], plane: &Plane, (from, to): (f64, f64)) -> Result<Between, String> {
+/// The part from the height `from` up to `to`; where its walls are not upright, at many heights
+/// when it is to be `sampled`, and otherwise at none.
+fn between(bodies: &[(&str, &Body)], plane: &Plane, (from, to): (f64, f64), sampled: bool) -> Result<Between, String> {
     let up = plane.normal();
     let hair = hair_of(bodies.iter().map(|(_, body)| body.size()).fold(0.0, f64::max));
     // Only its faces above `from`: a slope further down is no reason to look closer. The cut's own
@@ -448,7 +612,8 @@ fn between(bodies: &[(&str, &Body)], plane: &Plane, (from, to): (f64, f64)) -> R
     levels.retain(|z| *z == from || *z == to || (*z > cut + THIN && *z < to - THIN));
     levels.sort_by(f64::total_cmp);
     levels.dedup_by(|a, b| (*a - *b).abs() <= THIN);
-    Ok(Between { part: cut_at(bodies, plane, &places(&levels, upright, hair))?, upright })
+    let part = if upright || sampled { cut_at(bodies, plane, &places(&levels, upright, hair))? } else { Vec::new() };
+    Ok(Between { part, upright })
 }
 
 /// Where the part is read between its level faces at `levels` (the first and the last are where it
