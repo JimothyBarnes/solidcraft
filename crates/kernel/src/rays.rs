@@ -4,7 +4,6 @@
 //! [`Body::fire_rays`] fires each ray in a session of its own, many times slower on curved faces.
 
 use solidcore_record::Vec3;
-use solidcraft_geom::prelude::*;
 
 use crate::{Body, KernelError, Result};
 
@@ -20,12 +19,16 @@ impl Body {
             return self.fire_rays(rays).into_iter().map(|hit| hit.map(|hit| hit.map(|hit| hit.depth))).collect();
         }
         let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+        // The kernel makes each direction a unit one, and refuses one of no length (a part with such a ray is
+        // halved down to it, which is then fired alone for its own error).
         let unit: Vec<Result<(Vec3, Vec3)>> = rays
             .iter()
             .map(|&(origin, dir)| {
-                dir.normalized().filter(|d| finite(origin) && finite(*d)).map(|d| (origin, d)).ok_or_else(|| {
-                    KernelError::Invalid(format!("ray: the origin {origin} and direction {dir} must be finite, the direction not zero"))
-                })
+                if finite(origin) && finite(dir) {
+                    Ok((origin, dir))
+                } else {
+                    Err(KernelError::Invalid(format!("ray: the origin {origin} and direction {dir} must be finite, the direction not zero")))
+                }
             })
             .collect();
         let form = match self.ops_body_result("ray", || KernelError::Failed("ray: the body has no solidcore form".into())) {
