@@ -4191,7 +4191,7 @@ fn a_setup_sheet_lists_what_the_shop_sets_up_and_what_to_check() {
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
     let notes: Vec<&str> = sheet["notes"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     let html = sheet["html"].as_str().unwrap();
-    assert!(notes.iter().any(|n| n.contains("A tool goes 4.00 mm below the bottom of the stock")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("A tool goes 4 mm below the bottom of the stock")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("The simulation found 1 move(s) that cut into the part")), "{notes:?}");
     assert!(html.contains("T4 goes 21.00 mm below the top of the stock and sticks out 20.00 mm from its holder"), "{html}");
     assert!(html.contains("<h2>To check</h2>"));
@@ -4249,8 +4249,7 @@ fn a_simulation_finds_a_holder_in_the_stock() {
     assert!((deepest - 4.0).abs() < 1e-9, "{deepest}");
     // The setup sheet gives it as a line to check.
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
-    let said =
-        format!("The simulation found {count} move(s) with a tool's shank or holder in material, the deepest 4.00 mm (the holder), in Pocket 1.");
+    let said = format!("The simulation found {count} move(s) with a tool's shank or holder in material, the deepest 4 mm (the holder), in Pocket 1.");
     assert!(sheet["notes"].as_array().unwrap().iter().any(|note| note == &json!(said)), "{}", sheet["notes"]);
     // Sticking 20 out, the holder stays above the stock, and nothing is found.
     let mut longer = mill10();
@@ -5059,7 +5058,7 @@ fn a_program_and_its_form_say_what_the_simulation_finds_as_the_sheet_does_after_
     run(&mut s, "cam.tool.edit", held(12.0));
     run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [[0, 0]]}}));
     let holder = found_everywhere(&mut s, "a holder in the stock");
-    assert!(holder.len() == 1 && holder[0].contains("the deepest 4.00 mm (the holder), in Pocket 1."), "{holder:?}");
+    assert!(holder.len() == 1 && holder[0].contains("the deepest 4 mm (the holder), in Pocket 1."), "{holder:?}");
     // Its tool changed, and changed back: each time what is true then.
     run(&mut s, "cam.tool.edit", held(20.0));
     assert!(found_everywhere(&mut s, "a longer tool").is_empty());

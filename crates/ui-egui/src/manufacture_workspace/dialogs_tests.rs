@@ -18,7 +18,7 @@ fn harness() -> Harness {
 
 /// What the engine says as a form in mm shows it.
 fn shown(said: &str) -> String {
-    solidcraft_engine::cmd::manufacture_sentence(&solidcraft_engine::cmd::manufacture_tidied(said))
+    solidcraft_engine::cmd::manufacture_sentence(&solidcraft_engine::cmd::manufacture_tidied(&plain_names(said)))
 }
 
 /// A 60 x 40 x 20 block to machine.
@@ -7124,4 +7124,28 @@ fn post_lists_what_the_simulation_finds_and_a_click_shows_its_line() {
     assert!(pane.contains_rect(shown), "{shown:?} in {pane:?}");
     assert!(h.widget(lines[second - 1]).is_some());
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn messages_call_operations_by_their_names_and_round_a_length_once() {
+    // Operations by their names, as people call them; the engine's words keep the id (for scripts).
+    for (said, plain) in [
+        ("operation op-3 (Contour 3): after each tab", "Contour 3: after each tab"),
+        ("Operation op-12 (Outside (50)): too deep", "Outside (50): too deep"),
+        ("first operation op-1 (A): one; then operation op-2 (B): two", "first A: one; then B: two"),
+        ("an operation op-x (A): not an id", "an operation op-x (A): not an id"),
+        ("operation op-4 (no colon)", "operation op-4 (no colon)"),
+        ("no operation here", "no operation here"),
+        ("", ""),
+    ] {
+        assert_eq!(plain_names(said), plain, "{said}");
+    }
+    assert_eq!(in_units_of("mm", "operation op-3 (Contour 3): after each tab"), "Contour 3: after each tab.");
+    // One rounding: a gouge 2.8016 mm deep is 0.1103 in, as Simulate shows it; rounded to 2.80 mm first it would be 0.1102 in.
+    let depth = 2.8016;
+    let simulate = solidcraft_engine::doc::display_units::format_length(depth, "in", 2);
+    let note = format!("The simulation found 1 move(s) that cut into the part, the deepest {depth:.9} mm, in Drill 1.");
+    let said = in_units_of("in", &note);
+    assert!(simulate.starts_with("0.1103") && said.contains("the deepest 2.8016 mm (0.1103 in)"), "{simulate} / {said}");
+    assert_eq!(in_units_of("mm", &note), "The simulation found 1 move(s) that cut into the part, the deepest 2.8016 mm, in Drill 1.");
 }
