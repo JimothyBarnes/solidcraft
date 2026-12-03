@@ -316,7 +316,7 @@ fn side_view(ui: &mut egui::Ui, seen: &Seen, units: &str, decimals: u8) {
     }
     // What it draws, in words, for a screen reader: its lines' names and heights.
     let said = said.join(", ");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
 }
 
 #[cfg(test)]

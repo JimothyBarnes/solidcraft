@@ -10,5 +10,65 @@
     "manufacture.orientation_selecting": "Click a flat face of the part: Z comes straight out of it. Escape keeps the orientation as it was.",
     "manufacture.orientation_turned": "Z along the model's {z}, X along its {x}",
     "manufacture.setup_orientation": "Orientation"
+  },
+  "ar": {
+    "manufacture.help_setup_orientation": "كيف تستقر القطعة على الآلة. «اقلب Z» يقلبها لوجهها الثاني؛ «تدوير 90°» يديرها ربع دورة حول Z؛ «تحديد وجه Z» يقيمها على الوجه الذي تنقر عليه. الخام ونقطة أصل الشغل يتبعانها.",
+    "manufacture.orientation_at_an_angle": "هذا الوجه مائل عن محاور النموذج: حاليًا لا تُدار إزاحة الشغل إلا بزوايا قائمة عليها (وجه من صندوق القطعة، «اقلب Z»، «تدوير 90°»).",
+    "manufacture.orientation_flip": "اقلب Z",
+    "manufacture.orientation_model": "محاور النموذج نفسها",
+    "manufacture.orientation_reset": "إعادة الضبط",
+    "manufacture.orientation_rotate": "تدوير 90°",
+    "manufacture.orientation_select": "تحديد وجه Z",
+    "manufacture.orientation_selecting": "انقر وجهًا مستويًا من القطعة: يخرج Z منه عموديًا. مفتاح Escape يُبقي الاتجاه كما كان.",
+    "manufacture.orientation_turned": "Z على امتداد {z} للنموذج، وX على امتداد {x}",
+    "manufacture.setup_orientation": "الاتجاه"
+  },
+  "he": {
+    "manufacture.help_setup_orientation": "איך החלק יושב על המכונה. „הפוך Z” הופך אותו, לצד השני שלו; „סובב 90°” מסובב אותו רבע סיבוב סביב Z; „בחר פאת Z” מעמיד אותו על הפאה שלוחצים עליה. חומר הגלם וראשית העבודה זזים איתו.",
+    "manufacture.orientation_at_an_angle": "הפאה הזאת בזווית לצירי המודל: לעת עתה היסט העבודה מסובב רק בזוויות ישרות אליהם (פאה של תיבת החלק, „הפוך Z”, „סובב 90°”).",
+    "manufacture.orientation_flip": "הפוך Z",
+    "manufacture.orientation_model": "הצירים של המודל עצמו",
+    "manufacture.orientation_reset": "איפוס",
+    "manufacture.orientation_rotate": "סובב 90°",
+    "manufacture.orientation_select": "בחר פאת Z",
+    "manufacture.orientation_selecting": "לחצו על פאה שטוחה של החלק: Z יוצא ממנה בניצב. Escape משאיר את הכיוון כפי שהיה.",
+    "manufacture.orientation_turned": "Z לאורך {z} של המודל, X לאורך {x} שלו",
+    "manufacture.setup_orientation": "כיוון"
+  },
+  "ja": {
+    "manufacture.help_setup_orientation": "機械上での部品の置き方です。「Zを反転」は2面目のために裏返し、「90°回転」はZ軸まわりに1/4回転し、「Z面を選択」はクリックした面を上にして置きます。素材とワーク原点も一緒に動きます。",
+    "manufacture.orientation_at_an_angle": "その面はモデルの軸に対して傾いています。現在、ワーク座標はモデルの軸に直角な向きにだけ回せます（部品の箱の面、「Zを反転」、「90°回転」）。",
+    "manufacture.orientation_flip": "Zを反転",
+    "manufacture.orientation_model": "モデル自身の軸",
+    "manufacture.orientation_reset": "リセット",
+    "manufacture.orientation_rotate": "90°回転",
+    "manufacture.orientation_select": "Z面を選択",
+    "manufacture.orientation_selecting": "部品の平らな面をクリックしてください。Zはその面から垂直に出ます。Escで向きは元のままです。",
+    "manufacture.orientation_turned": "Zはモデルの{z}方向、Xは{x}方向",
+    "manufacture.setup_orientation": "向き"
+  },
+  "vi": {
+    "manufacture.help_setup_orientation": "Cách chi tiết đặt trên máy. «Lật Z» lật chi tiết để gia công mặt thứ hai; «Xoay 90°» xoay một phần tư vòng quanh Z; «Chọn mặt Z» đặt chi tiết lên mặt bạn nhấp. Phôi và gốc phôi đi theo nó.",
+    "manufacture.orientation_at_an_angle": "Mặt đó nghiêng so với các trục của mô hình: hiện tại hệ tọa độ phôi chỉ xoay vuông góc với chúng (một mặt của hộp bao chi tiết, «Lật Z», «Xoay 90°»).",
+    "manufacture.orientation_flip": "Lật Z",
+    "manufacture.orientation_model": "Các trục của chính mô hình",
+    "manufacture.orientation_reset": "Đặt lại",
+    "manufacture.orientation_rotate": "Xoay 90°",
+    "manufacture.orientation_select": "Chọn mặt Z",
+    "manufacture.orientation_selecting": "Nhấp vào một mặt phẳng của chi tiết: Z đi thẳng ra từ mặt đó. Esc giữ nguyên hướng như cũ.",
+    "manufacture.orientation_turned": "Z theo {z} của mô hình, X theo {x}",
+    "manufacture.setup_orientation": "Hướng"
+  },
+  "zh": {
+    "manufacture.help_setup_orientation": "零件在机床上的放置方式。“翻转 Z”将其翻面以加工第二面；“旋转 90°”绕 Z 轴转四分之一圈；“选择 Z 面”让零件以所点击的面朝上。毛坯和工件原点随之移动。",
+    "manufacture.orientation_at_an_angle": "该面与模型坐标轴成一定角度：目前工件坐标系只能按与模型轴垂直的方向转动（零件包围盒的面、“翻转 Z”、“旋转 90°”）。",
+    "manufacture.orientation_flip": "翻转 Z",
+    "manufacture.orientation_model": "模型自身的坐标轴",
+    "manufacture.orientation_reset": "重置",
+    "manufacture.orientation_rotate": "旋转 90°",
+    "manufacture.orientation_select": "选择 Z 面",
+    "manufacture.orientation_selecting": "点击零件的一个平面：Z 从该面垂直向外。按 Esc 保持原来的方向。",
+    "manufacture.orientation_turned": "Z 沿模型的 {z}，X 沿其 {x}",
+    "manufacture.setup_orientation": "方向"
   }
 }
