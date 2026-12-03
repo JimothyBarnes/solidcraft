@@ -101,11 +101,56 @@ fn an_origin_selected_on_the_model_is_where_it_was_found_and_nowhere_else() {
     assert_eq!(vise().place_at(block(), Some(p(1.0, 2.0, 3.0))).unwrap(), vise().place(block()).unwrap());
 }
 
+/// A work offset turned square to the model (decision 0064): the stock and the origin are along its
+/// own axes, as the part sits in the vise, worked out by hand for the block (0, 0, 0) to (60, 40, 20)
+/// with 1 mm of stock on the sides and the top.
+#[test]
+fn a_work_offset_turned_square_to_the_model_has_its_stock_and_origin_along_its_own_axes() {
+    let turned = |z: Vec3, x: Vec3, origin: BoxAnchor| Setup {
+        wcs: Wcs { origin: WcsOrigin::StockBox { anchor: origin }, orientation: WcsOrientation::Explicit { z, x } },
+        ..vise()
+    };
+    let top_centre = anchor(BoxSide::Center, BoxSide::Center, BoxSide::Max);
+    // Turned over (Z down, X kept, so Y the model's -Y): along it the block is X 0 to 60, Y -40 to 0, Z
+    // -20 to 0, and the stock X -1 to 61, Y -41 to 1, Z -20 to 1. Its top centre (30, -20, 1) is the
+    // model's (30, 20, -1): 1 mm under the part's bottom, which is now its top.
+    let flipped = turned(p(0.0, 0.0, -1.0), p(1.0, 0.0, 0.0), top_centre).place(block()).unwrap();
+    assert_eq!((flipped.x_axis, flipped.y_axis, flipped.z_axis), (X, p(0.0, -1.0, 0.0), p(0.0, 0.0, -1.0)));
+    assert_eq!(flipped.origin, p(30.0, 20.0, -1.0));
+    assert_eq!(flipped.stock, bounds(p(-31.0, -21.0, -21.0), p(31.0, 21.0, 0.0)));
+    assert_eq!(flipped.model, bounds(p(-30.0, -20.0, -21.0), p(30.0, 20.0, -1.0)));
+    assert_eq!((flipped.clearance_z, flipped.retract_z), (25.0, 5.0));
+    // At the stock's top corner of least X and Y along it: (-1, -41, 1), the model's (-1, 41, -1).
+    let corner = turned(p(0.0, 0.0, -1.0), p(1.0, 0.0, 0.0), anchor(BoxSide::Min, BoxSide::Min, BoxSide::Max)).place(block()).unwrap();
+    assert_eq!(corner.origin, p(-1.0, 41.0, -1.0));
+    assert_eq!(corner.stock, bounds(p(0.0, 0.0, -21.0), p(62.0, 42.0, 0.0)));
+    // A quarter turn (X along the model's Y, so Y its -X): the block is 40 along X and 60 along Y;
+    // the top centre is where it was.
+    let quarter = turned(p(0.0, 0.0, 1.0), p(0.0, 1.0, 0.0), top_centre).place(block()).unwrap();
+    assert_eq!((quarter.x_axis, quarter.y_axis, quarter.z_axis), (Y, p(-1.0, 0.0, 0.0), Z));
+    assert_eq!(quarter.origin, p(30.0, 20.0, 21.0));
+    assert_eq!(quarter.stock, bounds(p(-21.0, -31.0, -21.0), p(21.0, 31.0, 0.0)));
+    assert_eq!(quarter.model, bounds(p(-20.0, -30.0, -21.0), p(20.0, 30.0, -1.0)));
+    // A Z on a side (the model's +Y out of it) with X kept: the block is 20 along Y, 40 along Z.
+    let side = turned(p(0.0, 1.0, 0.0), p(1.0, 0.0, 0.0), top_centre).place(block()).unwrap();
+    assert_eq!(side.y_axis, p(0.0, 0.0, -1.0));
+    assert_eq!(side.stock, bounds(p(-31.0, -11.0, -41.0), p(31.0, 11.0, 0.0)));
+    // A work offset's own axes given back in the model's (the model's own) changes nothing.
+    assert_eq!(turned(Z, X, top_centre).place(block()).unwrap(), vise().place(block()).unwrap());
+}
+
 #[test]
 fn what_cannot_be_placed_yet_is_refused_by_name() {
     let cases: Vec<(Setup, &str)> = vec![
         (Setup { wcs: Wcs { orientation: WcsOrientation::FromFace { face: "face:top".into(), x_edge: None }, ..vise().wcs }, ..vise() }, "turned"),
-        (Setup { wcs: Wcs { orientation: WcsOrientation::Explicit { z: p(0.0, 1.0, 0.0), x: p(1.0, 0.0, 0.0) }, ..vise().wcs }, ..vise() }, "turned"),
+        (
+            Setup { wcs: Wcs { orientation: WcsOrientation::Explicit { z: p(0.0, 1.0, 1.0), x: p(1.0, 0.0, 0.0) }, ..vise().wcs }, ..vise() },
+            "an angle",
+        ),
+        (
+            Setup { wcs: Wcs { orientation: WcsOrientation::Explicit { z: p(0.0, 0.0, -1.0), x: p(0.0, 0.0, 2.0) }, ..vise().wcs }, ..vise() },
+            "X runs along",
+        ),
         (Setup { wcs: Wcs { origin: WcsOrigin::ModelPoint { reference: "vertex:1".into() }, ..vise().wcs }, ..vise() }, "model point"),
         (Setup { stock: Stock::RelativeCylinder { radial: 1.0, z_min: 0.0, z_max: 1.0 }, ..vise() }, "cylinder"),
         (Setup { stock: Stock::FromBody { body: "body:Stock".into() }, ..vise() }, "from a body"),
