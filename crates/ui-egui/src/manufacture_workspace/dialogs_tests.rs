@@ -6967,3 +6967,72 @@ fn the_browser_marks_what_to_check_and_what_has_no_toolpath() {
     h.frames(3);
     assert_eq!(marks(), ["status:warning:Drill 2 (T1)", "status:warning:Setup 1 (G54)"]);
 }
+
+#[test]
+fn the_browser_selects_operations_and_draws_the_others_toolpaths_faint() {
+    // Decision 0067 of the CAM work. Three drills in the block, at X 10, 20 and 30.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    for x in [10, 20, 30] {
+        let drill = json!({"holes": [[x, 0]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    }
+    h.frames(3);
+    // Each one's pieces, as the view has them. A toolpath drawn bright is drawn where the model hides it too, faintly;
+    // one drawn faint is not: so the lines drawn hidden are the setup's own (its origin's axes) and the bright pieces.
+    let view = solidcraft_engine::cmd::manufacture_view(&h.app.session, None).unwrap().unwrap();
+    let pieces: Vec<usize> = view.operations.iter().map(|op| op.pieces.as_ref().map_or(0, Vec::len)).collect();
+    let all: usize = pieces.iter().sum();
+    assert!(pieces.iter().all(|n| *n > 0), "{pieces:?}");
+    let own = scene::hidden_lines(&h.app) - all;
+    let selected = |h: &Harness| {
+        ["op-1", "op-2", "op-3"].into_iter().filter(|id| crate::manufacture_workspace::operation_selected(&h.app, id)).collect::<Vec<_>>()
+    };
+    let check = |h: &Harness, want: &[&str]| {
+        assert_eq!(selected(h), want);
+        // Only Manufacture's: nothing of the design is selected by it.
+        assert!(h.app.session.selection.is_empty(), "{:?}", h.app.session.selection);
+        // Every piece is drawn, bright or faint.
+        assert_eq!(scene::counts(&h.app).2, all, "{want:?}");
+        let lit: usize = ["op-1", "op-2", "op-3"].iter().zip(&pieces).filter(|(id, _)| want.is_empty() || want.contains(id)).map(|(_, n)| n).sum();
+        assert_eq!(scene::hidden_lines(&h.app), own + lit, "{want:?}");
+    };
+    check(&h, &[]);
+    let click = |h: &mut Harness, row: &str, with: &str| {
+        let mut step = json!({"click": {"browser": row}});
+        if !with.is_empty() {
+            step[with] = json!(true);
+        }
+        h.step(&step).unwrap_or_else(|e| panic!("{row}: {e}"));
+        h.frames(3);
+    };
+    // A click selects it alone; Ctrl a click adds one or takes it out; Shift a range.
+    click(&mut h, "Drill 2 (T1)", "");
+    check(&h, &["op-2"]);
+    click(&mut h, "Drill 3 (T1)", "ctrl");
+    check(&h, &["op-2", "op-3"]);
+    click(&mut h, "Drill 2 (T1)", "ctrl");
+    check(&h, &["op-3"]);
+    click(&mut h, "Drill 1 (T1)", "");
+    click(&mut h, "Drill 2 (T1)", "shift");
+    check(&h, &["op-1", "op-2"]);
+    // The setup's row selects none: every toolpath bright.
+    click(&mut h, "Setup 1 (G54)", "");
+    check(&h, &[]);
+    // One selected and then deleted is selected no more.
+    click(&mut h, "Drill 2 (T1)", "");
+    check(&h, &["op-2"]);
+    h.app.run("cam.op.delete", json!({"id": "op-2"})).unwrap();
+    h.frames(3);
+    assert_eq!(selected(&h), Vec::<&str>::new());
+    assert_eq!(scene::hidden_lines(&h.app), own + pieces[0] + pieces[2]);
+    // Nor once another setup is active.
+    click(&mut h, "Drill 3 (T1)", "");
+    assert_eq!(selected(&h), ["op-3"]);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    h.app.manufacture_workspace.active_setup = Some("setup-2".into());
+    h.frames(3);
+    assert_eq!(selected(&h), Vec::<&str>::new());
+}

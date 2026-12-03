@@ -36,6 +36,8 @@ const MAX_STOCK_TRIANGLES: usize = 400_000;
 const STOCK_LIFT: f64 = 0.02;
 /// How far from the part's height the stock still counts as cut to size, mm.
 const TO_SIZE: f64 = 0.02;
+/// How much fainter a toolpath is drawn while another is selected: its colours' alpha divided by this.
+const FAINT: u8 = 4;
 /// How many flat sides the tool is drawn with round its axis.
 const TOOL_SIDES: usize = 32;
 
@@ -54,6 +56,7 @@ pub(crate) fn key(app: &SolveApp) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.manufacture_workspace.active_setup.hash(&mut h);
     app.manufacture_workspace.hidden_toolpaths.hash(&mut h);
+    app.manufacture_workspace.selected_operations.hash(&mut h);
     form(app).map(|(key, _)| key).hash(&mut h);
     h.finish().max(1)
 }
@@ -137,14 +140,15 @@ pub(crate) fn draw(app: &SolveApp, sc: &mut GpuScene) {
                 if !super::toolpath_visible(app, &operation.id) {
                     continue;
                 }
+                // Faint where others are selected in the browser (decision 0067 of the CAM work).
                 if let Ok(pieces) = &operation.pieces {
-                    toolpath(sc, &view.placement, pieces, &mut left);
+                    toolpath(sc, &view.placement, pieces, &mut left, !super::toolpath_lit(app, &operation.id));
                 }
             }
         }
     });
     if let Some(Shown::Operation(preview)) = form {
-        toolpath(sc, &preview.placement, &preview.pieces, &mut left);
+        toolpath(sc, &preview.placement, &preview.pieces, &mut left, false);
     }
 }
 
@@ -349,22 +353,36 @@ fn tool_there(sc: &mut GpuScene, p: &Placement, tool: &ToolAt) {
 }
 
 /// A toolpath's pieces, up to `left` of them: rapids thin, cuts heavier; where the model hides a
-/// piece it shows faintly.
-fn toolpath(sc: &mut GpuScene, p: &Placement, pieces: &[(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)], left: &mut usize) {
+/// piece it shows faintly. A `faint` one (another is selected) is thin, at a quarter of its colours'
+/// strength, and not drawn where the model hides it.
+fn toolpath(
+    sc: &mut GpuScene,
+    p: &Placement,
+    pieces: &[(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)],
+    left: &mut usize,
+    faint: bool,
+) {
     let t = Tokens::get();
-    let (cut, rapid, plunge) = (sc.color(c4(t.manipulator)), sc.color(c4(t.joint_manipulator)), sc.color(c4(t.preview_sketch)));
+    let mut colour = |c: egui::Color32| {
+        let [r, g, b, a] = c4(c);
+        sc.color([r, g, b, if faint { a / FAINT } else { a }])
+    };
+    let (cut, rapid, plunge) = (colour(t.manipulator), colour(t.joint_manipulator), colour(t.preview_sketch));
     let take = pieces.len().min(*left);
     *left -= take;
-    sc.reserve_lines(take, take);
+    sc.reserve_lines(take, if faint { 0 } else { take });
     for (kind, a, b) in pieces.iter().take(take) {
         let (colour, width) = match kind {
             Drawn::Rapid => (rapid, 1.0),
             Drawn::Cut => (cut, 1.8),
             Drawn::Plunge => (plunge, 1.8),
         };
+        let width = if faint { 1.0 } else { width };
         let (a, b) = (on_model(p, a.x, a.y, a.z), on_model(p, b.x, b.y, b.z));
         sc.line(a, b, colour, width, false);
-        sc.hidden_line(a, b, colour, 1.0);
+        if !faint {
+            sc.hidden_line(a, b, colour, 1.0);
+        }
     }
 }
 
@@ -397,6 +415,15 @@ pub(crate) fn stock_surface(app: &SolveApp) -> Vec<[[f32; 3]; 3]> {
     };
     let vertices: Vec<[f32; 3]> = sc.tris.as_chunks::<{ crate::gpu::TRI_SIZE }>().0.iter().map(vertex).collect();
     vertices.as_chunks::<3>().0.to_vec()
+}
+
+/// How many lines the scene draws where the model hides them, for tests: a toolpath drawn faint
+/// has none (decision 0067 of the CAM work).
+#[cfg(test)]
+pub(crate) fn hidden_lines(app: &SolveApp) -> usize {
+    let mut sc = GpuScene::default();
+    draw(app, &mut sc);
+    sc.hidden.len() / crate::gpu::LINE_SIZE
 }
 
 /// How much of a setup the scene holds, for tests: translucent triangles, reference lines and

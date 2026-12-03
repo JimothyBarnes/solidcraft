@@ -61,6 +61,26 @@ pub(crate) fn toolpath_visible(app: &SolveApp, id: &str) -> bool {
     !app.manufacture_workspace.hidden_toolpaths.contains(&(app.session.uid, id.to_string()))
 }
 
+/// Whether the operation `id` of the open design is selected in the browser.
+pub(crate) fn operation_selected(app: &SolveApp, id: &str) -> bool {
+    app.manufacture_workspace.selected_operations.contains(&(app.session.uid, id.to_string()))
+}
+
+/// Whether the toolpath of the operation `id` is drawn bright: it is selected in the browser, or
+/// none of the open design is.
+pub(crate) fn toolpath_lit(app: &SolveApp, id: &str) -> bool {
+    let uid = app.session.uid;
+    operation_selected(app, id) || !app.manufacture_workspace.selected_operations.iter().any(|(design, _)| *design == uid)
+}
+
+/// Selects the operations `ids` of the open design in the browser, in place of those it had.
+pub(crate) fn select_operations(app: &mut SolveApp, ids: impl IntoIterator<Item = String>) {
+    let uid = app.session.uid;
+    let selected = &mut app.manufacture_workspace.selected_operations;
+    selected.retain(|(design, _)| *design != uid);
+    selected.extend(ids.into_iter().map(|id| (uid, id)));
+}
+
 /// Draws the toolpath of the operation `id` of the open design, or leaves it out.
 pub(crate) fn show_toolpath(app: &mut SolveApp, id: &str, visible: bool) {
     let key = (app.session.uid, id.to_string());
@@ -98,6 +118,10 @@ pub struct State {
     /// (`Session::uid`): what the browser's eyes hide. Only the picture: it is not kept in the
     /// design, and the simulation and the program have every operation.
     hidden_toolpaths: std::collections::BTreeSet<(u64, String)>,
+    /// The operations selected in the browser, each with the open design it is in: theirs are the
+    /// toolpaths drawn bright, the others' faint (decision 0067 of the CAM work). Only the picture,
+    /// as the eyes are.
+    selected_operations: std::collections::BTreeSet<(u64, String)>,
     /// What the viewport draws of it, kept until the design changes.
     pub(crate) scene: std::sync::Mutex<scene::Cache>,
     /// The open form (Add Tool, Import Tools, New Setup, Face, Drill, Post Process), if any.
