@@ -2086,6 +2086,7 @@ impl FaceForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_cutting");
                         helped(ui, "manufacture.help_face_pattern", |ui| {
                             ui_kit::choice_row(ui, tr_label("Pattern"), "manufacture_face_pattern", &mut self.pattern, &patterns)
                         });
@@ -2093,6 +2094,7 @@ impl FaceForm {
                             ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
                         })
                         .changed();
+                        form_tabs::group(ui, "manufacture.group_stepdown");
                         let multiple = ui_kit::checkbox(ui, tr("manufacture.face_multiple"), &mut self.multiple_depths);
                         ui_kit::BackingTooltipExt::backing_on_hover_text(multiple, tr("manufacture.help_face_multiple"));
                         if self.multiple_depths {

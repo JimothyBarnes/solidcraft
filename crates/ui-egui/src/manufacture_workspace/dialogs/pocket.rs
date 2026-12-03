@@ -569,6 +569,12 @@ impl PocketForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_stepdown");
+                        self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
+                            ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
+                        })
+                        .changed();
+                        form_tabs::group(ui, "manufacture.group_cutting");
                         helped(ui, "manufacture.help_direction", |ui| {
                             let label = tr("manufacture.contour_direction");
                             ui_kit::choice_row(ui, label, "manufacture_pocket_direction", &mut self.direction, &directions)
@@ -577,16 +583,14 @@ impl PocketForm {
                             ui_kit::row(ui, tr("manufacture.face_stepover"), |ui| ui_kit::length_field(ui, &mut self.stepover, units, decimals))
                         })
                         .changed();
-                        self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
-                            ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
-                        })
-                        .changed();
+                        form_tabs::group(ui, "manufacture.group_stock_to_leave");
                         helped(ui, "manufacture.help_contour_leave", |ui| {
                             ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals))
                         });
                         helped(ui, "manufacture.help_pocket_finish", |ui| {
                             ui_kit::row(ui, tr("manufacture.pocket_finish"), |ui| ui_kit::length_field(ui, &mut self.finish, units, decimals))
                         });
+                        form_tabs::group(ui, "manufacture.group_rest");
                         helped(ui, "manufacture.help_pocket_rest", |ui| {
                             ui_kit::row(ui, tr("manufacture.pocket_rest"), |ui| ui_kit::length_field(ui, &mut self.rest, units, decimals))
                         });

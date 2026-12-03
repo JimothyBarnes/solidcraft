@@ -4,6 +4,7 @@
     "manufacture.group_heights": "Heights",
     "manufacture.group_holding": "Holding the part",
     "manufacture.group_lead": "Lead in and out",
+    "manufacture.group_rest": "Rest machining",
     "manufacture.group_speed_feed": "Speed and feed",
     "manufacture.group_stepdown": "Stepdown",
     "manufacture.group_stock_to_leave": "Stock to leave",
