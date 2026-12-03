@@ -197,8 +197,13 @@ pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], fac
             let count = warnings.len().to_string();
             let words = solidcraft_ui_text::format("manufacture.strip_to_check", &[("count", &count)]);
             let shown = if hidden { tr("manufacture.strip_show") } else { tr("manufacture.strip_hide") };
-            let text = egui::RichText::new(format!("⚠ {words} · {shown}")).size(t.font_label).strong().color(t.warning);
-            let toggle = ui.add(egui::Button::new(text).frame(false));
+            // The kit's warning line, which a click shows or hides the warnings with (as `to_do`'s lines open a tab).
+            let said = format!("{words} · {shown}");
+            let toggle = ui_kit::status_line(ui, &said, ui_kit::StatusTone::Warning).interact(egui::Sense::click());
+            toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
+            if toggle.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             solidcraft_ui_registry::publish_target("dialog:form_strip_warnings", toggle.rect);
             if toggle.clicked() {
                 ui.data_mut(|d| d.insert_temp(key, !hidden));
