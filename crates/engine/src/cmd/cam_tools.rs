@@ -27,7 +27,7 @@ fn text(tools: &[&Tool]) -> Option<String> {
 /// What to check of a tool with `number` where others of the design have it, but for the one
 /// called `except` (the tool itself): for its form to say as the number is typed, and for a list.
 pub fn manufacture_number_note(doc: &solidcraft_doc::Document, number: u32, except: Option<u32>) -> Option<String> {
-    let data = super::cam::manufacture_data(doc).ok()?;
+    let data = super::manufacture::manufacture_data(doc).ok()?;
     let others: Vec<&Tool> = data.tools.iter().filter(|t| t.number == number && Some(t.reference()) != except).collect();
     (!others.is_empty()).then(|| format!("The number {number} is also the number of {}: {}", named(&others), meant(number)))
 }

@@ -8,7 +8,7 @@
 //! retracts between pecks) the choice is the post's data, never a guess here.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::toolpath::{MAX_DWELL_SECONDS, Move, SpindleDirection};
 use crate::units::MAX_COORDINATE;

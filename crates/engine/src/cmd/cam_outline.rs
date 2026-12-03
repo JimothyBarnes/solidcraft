@@ -8,11 +8,11 @@
 //! An outline taken at one height is only the part's outline if nothing above it sticks out past
 //! it. That is checked exactly too: each loop, grown by a hair and extruded up past the bodies, is
 //! cut from what the bodies have above the plane, and nothing may be left.
-use solidcore_record::brep::{Loop, OrientedEdge};
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_cam::measure;
 use solidcraft_geom::Aabb3;
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel::api::record::brep::{Loop, OrientedEdge};
+use solidcraft_kernel::api::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{Body, BoolOp, PlanarPiece, PlanarSpline};
 
 /// How much a loop is grown before it is checked to hold what is above it, mm at least and as a

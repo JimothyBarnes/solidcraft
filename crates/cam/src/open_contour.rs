@@ -13,8 +13,8 @@
 //! The engine reads the walls (the section of the part a hair above the bottom, checked to have
 //! nothing above reaching out past it) and the chains from the model; nothing here keeps any.
 
-use solidcore_record::{Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::Seg2Geom;
+use solidcraft_kernel_api::{Region2, Seg2, Vec2, Vec3};
 
 use crate::Result;
 use crate::contour::{ContourOp, Contoured, DEFAULT_CONTOUR_CLEAR, DEFAULT_CONTOUR_STEPOVER, Depths, bad};

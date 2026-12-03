@@ -6,8 +6,8 @@
 //! is the kernel's.
 //!
 //! Directions are of length one unless said otherwise; the tool's axis points up, out of the part.
-use solidcore_record::{Plane, Seg2, Vec2, Vec3};
 use solidcraft_geom::prelude::*;
+use solidcraft_kernel_api::{Plane, Seg2, Vec2, Vec3};
 
 /// The cosine within which two directions count as one: a face that looks up the tool's axis, a
 /// hole that runs along it (about 45 microradians).

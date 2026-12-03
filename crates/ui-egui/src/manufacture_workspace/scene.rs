@@ -250,7 +250,7 @@ fn stock_left(sc: &mut GpuScene, simulated: &Simulated) {
     let row = |&(y, j): &(f64, Option<usize>)| {
         let at = |&(x, i): &(f64, Option<usize>)| match (i, j) {
             (Some(i), Some(j)) => corner(i, j),
-            _ => (solidcore_record::Vec2 { x, y }, stock.floor, Left::Gone),
+            _ => (solidcraft_kernel::api::Vec2 { x, y }, stock.floor, Left::Gone),
         };
         columns.iter().map(at).collect::<Vec<_>>()
     };
@@ -339,7 +339,7 @@ fn tool_there(sc: &mut GpuScene, p: &Placement, tool: &ToolAt) {
 
 /// A toolpath's pieces, up to `left` of them: rapids thin, cuts heavier; where the model hides a
 /// piece it shows faintly.
-fn toolpath(sc: &mut GpuScene, p: &Placement, pieces: &[(Drawn, solidcore_record::Vec3, solidcore_record::Vec3)], left: &mut usize) {
+fn toolpath(sc: &mut GpuScene, p: &Placement, pieces: &[(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)], left: &mut usize) {
     let t = Tokens::get();
     let (cut, rapid, plunge) = (sc.color(c4(t.manipulator)), sc.color(c4(t.joint_manipulator)), sc.color(c4(t.preview_sketch)));
     let take = pieces.len().min(*left);

@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn a_toolpath_faster_than_the_machine_cuts_is_warned_of() {
         use crate::{ArcDirection, DrillCycle, Move, Plane};
-        use solidcore_record::Vec3;
+        use solidcraft_kernel_api::Vec3;
         let p = Vec3::default();
         let of = |moves: Vec<Move>| Toolpath { start: p, moves };
         let arc = |feed| Move::Arc { to: p, center: p, plane: Plane::Xy, direction: ArcDirection::Clockwise, feed };

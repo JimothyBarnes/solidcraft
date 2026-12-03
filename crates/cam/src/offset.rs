@@ -23,8 +23,8 @@ use cavalier_contours::core::math::Vector2;
 use cavalier_contours::polyline::{PlineSource, PlineSourceMut, Polyline};
 use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 use cavalier_contours::static_aabb2d_index::{Control, StaticAABB2DIndex, StaticAABB2DIndexBuilder};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Seg2, Vec2};
 
 use crate::units::MAX_COORDINATE;
 use crate::{Error, Result};

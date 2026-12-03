@@ -18,7 +18,7 @@
 //! line and the reason, never guessed at. A program is hostile input: every line, word and number
 //! is checked.
 
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::cycle::{DrillCycle, G98Rule};
 use crate::toolpath::{ARC_RADIUS_TOLERANCE, ArcDirection, Coolant, Move, Plane, SpindleDirection, Toolpath, arc_radius_tolerance};

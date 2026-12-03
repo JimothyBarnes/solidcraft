@@ -8,7 +8,7 @@
 //! above the stock, which may still be there.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::cycle::{DrillCycle, MAX_PITCH, MIN_PITCH};
 use crate::feeds::op_feeds;

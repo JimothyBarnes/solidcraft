@@ -2,12 +2,12 @@
 //! holes picked on the model of any size, each found among the holes the setup can drill each
 //! time the toolpath is worked out and drilled from its own top to its own bottom (decision 0012's
 //! rule), and points picked on the model, each drilled from its own height.
-use solidcore_record::{Vec2, Vec3};
 use solidcraft_cam::{DepthTo, DrillCycle, DrillOp, HoleAt, Placement, Tool, ToolKind, Warning, measure};
+use solidcraft_kernel::api::{Vec2, Vec3};
 
 use super::About;
 
-use crate::schema::cam::{HoleBottom, HoleGroup};
+use crate::schema::manufacture::{HoleBottom, HoleGroup};
 
 /// How far past the part a through hole is drilled, at the drill's full diameter, mm.
 pub const MANUFACTURE_BREAKTHROUGH: f64 = 1.0;
@@ -155,7 +155,7 @@ pub(super) fn holes_of(
             .points
             .iter()
             .map(|p| {
-                let at = super::cam::in_wcs(placement, point(p));
+                let at = super::manufacture::in_wcs(placement, point(p));
                 HoleAt { at: [at.x, at.y], top: at.z, depth: drill.depth, depth_to: drill.depth_to }
             })
             .collect());
@@ -166,7 +166,7 @@ pub(super) fn holes_of(
     let mut taken: Vec<(usize, usize)> = Vec::new();
     let mut holes = Vec::with_capacity(drill.picked.len());
     for p in &drill.picked {
-        let Some((g, h)) = super::cam::hole_picked(&groups, super::cam::in_wcs(placement, point(p))) else {
+        let Some((g, h)) = super::manufacture::hole_picked(&groups, super::manufacture::in_wcs(placement, point(p))) else {
             return Err(format!(
                 "the hole picked at X {:.3} mm Y {:.3} mm Z {:.3} mm is not there now: no hole the setup can drill has its wall or bottom there; pick it again",
                 p[0], p[1], p[2]
@@ -196,7 +196,7 @@ pub(super) fn into_part(drill: &DrillOp, holes: &[HoleAt], tool: &solidcraft_cam
         DepthTo::Tip => h.depth,
     };
     let along = holes.iter().map(|h| {
-        let at = solidcore_record::Vec2 { x: h.at[0], y: h.at[1] };
+        let at = solidcraft_kernel::api::Vec2 { x: h.at[0], y: h.at[1] };
         let reach = tool.out(deep(h)).min(0.5 * tool.geometry.diameter);
         solidcraft_cam::Along { a: at, b: at, reach, top: h.top, below: deep(h) }
     });

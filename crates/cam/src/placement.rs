@@ -9,7 +9,7 @@
 //! own measures.
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::Vec3;
+use solidcraft_kernel_api::Vec3;
 
 use crate::manufacture::{BoxAnchor, BoxSide, Setup, Stock, WcsOrientation, WcsOrigin};
 use crate::units::MAX_COORDINATE;

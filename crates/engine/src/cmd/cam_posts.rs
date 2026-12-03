@@ -8,8 +8,8 @@ use serde_json::Value;
 use solidcraft_cam::{BUILTIN_POSTS, Post, PropertyKind};
 
 use super::CommandSpec;
-use crate::schema::cam::{CamPostAdded, CamPostChoice, CamPostUnread, CamPostsAddParams, CamPostsListParams};
-pub use crate::schema::cam::{CamPostEntry, CamPostLibrary, CamPostProperty};
+use crate::schema::manufacture::{CamPostAdded, CamPostChoice, CamPostUnread, CamPostsAddParams, CamPostsListParams};
+pub use crate::schema::manufacture::{CamPostEntry, CamPostLibrary, CamPostProperty};
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Session, params::bad};
 
@@ -123,13 +123,13 @@ fn library(cmd: &str, folder: Option<&str>) -> CamPostLibrary {
     let listed = folder.map(|dir| (dir, folder_path(cmd, dir).map(|()| solidcraft_io::vfs::exists(dir))));
     match listed {
         None | Some((_, Ok(false))) => {}
-        Some((dir, Err(e))) => unread.push(CamPostUnread { file: dir.to_string(), why: super::cam::said(e) }),
+        Some((dir, Err(e))) => unread.push(CamPostUnread { file: dir.to_string(), why: super::manufacture::said(e) }),
         Some((dir, Ok(true))) => match solidcraft_io::vfs::files_in(dir, MAX_POST_FILES) {
             Ok(files) => {
                 for file in files.into_iter().filter(|file| file.to_ascii_lowercase().ends_with(".json")) {
                     match read_post(cmd, &file) {
                         Ok((post, _)) => posts.push(entry(&post, file.clone(), Some(file))),
-                        Err(e) => unread.push(CamPostUnread { file, why: super::cam::said(e) }),
+                        Err(e) => unread.push(CamPostUnread { file, why: super::manufacture::said(e) }),
                     }
                 }
             }

@@ -2491,9 +2491,17 @@ fn the_browser_copies_reorders_and_leaves_out_operations() {
     assert_eq!(order(&mut h), ["op-2 Contour 2", "op-1 Face 1"]);
     row_menu(&mut h, "Face 1 (T1)", "manufacture.move_up");
     assert_eq!(order(&mut h), ["op-1 Face 1", "op-2 Contour 2"]);
-    // (Their entries are there, greyed: asked all the same, nothing moves.)
-    row_menu(&mut h, "Face 1 (T1)", "manufacture.move_up");
-    row_menu(&mut h, "Contour 2 (T1)", "manufacture.move_down");
+    // Their entries are there, greyed: the first's way up and the last's way down. (A click on a greyed entry runs
+    // nothing in the app; this harness's click on one reaches the entry below it, so they're read, not clicked.)
+    let greyed = |place: usize| -> Vec<String> {
+        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, "Duplicate");
+        menu.iter().filter(|item| !item.enabled).map(|item| item.id.clone()).collect()
+    };
+    assert_eq!((greyed(0), greyed(1)), (vec!["manufacture.move_up".to_string()], vec!["manufacture.move_down".to_string()]));
+    // Asked all the same, nothing moves.
+    h.app.run("cam.op.move", json!({"id": "op-1", "to": 0})).unwrap();
+    h.app.run("cam.op.move", json!({"id": "op-2", "to": 2})).unwrap();
+    h.frames(3);
     assert_eq!(order(&mut h), ["op-1 Face 1", "op-2 Contour 2"]);
     // Duplicate adds a copy right after, named for what it copies.
     row_menu(&mut h, "Face 1 (T1)", "cam.op.duplicate");
@@ -6087,7 +6095,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     // It has no side to choose, no arcs in and out and no tabs: none is shown, and what was left
     // in them from before goes nowhere; nor is it said to go round the part.
     let not_shown = ["manufacture.contour_lead", "manufacture.contour_tabs", "manufacture.contour_note"];
-    assert!(not_shown.iter().all(|key| !on_any_tab(&mut h, tr(key))));
+    assert!(not_shown.iter().all(|key| !on_any_tab(&mut h, tr(*key))));
     let form = contour_form(&mut h);
     (form.side, form.tabs, form.lead, form.typed_lead) = (1, 3, 2.0, true);
     h.frames(3);
@@ -6098,7 +6106,7 @@ fn contour_and_pocket_go_along_an_open_chain_clicked_on_the_model() {
     // Changed from its row, its chains are not picked again, and the form still knows them open.
     row_menu(&mut h, "Contour 1 (T1)", "manufacture.edit");
     h.frames(3);
-    assert!(contour_form(&mut h).along() && not_shown.iter().all(|key| !on_any_tab(&mut h, tr(key))));
+    assert!(contour_form(&mut h).along() && not_shown.iter().all(|key| !on_any_tab(&mut h, tr(*key))));
     assert!(h.widget(tr("manufacture.contour_open_chains_note")).is_some());
     press(&mut h, "Cancel");
     // Pocket: the same click picks the ledge beside the wall, cut as a pocket open at a side.
@@ -6628,7 +6636,7 @@ fn new_setup_add_tool_and_post_process_say_what_each_row_is_for() {
     block(&mut h);
     let look = |h: &mut Harness, rows: &[(&str, &str, Option<&str>)]| {
         for (row, help, boxed) in rows {
-            let help = tr(help);
+            let help = tr(*help);
             assert!(help.len() > 10 && !help.starts_with("manufacture."), "{row}: {help}");
             // Its name and, where the box is called by it too, the box: both, whichever is listed first.
             let mut places = h.widgets(row);

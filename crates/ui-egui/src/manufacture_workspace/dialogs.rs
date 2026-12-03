@@ -2177,7 +2177,7 @@ impl DrillForm {
 
     /// The holes picked on the model (holes picked) as the holes found have them: each hole's
     /// group, its centre and the point it was clicked at, in the order they were picked.
-    fn picked_holes(&self) -> Vec<(&HoleGroup, solidcore_record::Vec3)> {
+    fn picked_holes(&self) -> Vec<(&HoleGroup, solidcraft_kernel::api::Vec3)> {
         self.picked.picked().into_iter().filter_map(|((group, _), point)| self.groups().get(group).map(|g| (g, point))).collect()
     }
 

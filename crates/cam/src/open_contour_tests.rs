@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use solidcore_record::Loop2;
+use solidcraft_kernel_api::Loop2;
 
 use super::*;
 use crate::contour::{ContourSide, CutDirection, Tabs, WALL_TOOLS};

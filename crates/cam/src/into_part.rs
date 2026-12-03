@@ -3,8 +3,8 @@
 //! has no groove for, a hole at a point the model has none at. The simulation calls such a cut no
 //! gouge, and one as deep anywhere else it does.
 
-use solidcore_record::{Loop2, Vec2};
 use solidcraft_geom::{Loop2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Vec2};
 
 use crate::measure::apart;
 use crate::sim::HeightField;
@@ -113,7 +113,7 @@ fn along_cells(along: &[Along], field: &HeightField, model: &[f64]) -> Vec<bool>
     let mut cells = vec![false; field.heights.len()];
     for piece in along {
         let heights = piece.top - piece.below - PAST..=piece.top + PAST;
-        let seg = solidcore_record::Seg2::Line { a: piece.a, b: piece.b };
+        let seg = solidcraft_kernel_api::Seg2::Line { a: piece.a, b: piece.b };
         let reach = piece.reach + OUTSIDE;
         let around = seg.bounds().inflated(reach);
         let (Some((i0, i1)), Some((j0, j1))) = (field.columns(around.min.x, around.max.x), field.rows(around.min.y, around.max.y)) else {

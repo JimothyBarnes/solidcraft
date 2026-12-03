@@ -5,7 +5,7 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Vec2, Vec3};
+use solidcraft_kernel_api::{Vec2, Vec3};
 
 use crate::cycle::{self, CycleMotion, DrillCycle};
 use crate::units::{LengthUnit, MAX_COORDINATE, MM_PER_INCH};

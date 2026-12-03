@@ -12,9 +12,9 @@
 //! body stands above it on one side, and a top when nothing does, and a chain goes on only to
 //! edges of its own kind. A step's wall foot is a chain of its own, open where the ledge's
 //! outline goes on along the part's sides.
-use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_cam::measure::{self, apart};
 use solidcraft_geom::{Loop2Geom, PlaneGeom, Seg2Geom};
+use solidcraft_kernel::api::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_kernel::{Body, BoolOp, PlanarPiece};
 
 use super::cam_outline::{cut_faces, fitted, hair_of, reaching_past, spline_arcs};

@@ -16,8 +16,8 @@
 //! A contour along an open chain of edges (decision 0043) is cut the same way: its passes are
 //! the stretches of these loops that run along the chain, rather than over a floor.
 
-use solidcore_record::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Seg2, Vec2};
 
 use crate::Result;
 use crate::contour::{CutDirection, DEFAULT_CONTOUR_CLEAR, apart, bad, moved_at_least};

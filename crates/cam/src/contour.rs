@@ -16,8 +16,8 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use serde::{Deserialize, Serialize};
-use solidcore_record::{Loop2, Region2, Seg2, Vec2, Vec3};
 use solidcraft_geom::{Loop2Geom, Region2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Seg2, Vec2, Vec3};
 
 use crate::feeds::op_feeds;
 use crate::offset::{JOINT_TOLERANCE, offset_regions};

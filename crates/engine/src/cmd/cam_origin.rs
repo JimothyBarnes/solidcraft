@@ -9,13 +9,13 @@
 //! corner, and a construction point made from one goes there too, so neither is used here.)
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use solidcore_record::Vec3;
-use solidcore_record::brep::Curve;
 use solidcraft_cam::{Bounds, Placement, Setup, WcsOrigin, measure};
 use solidcraft_doc::{ModelBody, ModelState, construct, naming};
 use solidcraft_kernel as kernel;
+use solidcraft_kernel::api::Vec3;
+use solidcraft_kernel::api::record::brep::Curve;
 
-use super::cam::model_box;
+use super::manufacture::model_box;
 use crate::{Result, Sel, Session, params::bad};
 
 /// How near a corner or an edge of the model a point given for it has to be, mm.

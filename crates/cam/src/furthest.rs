@@ -11,8 +11,8 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::f64::consts::SQRT_2;
 
-use solidcore_record::{Region2, Seg2, Vec2};
 use solidcraft_geom::{Aabb2, Region2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Region2, Seg2, Vec2};
 
 /// How much more than the truth the answer may be, mm, unless that takes too many squares.
 const TOLERANCE: f64 = 0.01;
