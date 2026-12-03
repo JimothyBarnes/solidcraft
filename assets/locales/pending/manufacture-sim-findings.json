@@ -1,0 +1,68 @@
+{
+  "en": {
+    "manufacture.sim_findings": "What the whole program finds. Click one to show the stock and the tool at the end of that move.",
+    "manufacture.post_findings": "What the simulation finds of this program. Click one to show its line.",
+    "manufacture.finding_gouge": "{operation}, {step}: into the part {depth} at {at}",
+    "manufacture.finding_rapid": "{operation}, {step}: a rapid {depth} into material at {at}",
+    "manufacture.finding_body": "{operation}, {step}: the {part} {depth} into material at {at}",
+    "manufacture.finding_move": "move {move}",
+    "manufacture.finding_line": "line {line}",
+    "manufacture.finding_unwritten": "not written as a line of its own",
+    "manufacture.sim_findings_more": "and {count} more"
+  },
+  "ar": {
+    "manufacture.sim_findings": "ما يجده البرنامج كله. انقر أحدها لعرض الخام والأداة عند نهاية تلك الحركة.",
+    "manufacture.post_findings": "ما تجده المحاكاة في هذا البرنامج. انقر أحدها لعرض سطره.",
+    "manufacture.finding_gouge": "{operation}، {step}: داخل القطعة {depth} عند {at}",
+    "manufacture.finding_rapid": "{operation}، {step}: حركة سريعة {depth} داخل المادة عند {at}",
+    "manufacture.finding_body": "{operation}، {step}: {part} {depth} داخل المادة عند {at}",
+    "manufacture.finding_move": "الحركة {move}",
+    "manufacture.finding_line": "السطر {line}",
+    "manufacture.finding_unwritten": "لم يُكتب في سطر مستقل",
+    "manufacture.sim_findings_more": "و{count} أخرى"
+  },
+  "he": {
+    "manufacture.sim_findings": "מה שהתוכנית כולה מוצאת. לחצו על אחד כדי להציג את חומר הגלם ואת הכלי בסוף אותה תנועה.",
+    "manufacture.post_findings": "מה שהסימולציה מוצאת בתוכנית הזאת. לחצו על אחד כדי להציג את השורה שלו.",
+    "manufacture.finding_gouge": "{operation}, {step}: לתוך החלק {depth} ב-{at}",
+    "manufacture.finding_rapid": "{operation}, {step}: תנועה מהירה {depth} לתוך החומר ב-{at}",
+    "manufacture.finding_body": "{operation}, {step}: {part} {depth} לתוך החומר ב-{at}",
+    "manufacture.finding_move": "תנועה {move}",
+    "manufacture.finding_line": "שורה {line}",
+    "manufacture.finding_unwritten": "לא נכתב בשורה משלו",
+    "manufacture.sim_findings_more": "ועוד {count}"
+  },
+  "ja": {
+    "manufacture.sim_findings": "プログラム全体で見つかったもの。クリックすると、その移動の終わりでの素材と工具を表示します。",
+    "manufacture.post_findings": "このプログラムでシミュレーションが見つけたもの。クリックするとその行を表示します。",
+    "manufacture.finding_gouge": "{operation}、{step}: 部品に {depth} 食い込み（{at}）",
+    "manufacture.finding_rapid": "{operation}、{step}: 早送りが素材に {depth} 入る（{at}）",
+    "manufacture.finding_body": "{operation}、{step}: {part}が素材に {depth} 入る（{at}）",
+    "manufacture.finding_move": "移動 {move}",
+    "manufacture.finding_line": "{line} 行目",
+    "manufacture.finding_unwritten": "単独の行には書かれていません",
+    "manufacture.sim_findings_more": "ほか {count} 件"
+  },
+  "vi": {
+    "manufacture.sim_findings": "Những gì cả chương trình phát hiện. Nhấp vào một mục để xem phôi và dao ở cuối lần di chuyển đó.",
+    "manufacture.post_findings": "Những gì mô phỏng phát hiện trong chương trình này. Nhấp vào một mục để xem dòng của nó.",
+    "manufacture.finding_gouge": "{operation}, {step}: ăn vào chi tiết {depth} tại {at}",
+    "manufacture.finding_rapid": "{operation}, {step}: chạy nhanh {depth} vào vật liệu tại {at}",
+    "manufacture.finding_body": "{operation}, {step}: {part} {depth} vào vật liệu tại {at}",
+    "manufacture.finding_move": "lần di chuyển {move}",
+    "manufacture.finding_line": "dòng {line}",
+    "manufacture.finding_unwritten": "không được viết thành một dòng riêng",
+    "manufacture.sim_findings_more": "và {count} mục khác"
+  },
+  "zh": {
+    "manufacture.sim_findings": "整个程序发现的问题。点击其中一项，显示该移动结束时的毛坯和刀具。",
+    "manufacture.post_findings": "仿真在此程序中发现的问题。点击其中一项，显示其所在行。",
+    "manufacture.finding_gouge": "{operation}，{step}：切入零件 {depth}，位置 {at}",
+    "manufacture.finding_rapid": "{operation}，{step}：快速移动进入材料 {depth}，位置 {at}",
+    "manufacture.finding_body": "{operation}，{step}：{part}进入材料 {depth}，位置 {at}",
+    "manufacture.finding_move": "第 {move} 步",
+    "manufacture.finding_line": "第 {line} 行",
+    "manufacture.finding_unwritten": "未单独写成一行",
+    "manufacture.sim_findings_more": "另有 {count} 项"
+  }
+}

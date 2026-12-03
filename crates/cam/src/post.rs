@@ -478,6 +478,11 @@ pub struct Posted {
     pub tolerance: f64,
     /// Things worth knowing (an arc written as lines, a move too short to write).
     pub notes: Vec<String>,
+    /// For each move of the toolpath posted, the last line of the text it was written on (counted
+    /// from 1), where it wrote any: what was written before the move itself (the end of a canned
+    /// cycle, a comment, a tool change) comes first, and the move last. A finding is shown at its
+    /// line by this (decision 0068 of the CAM work).
+    pub move_lines: Vec<Option<usize>>,
 }
 
 /// How many more decimals a tap's feed is written with than other feeds.
@@ -687,7 +692,7 @@ impl Post {
         let read_back = read(&text, &ReadSettings { start: toolpath.start, block_delete: false, g98: self.cycles.g98 })?;
         let tolerance = 0.5 * ctx.units.to_mm(10f64.powi(-i32::from(w.length_decimals)));
         compare(&written, &read_back.toolpath, tolerance, &w)?;
-        Ok(Posted { text, written, read_back, tolerance, notes: std::mem::take(&mut w.notes) })
+        Ok(Posted { text, written, read_back, tolerance, notes: std::mem::take(&mut w.notes), move_lines: std::mem::take(&mut w.move_lines) })
     }
 }
 
@@ -861,6 +866,8 @@ struct Writer<'a> {
     settings: BTreeMap<String, Setting>,
     written: Vec<Move>,
     notes: Vec<String>,
+    /// [`Posted::move_lines`], as the moves are written.
+    move_lines: Vec<Option<usize>>,
 }
 
 impl<'a> Writer<'a> {
@@ -904,6 +911,7 @@ impl<'a> Writer<'a> {
             settings: post.settings(&ctx.properties)?,
             written: Vec::new(),
             notes: Vec::new(),
+            move_lines: Vec::new(),
         })
     }
 
@@ -1028,8 +1036,15 @@ impl<'a> Writer<'a> {
         }
         self.sequence(&s.safe_start.clone(), None)?;
         self.sequence(&s.operation_start.clone(), None)?;
+        self.move_lines = vec![None; toolpath.moves.len()];
         for (index, m) in toolpath.moves.iter().enumerate() {
+            let before = self.lines.len();
             self.one(index, m)?;
+            if self.lines.len() > before
+                && let Some(line) = self.move_lines.get_mut(index)
+            {
+                *line = Some(self.lines.len());
+            }
         }
         self.end_cycle();
         self.sequence(&self.post.sequences.program_end.clone(), None)?;

@@ -4993,6 +4993,39 @@ fn a_program_names_its_operations_and_its_tools_unless_asked_not_to() {
     assert!(refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "comments": "none"})).contains("parameters"));
 }
 
+#[test]
+fn post_says_each_thing_found_at_the_line_its_move_ends_on() {
+    // Decision 0068 of the CAM work. A block 60 x 40 x 20 drilled 5 mm deep, to the tip, at three places where it has no
+    // holes, a drill each: three gouges. The setup's origin is its stock's top centre (the block's (30, 20, 21)), so the
+    // holes are at X 10, 20 and 30, Y 10. The second and third drills keep the tool the first took: their tool changes go
+    // from the program, and each thing found is still at its own hole's line.
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}));
+    let mut drill = tool(1);
+    drill["kind"] = json!("drill");
+    drill["geometry"]["tip_angle"] = json!(118f64.to_radians());
+    drill["geometry"]["flute_length"] = json!(40.0);
+    run(&mut s, "cam.tool.create", json!({"tool": drill}));
+    run(&mut s, "cam.setup.create", json!({"material": "aluminium"}));
+    for x in [10, 20, 30] {
+        let at = json!({"holes": [[x, 10]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+        run(&mut s, "cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": at}));
+    }
+    for post in ["haas_mill", "fanuc_mill"] {
+        let program = crate::cmd::manufacture_program(&s, &json!({"setup": "setup-1", "post": post})).unwrap();
+        let lines: Vec<&str> = program.text.lines().collect();
+        let found: Vec<(&str, crate::cmd::FindingKind)> = program.findings.iter().map(|f| (f.operation.as_str(), f.finding.kind)).collect();
+        let gouge = crate::cmd::FindingKind::Gouge;
+        assert_eq!(found, [("Drill 1", gouge), ("Drill 2", gouge), ("Drill 3", gouge)], "{post}");
+        for (f, x) in program.findings.iter().zip(["X10.", "X20.", "X30."]) {
+            let line = f.line.and_then(|n| lines.get(n - 1)).unwrap_or_else(|| panic!("{post}: {f:?}"));
+            assert!(line.split_whitespace().any(|w| w == x) && line.split_whitespace().any(|w| w == "Y10."), "{post}: {line}");
+        }
+        // One tool change only.
+        assert_eq!(lines.iter().filter(|line| line.contains("M6")).count(), 1, "{post}");
+    }
+}
+
 /// What the simulation found, as the sheet, the program and its form say it: the same in all three.
 fn found_everywhere(s: &mut Session, what: &str) -> Vec<String> {
     let setup = "setup-1";

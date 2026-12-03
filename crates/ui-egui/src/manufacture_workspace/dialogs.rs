@@ -97,8 +97,9 @@ pub(crate) enum Shown<'a> {
     /// An operation not made yet: its toolpath, with the active setup.
     Operation(&'a OperationPreview),
     /// A simulation: the stock as the setup's operations leave it, or as far as they have come
-    /// with the tool where it is then, in place of the stock box.
-    Stock(&'a Simulated, Option<&'a ToolAt>),
+    /// with the tool where it is then, in place of the stock box; and the place of the finding
+    /// clicked, in the setup's WCS (decision 0068 of the CAM work).
+    Stock(&'a Simulated, Option<&'a ToolAt>, Option<solidcraft_kernel::api::Vec3>),
 }
 
 impl Dialog {
@@ -179,7 +180,17 @@ impl Dialog {
             Dialog::Slot(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Engrave(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
-            Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| (key, Shown::Stock(&shown.0, shown.1.as_ref()))),
+            Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
+                let mark = form.mark();
+                // The scene is built again when the mark moves, as when the stock does.
+                let marked = mark.map_or(0, |at| {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    [at.x, at.y, at.z].map(f64::to_bits).hash(&mut h);
+                    h.finish()
+                });
+                (key ^ marked, Shown::Stock(&shown.0, shown.1.as_ref(), mark))
+            }),
             _ => None,
         }
     }
@@ -2966,6 +2977,10 @@ pub(crate) struct PostForm {
     /// The program these choices would save, or why there would be none.
     worked: Worked<ProgramPreview>,
     pub error: Option<String>,
+    /// The finding of the program last clicked: its line is marked in the program, and scrolled to once
+    /// (decision 0068 of the CAM work).
+    pub picked: Option<usize>,
+    scroll: bool,
 }
 
 impl PostForm {
@@ -2989,6 +3004,8 @@ impl PostForm {
             added: None,
             worked: Worked::new(),
             error: None,
+            picked: None,
+            scroll: false,
         }
     }
 
@@ -3126,6 +3143,7 @@ impl PostForm {
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context) -> Option<PostForm> {
+        let (shown_in, decimals) = (super::units(app), app.preferences.length_decimals);
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         let post_labels = self.post_labels();
         let post_labels: Vec<&str> = post_labels.iter().map(String::as_str).collect();
@@ -3211,9 +3229,26 @@ impl PostForm {
                 // pane that runs off the end, never the warning or what the operations had to say.
                 if let Some((_, program)) = self.worked.get() {
                     program_notes(ui, "manufacture_post_program_note", &program.notes, &program.warnings);
+                    // What the simulation finds of the program, each at its line: a click shows the line.
+                    if !program.findings.is_empty() {
+                        ui_kit::text(ui, tr("manufacture.post_findings"), ui_kit::Text::Note("manufacture_post_findings"));
+                    }
+                    let rows: Vec<(String, solidcraft_engine::cmd::FindingKind)> = program
+                        .findings
+                        .iter()
+                        .map(|f| {
+                            let step = f.line.map_or_else(|| tr("manufacture.finding_unwritten").to_string(), |line| line_words(&program.text, line));
+                            (simulate::finding_words(&f.finding, &f.operation, &step, &shown_in, decimals), f.finding.kind)
+                        })
+                        .collect();
+                    let counts = simulate::counted(program.findings.iter().map(|f| f.finding.kind));
+                    if let Some(i) = simulate::finding_rows(ui, "post_finding", &rows, counts, self.picked) {
+                        (self.picked, self.scroll) = (Some(i), true);
+                    }
                     let lines = solidcraft_ui_text::format("manufacture.post_program_lines", &[("lines", &program.lines.to_string())]);
                     ui_kit::text(ui, &lines, ui_kit::Text::Note("manufacture_post_program_lines"));
-                    ui_kit::text_lines(ui, "manufacture_post_program", &program.text);
+                    let shown = self.picked.and_then(|i| program.findings.get(i)).and_then(|f| f.line);
+                    program_lines(ui, "manufacture_post_program", &program.text, shown, std::mem::take(&mut self.scroll));
                 }
             });
         match action {
@@ -3223,6 +3258,47 @@ impl PostForm {
             _ => None,
         }
     }
+}
+
+/// Where a finding is in a program, in words: its line, counted from 1, and the line's own number where it has one
+/// ("line 57 (N570)").
+fn line_words(text: &str, line: usize) -> String {
+    let said = solidcraft_ui_text::format("manufacture.finding_line", &[("line", &line.to_string())]);
+    let number = text
+        .lines()
+        .nth(line.saturating_sub(1))
+        .and_then(|words| words.split_whitespace().next())
+        .filter(|word| word.strip_prefix('N').is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())));
+    match number {
+        Some(number) => format!("{said} ({number})"),
+        None => said,
+    }
+}
+
+/// A program's text, a line each in a pane that scrolls, as the kit's `text_lines` shows it; the line `shown` (counted
+/// from 1) marked as selected, and scrolled to, a few lines down the pane, where `scroll` (decision 0068 of the CAM work).
+fn program_lines(ui: &mut egui::Ui, id: &str, text: &str, shown: Option<usize>, scroll: bool) {
+    let t = solidcraft_theme::Tokens::get();
+    let lines: Vec<&str> = text.lines().collect();
+    let font = egui::FontId::monospace(t.font_small);
+    let height = ui.fonts_mut(|f| f.row_height(&font));
+    let mut area = egui::ScrollArea::vertical().id_salt(id).max_height(t.control_height * 15.0);
+    if scroll && let Some(line) = shown {
+        area = area.vertical_scroll_offset(line.saturating_sub(4) as f32 * (height + ui.spacing().item_spacing.y));
+    }
+    let response = area.show_rows(ui, height, lines.len(), |ui, rows| {
+        for (k, line) in lines.iter().enumerate().skip(rows.start).take(rows.len()) {
+            let mut words = egui::RichText::new(*line).font(font.clone()).color(t.form_ink);
+            if shown == Some(k + 1) {
+                words = words.color(t.selected_ink).background_color(t.selected_bg);
+            }
+            let label = ui_kit::BackingTooltipExt::backing_on_hover_text(ui.add(egui::Label::new(words).truncate()), *line);
+            if shown == Some(k + 1) {
+                solidcraft_ui_registry::publish_target(&format!("dialog:lines:{id}:shown"), label.rect);
+            }
+        }
+    });
+    solidcraft_ui_registry::publish_rect(&format!("dialog:lines:{id}"), response.inner_rect);
 }
 
 /// What there is to say of a program, a line each: first what to check before it is run, as
