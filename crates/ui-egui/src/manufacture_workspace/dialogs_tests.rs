@@ -6992,6 +6992,8 @@ fn the_browser_selects_operations_and_draws_the_others_toolpaths_faint() {
     };
     let check = |h: &Harness, want: &[&str]| {
         assert_eq!(selected(h), want);
+        // Only Manufacture's: nothing of the design is selected by it.
+        assert!(h.app.session.selection.is_empty(), "{:?}", h.app.session.selection);
         // Every piece is drawn, bright or faint.
         assert_eq!(scene::counts(&h.app).2, all, "{want:?}");
         let lit: usize = ["op-1", "op-2", "op-3"].iter().zip(&pieces).filter(|(id, _)| want.is_empty() || want.contains(id)).map(|(_, n)| n).sum();
