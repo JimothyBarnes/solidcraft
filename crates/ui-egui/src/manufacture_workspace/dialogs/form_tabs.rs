@@ -204,8 +204,13 @@ pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], fac
                 ui.data_mut(|d| d.insert_temp(key, !hidden));
             }
         }
+        // Each its name, then its value: two words a screen reader says apart.
         for (name, value) in facts {
-            ui.label(egui::RichText::new(format!("{name} {value}")).size(t.font_label).color(t.form_dim));
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space_4;
+                ui.label(egui::RichText::new(*name).size(t.font_label).color(t.form_dim));
+                ui.label(egui::RichText::new(*value).size(t.font_label).color(t.form_ink));
+            });
         }
     });
     if !hidden {
