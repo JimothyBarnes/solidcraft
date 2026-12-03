@@ -2311,6 +2311,9 @@ pub struct OperationView {
     /// Its toolpath as straight pieces in the setup's WCS (how each moves, its two ends), or why
     /// it has none.
     pub pieces: std::result::Result<Vec<(Drawn, solidcraft_kernel::api::Vec3, solidcraft_kernel::api::Vec3)>, String>,
+    /// What to check before it is run: what Post says of it, and its form's note of a tool that shares
+    /// its number (decision 0066 of the CAM work: the browser marks it).
+    pub warnings: Vec<Warning>,
 }
 
 /// One setup as a view draws it: where it sits on the model, and its operations' toolpaths.
@@ -2338,17 +2341,18 @@ pub fn manufacture_view(s: &Session, setup: Option<&str>) -> std::result::Result
     let mut at = None;
     let mut operations = Vec::new();
     for op in setup.operations.iter().filter(|o| !o.suppressed) {
-        let pieces = match work(s, CMD, &d, setup, op, at, &mut placed) {
+        let (pieces, warnings) = match work(s, CMD, &d, setup, op, at, &mut placed) {
             Ok(worked) => {
                 at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
-                worked.toolpath.drawn(VIEW_ARC_TOLERANCE).map_err(|e| e.to_string())
+                let sharing = sharing_note(&d, op.tool).map(|text| Warning { about: About::Tool, text });
+                (worked.toolpath.drawn(VIEW_ARC_TOLERANCE).map_err(|e| e.to_string()), worked.warnings.into_iter().chain(sharing).collect())
             }
             Err(e) => {
                 at = None;
-                Err(said(e))
+                (Err(said(e)), Vec::new())
             }
         };
-        operations.push(OperationView { id: op.id.clone(), name: op.name.clone(), pieces });
+        operations.push(OperationView { id: op.id.clone(), name: op.name.clone(), pieces, warnings });
     }
     Ok(Some(SetupView { id: setup.id.clone(), placement, operations }))
 }

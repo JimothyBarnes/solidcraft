@@ -17,7 +17,7 @@
 //! body's edge colour for its holder.
 use std::hash::{Hash, Hasher};
 
-use solidcraft_engine::cmd::{Drawn, Placement, SetupView, Simulated, ToolAt, ToolShape, manufacture_view};
+use solidcraft_engine::cmd::{Drawn, Placement, SetupView, Simulated, ToolAt, ToolShape, Warning, manufacture_view};
 use solidcraft_theme::Tokens;
 
 use super::dialogs::Shown;
@@ -92,6 +92,14 @@ pub(crate) fn operation_trouble(app: &SolveApp, id: &str) -> Option<String> {
     with_view(app, |view| match view {
         Ok(Some(view)) => view.operations.iter().find(|o| o.id == id).and_then(|o| o.pieces.as_ref().err().cloned()),
         _ => None,
+    })
+}
+
+/// What to check of an operation of the active setup, as Post says it of it: for the browser to mark.
+pub(crate) fn operation_warnings(app: &SolveApp, id: &str) -> Vec<Warning> {
+    with_view(app, |view| match view {
+        Ok(Some(view)) => view.operations.iter().find(|o| o.id == id).map(|o| o.warnings.clone()).unwrap_or_default(),
+        _ => Vec::new(),
     })
 }
 

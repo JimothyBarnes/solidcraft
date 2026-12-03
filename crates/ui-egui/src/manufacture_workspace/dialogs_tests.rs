@@ -6893,3 +6893,71 @@ fn the_browser_and_the_simulation_say_what_the_engine_says_as_the_forms_do() {
         assert_eq!(beside_its_name(why, "op-1", "A"), short);
     }
 }
+
+#[test]
+fn the_browser_marks_what_to_check_and_what_has_no_toolpath() {
+    // Decision 0066 of the CAM work. Three drills in the block: one 5 mm deep, one past the drill's 40 mm of
+    // flutes, and one at a hole picked that is not on the model.
+    use crate::ui_kit::Status;
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let cycle = json!({"type": "drill", "dwell": 0});
+    for drill in [
+        json!({"holes": [[0, 0]], "depth": 5, "depth_to": "tip", "cycle": cycle, "rpm": 1000, "feed": 100}),
+        json!({"holes": [[0, 0]], "depth": 50.8, "depth_to": "tip", "cycle": cycle, "rpm": 1000, "feed": 100}),
+        json!({"picked": [[1, 2, 3]], "depth": 5, "depth_to": "tip", "cycle": cycle}),
+    ] {
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    }
+    h.frames(3);
+    // What the engine says of each, as Post does: nothing of the first, the flutes of the second.
+    let view = solidcraft_engine::cmd::manufacture_view(&h.app.session, None).unwrap().unwrap();
+    let warned: Vec<Vec<String>> = view.operations.iter().map(|op| op.warnings.iter().map(|w| w.text.clone()).collect()).collect();
+    assert!(warned[0].is_empty() && warned[1].iter().any(|w| w.contains("past tool 1's 40 mm of flutes")), "{warned:?}");
+    // The marks drawn, each by its row.
+    let marks = || {
+        let mut marks: Vec<String> = solidcraft_ui_registry::handles("status:").into_iter().map(|(name, _)| name).collect();
+        marks.sort();
+        marks.dedup();
+        marks
+    };
+    assert_eq!(marks(), ["status:error:Drill 3 (T1)", "status:error:Setup 1 (G54)", "status:warning:Drill 2 (T1)"]);
+    // On hover, each says what the form says: the warning in the form's units, why there is no toolpath, and the
+    // setup which of its operations those are.
+    let flutes = "of flutes: chips can pack, and a shank wider than the hole hits the part. Use a longer tool, or check it in the simulation.";
+    let mm = format!("The holes go 52.6026 mm deep, past tool 1's 40 mm {flutes}");
+    let both = format!("The holes go 52.6026 mm (2.071 in) deep, past tool 1's 40 mm (1.5748 in) {flutes}");
+    let gone = "The hole picked at X 1.000 mm Y 2.000 mm Z 3.000 mm is not there now: no hole the setup can drill has its wall or bottom there; pick it again.";
+    let said = |h: &Harness, id: &str, name: &str| super::browser::operation_mark(&h.app, id, name).map(|(status, tip)| (status, tip.plain()));
+    assert_eq!(said(&h, "op-1", "Drill 1"), None);
+    assert_eq!(said(&h, "op-2", "Drill 2"), Some((Status::Warning, mm.clone())));
+    assert_eq!(said(&h, "op-3", "Drill 3"), Some((Status::Error, gone.to_string())));
+    h.app.preferences.manufacture_units = "in".into();
+    h.frames(3);
+    assert_eq!(said(&h, "op-2", "Drill 2"), Some((Status::Warning, both)));
+    h.app.preferences.manufacture_units = "design".into();
+    let of_setup = |h: &Harness| {
+        let marks: Vec<_> = ["op-1", "op-2", "op-3"]
+            .into_iter()
+            .zip(["Drill 1", "Drill 2", "Drill 3"])
+            .map(|(id, name)| (name, super::browser::operation_mark(&h.app, id, name)))
+            .collect();
+        let named: Vec<_> = marks.iter().map(|(name, mark)| (*name, mark.as_ref())).collect();
+        super::browser::setup_mark(&named).map(|(status, tip)| (status, tip.plain()))
+    };
+    assert_eq!(of_setup(&h), Some((Status::Error, "No toolpath: Drill 3\nTo check: Drill 2".to_string())));
+    // Out of the program, an operation is not marked; the setup's mark is then its other operations'.
+    h.app.run("cam.op.edit", json!({"id": "op-3", "suppressed": true})).unwrap();
+    h.frames(3);
+    assert_eq!(marks(), ["status:warning:Drill 2 (T1)", "status:warning:Setup 1 (G54)"]);
+    // Another setup made active: its operations are worked out and this one's are not, so nothing is marked.
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    h.app.manufacture_workspace.active_setup = Some("setup-2".into());
+    h.frames(3);
+    assert_eq!(marks(), Vec::<String>::new());
+    h.app.manufacture_workspace.active_setup = Some("setup-1".into());
+    h.frames(3);
+    assert_eq!(marks(), ["status:warning:Drill 2 (T1)", "status:warning:Setup 1 (G54)"]);
+}

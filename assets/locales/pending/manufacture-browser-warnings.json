@@ -1,0 +1,26 @@
+{
+  "en": {
+    "manufacture.browser_no_toolpath": "No toolpath: {operations}",
+    "manufacture.browser_to_check": "To check: {operations}"
+  },
+  "ar": {
+    "manufacture.browser_no_toolpath": "بلا مسار أداة: {operations}",
+    "manufacture.browser_to_check": "للتحقق: {operations}"
+  },
+  "he": {
+    "manufacture.browser_no_toolpath": "אין מסלול כלי: {operations}",
+    "manufacture.browser_to_check": "לבדיקה: {operations}"
+  },
+  "ja": {
+    "manufacture.browser_no_toolpath": "ツールパスなし: {operations}",
+    "manufacture.browser_to_check": "要確認: {operations}"
+  },
+  "vi": {
+    "manufacture.browser_no_toolpath": "Không có đường chạy dao: {operations}",
+    "manufacture.browser_to_check": "Cần kiểm tra: {operations}"
+  },
+  "zh": {
+    "manufacture.browser_no_toolpath": "无刀具路径：{operations}",
+    "manufacture.browser_to_check": "待检查：{operations}"
+  }
+}
