@@ -268,7 +268,8 @@ pub use cam_bodies::{SetupBody, manufacture_bodies, manufacture_bodies_note};
 pub use cam_drill::{MANUFACTURE_BREAKTHROUGH, manufacture_hole_depth};
 pub use cam_library::manufacture_library;
 pub use cam_origin::{
-    OriginKind, SelectedOrigin, manufacture_click_origin, manufacture_origin_note, manufacture_select_origin, manufacture_selected_origin,
+    OriginKind, SelectedOrigin, manufacture_click_origin, manufacture_face_z, manufacture_origin_note, manufacture_select_origin,
+    manufacture_selected_origin,
 };
 pub use cam_posts::{CamPostEntry, CamPostLibrary, CamPostProperty, MAX_POST_PROPERTY_TEXT, manufacture_post_folder, manufacture_post_library};
 pub use cam_tools::manufacture_number_note;

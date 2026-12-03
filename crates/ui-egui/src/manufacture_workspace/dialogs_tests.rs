@@ -5858,6 +5858,38 @@ fn new_setup_turns_the_work_offset_over_and_a_quarter_turn() {
     assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "model"}));
 }
 
+/// Select Z face stands the part on the face clicked (decision 0064). Worked out by hand for the block
+/// 60 x 40 x 20 with 1 mm of stock on its sides and top: its front face (the model's Y 0) gives Z the
+/// model's -Y with X kept, so Y is the model's +Z; the stock's top centre is 1 mm out from that face, at
+/// the middle of its width and height: the model's (30, -1, 10).
+#[test]
+fn new_setup_stands_the_part_on_the_face_clicked() {
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    (setup_form(&mut h).side, setup_form(&mut h).top) = (1.0, 1.0);
+    h.frames(2);
+    press(&mut h, tr("manufacture.orientation_select"));
+    assert!(setup_form(&mut h).selecting_z && h.widget(tr("manufacture.orientation_selecting")).is_some());
+    click_model(&mut h, [30.0, 0.0, 10.0]);
+    let form = setup_form(&mut h);
+    assert_eq!((form.turn, form.selecting_z), (Turn { z: [0.0, -1.0, 0.0], x: [1.0, 0.0, 0.0] }, false), "{:?}", form.not_taken);
+    let words = solidcraft_ui_text::format("manufacture.orientation_turned", &[("z", "−Y"), ("x", "+X")]);
+    assert!(h.widget(&words).is_some(), "{words}");
+    h.frames(3);
+    let origin = setup_form(&mut h).placed.get().map(|(_, p)| [p.origin.x, p.origin.y, p.origin.z].map(|v| (v * 1e6).round() / 1e6));
+    assert_eq!(origin, Some([30.0, -1.0, 10.0]));
+    // Escape while it waits keeps the orientation as it was.
+    press(&mut h, tr("manufacture.orientation_select"));
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert_eq!((setup_form(&mut h).turn.z, setup_form(&mut h).selecting_z), ([0.0, -1.0, 0.0], false));
+    press(&mut h, "Create");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "explicit", "z": [0.0, -1.0, 0.0], "x": [1.0, 0.0, 0.0]}));
+}
+
 #[test]
 fn new_setup_puts_the_setup_on_a_machine_and_its_tools_run_to_its_top_speed() {
     let mut h = harness();

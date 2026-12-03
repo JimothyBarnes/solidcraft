@@ -103,6 +103,21 @@ pub(crate) fn clicked_origin(app: &mut SolveApp, ctx: &egui::Context) -> Option<
     picked
 }
 
+/// For New Setup's Select Z face (decision 0064 of the CAM work): starts a picking that takes faces,
+/// and takes the face clicked since the last frame, if one was.
+pub(crate) fn clicked_face(app: &mut SolveApp, ctx: &egui::Context) -> Option<Sel> {
+    if taking(app).is_some_and(|accept| accept != crate::selection::FACES) {
+        stop(app);
+    }
+    if on_model(app, ctx) {
+        start_taking(app, "manufacture.setup_orientation", crate::selection::FACES);
+    }
+    let shown = shown(app)?;
+    let picked = shown.iter().rev().find(|sel| matches!(sel, Sel::Face { .. })).cloned();
+    shown.clear();
+    picked
+}
+
 /// For a form that takes edges picked on the model (a contour's chains, decision 0038 of the CAM
 /// work): starts a picking that takes edges (in place of one that took faces), and takes the
 /// point of the edge clicked since the last frame, if one was. Nothing is left lit: the form says

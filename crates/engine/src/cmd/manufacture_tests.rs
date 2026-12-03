@@ -1695,6 +1695,35 @@ fn boxed(s: &mut Session, corner: [f64; 3], size: [f64; 3], operation: &str) {
     );
 }
 
+/// A face clicked for the work offset's Z (decision 0064): each flat face of a block with a round boss
+/// on top gives its outward normal, exactly along one of the model's axes; the boss's round side is
+/// refused, and so is a click on anything but a face.
+#[test]
+fn a_flat_face_clicked_gives_the_work_offset_its_z_and_a_round_one_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 10, "height": 10, "base": [30, 20, 20], "operation": "join", "targets": ["Block"]}));
+    let faces = s.world_state().unwrap().bodies[0].body.record().faces.len();
+    let (mut normals, mut round) = (std::collections::BTreeSet::new(), 0);
+    for index in 0..faces {
+        let picked = crate::Sel::Face { body: "Block".into(), index, point: solidcraft_kernel::api::Vec3::default() };
+        match crate::cmd::manufacture_face_z(&s, &picked) {
+            Ok(z) => {
+                assert!(z.iter().filter(|v| v.abs() > 1e-12).count() == 1, "face {index}: {z:?}");
+                normals.insert(z.map(|v| v.round() as i32));
+            }
+            Err(why) => {
+                assert!(why.contains("not flat"), "face {index}: {why}");
+                round += 1;
+            }
+        }
+    }
+    let six: std::collections::BTreeSet<[i32; 3]> = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].into_iter().collect();
+    assert_eq!((normals, round), (six, 1));
+    let body = crate::Sel::Body { name: "Block".into() };
+    assert!(crate::cmd::manufacture_face_z(&s, &body).unwrap_err().contains("click a flat face"));
+}
+
 /// A part turned over for its second side (decision 0064): a pocket 30 x 20, 6 deep, in the plate's
 /// underside (the model's X 10 to 40, Y 10 to 30) is found from above in its setup turned over (Z the
 /// model's -Z, X kept, so Y its -Y), cut and posted. Worked out by hand: the origin over the stock's middle

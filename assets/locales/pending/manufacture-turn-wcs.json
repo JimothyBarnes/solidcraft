@@ -1,10 +1,13 @@
 {
   "en": {
-    "manufacture.help_setup_orientation": "How the part sits on the machine. Flip Z turns it over, for its second side; Rotate 90° turns it a quarter turn about Z. The stock and the work origin go with it.",
+    "manufacture.help_setup_orientation": "How the part sits on the machine. Flip Z turns it over, for its second side; Rotate 90° turns it a quarter turn about Z; Select Z face stands it on the face you click. The stock and the work origin go with it.",
+    "manufacture.orientation_at_an_angle": "That face is at an angle to the model's axes: for now a work offset is turned square to them (a face of the part's box, Flip Z, Rotate 90°).",
     "manufacture.orientation_flip": "Flip Z",
     "manufacture.orientation_model": "The model's own axes",
     "manufacture.orientation_reset": "Reset",
     "manufacture.orientation_rotate": "Rotate 90°",
+    "manufacture.orientation_select": "Select Z face",
+    "manufacture.orientation_selecting": "Click a flat face of the part: Z comes straight out of it. Escape keeps the orientation as it was.",
     "manufacture.orientation_turned": "Z along the model's {z}, X along its {x}",
     "manufacture.setup_orientation": "Orientation"
   }
