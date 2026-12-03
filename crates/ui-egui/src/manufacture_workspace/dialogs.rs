@@ -452,9 +452,14 @@ fn speed_and_feed(
 
 /// `warning` as a form says it: in the app's own words where there are some for it.
 fn worded(ui: &egui::Ui, warning: &Warning) -> String {
+    worded_in(&ui.data(|d| d.get_temp::<String>(units_memory())).unwrap_or_default(), warning)
+}
+
+/// [`worded`] where no form is open (the browser's marks): in `units`.
+pub(super) fn worded_in(units: &str, warning: &Warning) -> String {
     match warning.about {
         About::Holding => tr("manufacture.contour_loose").to_string(),
-        _ => in_units(ui, &warning.text),
+        _ => in_units_of(units, &warning.text),
     }
 }
 

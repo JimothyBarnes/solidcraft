@@ -3,7 +3,9 @@
 //! command. A row's menu has Edit (its form, also a double click) and Delete (its command); an
 //! operation's has a copy, out of the program and back in, and earlier and later in its setup's
 //! order as well. The eyes of the active setup and its operations, whose toolpaths are the ones
-//! drawn, show and hide those: only the picture, not what is simulated or posted.
+//! drawn, show and hide those: only the picture, not what is simulated or posted. The active
+//! setup's operations, and the setup, are marked at their rows' ends where there is something to
+//! check or no toolpath, the words on hover (decision 0066 of the CAM work).
 use egui::Id;
 use serde_json::{Value, json};
 use solidcraft_theme::Tokens;
@@ -11,7 +13,7 @@ use solidcraft_theme::Tokens;
 use super::dialogs::Target;
 use crate::SolveApp;
 use crate::ui_kit::{
-    Item, Row, Text,
+    Item, Row, Status, StatusTip, Text,
     browser::{Event, Node, NodeMenu, RowOut, Rows},
 };
 
@@ -45,6 +47,35 @@ pub(super) fn operation_menu(id: &str, suppressed: bool, place: usize, count: us
         Item::action(MOVE_DOWN, "Move down", "reorder").with(json!({"id": id, "to": place + 1})).on(place + 1 < count),
         Item::action("cam.op.delete", "Delete", "delete").with(json!({"id": id})),
     ]
+}
+
+/// An operation's mark at its row's end: the error's where its toolpath can't be worked out, the
+/// warning's where it has something to check (what Post says of it), and the words on hover.
+pub(super) fn operation_mark(app: &SolveApp, id: &str, name: &str) -> Option<(Status, StatusTip)> {
+    let units = super::units(app);
+    if let Some(why) = super::scene::operation_trouble(app, id) {
+        let why = super::dialogs::in_units_of(&units, super::dialogs::beside_its_name(&why, id, name));
+        return Some((Status::Error, StatusTip { error: Some(why), ..StatusTip::default() }));
+    }
+    let said: Vec<String> = super::scene::operation_warnings(app, id).iter().map(|warning| super::dialogs::worded_in(&units, warning)).collect();
+    (!said.is_empty()).then(|| (Status::Warning, StatusTip { warning: Some(said.join("\n")), ..StatusTip::default() }))
+}
+
+/// A setup's mark: the worse of its operations' (each by its name), and on hover which have no
+/// toolpath and which have something to check.
+pub(super) fn setup_mark(marks: &[(&str, Option<&(Status, StatusTip)>)]) -> Option<(Status, StatusTip)> {
+    let names = |status: Status| {
+        let names: Vec<&str> = marks.iter().filter(|(_, mark)| mark.is_some_and(|(s, _)| *s == status)).map(|(name, _)| *name).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let said = |key: &str, names: String| solidcraft_ui_text::format(key, &[("operations", &names)]);
+    let tip = StatusTip {
+        error: names(Status::Error).map(|names| said("manufacture.browser_no_toolpath", names)),
+        warning: names(Status::Warning).map(|names| said("manufacture.browser_to_check", names)),
+        ..StatusTip::default()
+    };
+    let worst = marks.iter().filter_map(|(_, mark)| mark.map(|(status, _)| *status)).max()?;
+    Some((worst, tip))
 }
 
 /// What a click on the row's eye, or a drag over it, sets it to.
@@ -107,7 +138,13 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         // and sets them all; one out of the program has none.
         let drawn: Vec<&str> = setup.operations.iter().filter(|op| is_active && !op.suppressed).map(|op| op.id.as_str()).collect();
         let eye = (!drawn.is_empty()).then(|| drawn.iter().any(|id| super::toolpath_visible(app, id)));
-        let item = Row { icon: "cam_setup", label: &label, name: true, radio: Some(is_active), eye, ..Row::default() };
+        // Only the active setup's operations are worked out, so only they are marked: those in the program.
+        let marks: Vec<_> =
+            setup.operations.iter().map(|op| if drawn.contains(&op.id.as_str()) { operation_mark(app, &op.id, &op.name) } else { None }).collect();
+        let named: Vec<_> = setup.operations.iter().zip(&marks).map(|(op, mark)| (op.name.as_str(), mark.as_ref())).collect();
+        let (status, tip) = setup_mark(&named).unzip();
+        let item =
+            Row { icon: "cam_setup", label: &label, name: true, radio: Some(is_active), eye, status, status_tip: tip.as_ref(), ..Row::default() };
         let entries = || menu("cam.setup.delete", json!({"id": setup.id}));
         let (open, events) = branch(app, rows, &key, item, true, NodeMenu::Items(&entries));
         if events.iter().any(|event| matches!(event, Event::Activate(_))) {
@@ -122,7 +159,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
             crate::ui_kit::text(rows.ui(), &why, Text::Note("manufacture_setup_trouble"));
         }
         if open {
-            for (place, op) in setup.operations.iter().enumerate() {
+            for ((place, op), mark) in setup.operations.iter().enumerate().zip(&marks) {
                 let key = format!("manufacture:browser:op:{}", op.id);
                 // Its tool's number, and its name where that is not enough to say which it is.
                 let tool = data.tool(op.tool).ok();
@@ -131,8 +168,18 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                 let entries = || operation_menu(&op.id, op.suppressed, place, setup.operations.len(), &duplicate);
                 // An operation left out of the program is listed faintly.
                 let eye = drawn.contains(&op.id.as_str()).then(|| super::toolpath_visible(app, &op.id));
-                let item =
-                    Row { depth: 1, icon: operation_icon(&op.operation), label: &label, name: true, dim: op.suppressed, eye, ..Row::default() };
+                let (status, tip) = (mark.as_ref().map(|(status, _)| *status), mark.as_ref().map(|(_, tip)| tip));
+                let item = Row {
+                    depth: 1,
+                    icon: operation_icon(&op.operation),
+                    label: &label,
+                    name: true,
+                    dim: op.suppressed,
+                    eye,
+                    status,
+                    status_tip: tip,
+                    ..Row::default()
+                };
                 let out = row(rows, &key, item, NodeMenu::Items(&entries));
                 if let Some(visible) = eye_set(&out.events) {
                     eyes.push((op.id.clone(), visible));
