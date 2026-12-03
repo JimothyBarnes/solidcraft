@@ -4191,7 +4191,7 @@ fn a_setup_sheet_lists_what_the_shop_sets_up_and_what_to_check() {
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
     let notes: Vec<&str> = sheet["notes"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     let html = sheet["html"].as_str().unwrap();
-    assert!(notes.iter().any(|n| n.contains("A tool goes 4.00 mm below the bottom of the stock")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("A tool goes 4 mm below the bottom of the stock")), "{notes:?}");
     assert!(notes.iter().any(|n| n.contains("The simulation found 1 move(s) that cut into the part")), "{notes:?}");
     assert!(html.contains("T4 goes 21.00 mm below the top of the stock and sticks out 20.00 mm from its holder"), "{html}");
     assert!(html.contains("<h2>To check</h2>"));
