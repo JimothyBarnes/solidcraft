@@ -705,17 +705,20 @@ impl ContourForm {
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
                         let tool = self.tool;
+                        form_tabs::group(ui, "manufacture.group_tool");
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_contour_tool", &mut self.tool, &tool_labels)
                         });
                         new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
                         self.picked_tool |= self.tool != tool;
+                        form_tabs::group(ui, "manufacture.group_speed_feed");
                         let flutes = Some(super::flutes(&self.tools, self.tool));
                         let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
                         self.typed_rpm |= rpm;
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup: the row is a choice only for a new one.
                         match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => {
@@ -777,6 +780,7 @@ impl ContourForm {
                         // Tabs hold a part cut round its outside in one pass: there are none inside, and
                         // none with passes, which cut away the stock a tab would hold on to.
                         if tabbed {
+                            form_tabs::group(ui, "manufacture.group_holding");
                             helped(ui, "manufacture.help_contour_tabs", |ui| {
                                 ui_kit::row(ui, tr("manufacture.contour_tabs"), |ui| ui_kit::whole_number_field(ui, &mut self.tabs, 0..=1000, ""))
                             });
@@ -803,6 +807,7 @@ impl ContourForm {
                         }
                     }
                     Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
                         if self.heights.replaces_bottom() {
                             said(ui, tr("manufacture.contour_bottom_replaced"));
                         } else {
@@ -814,16 +819,19 @@ impl ContourForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
-                        helped(ui, "manufacture.help_direction", |ui| {
-                            let label = tr("manufacture.contour_direction");
-                            ui_kit::choice_row(ui, label, "manufacture_contour_direction", &mut self.direction, &directions)
-                        });
+                        form_tabs::group(ui, "manufacture.group_stepdown");
                         self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
                             ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
                         })
                         .changed();
+                        form_tabs::group(ui, "manufacture.group_stock_to_leave");
                         helped(ui, "manufacture.help_contour_leave", |ui| {
                             ui_kit::row(ui, tr("manufacture.contour_leave"), |ui| ui_kit::length_field(ui, &mut self.leave, units, decimals))
+                        });
+                        form_tabs::group(ui, "manufacture.group_cutting");
+                        helped(ui, "manufacture.help_direction", |ui| {
+                            let label = tr("manufacture.contour_direction");
+                            ui_kit::choice_row(ui, label, "manufacture_contour_direction", &mut self.direction, &directions)
                         });
                         // Passes sideways, from the outside in to the wall: the outside's.
                         if !inside {
@@ -841,6 +849,7 @@ impl ContourForm {
                         }
                     }
                     Tab::Linking => {
+                        form_tabs::group(ui, "manufacture.group_lead");
                         self.typed_lead |= helped(ui, "manufacture.help_contour_lead", |ui| {
                             ui_kit::row(ui, tr("manufacture.contour_lead"), |ui| ui_kit::length_field(ui, &mut self.lead, units, decimals))
                         })
@@ -852,19 +861,18 @@ impl ContourForm {
                         let what = super::in_units(ui, what);
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, &what);
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
+                    let facts: Vec<(&str, &str)> =
+                        [(tr("manufacture.contour_levels"), levels.as_deref()), (tr("manufacture.face_time"), time.as_deref())]
+                            .into_iter()
+                            .filter_map(|(name, value)| value.map(|value| (name, value)))
+                            .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);
-                    }
-                    if let Some(levels) = &levels {
-                        ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_contour_preview_note"));
