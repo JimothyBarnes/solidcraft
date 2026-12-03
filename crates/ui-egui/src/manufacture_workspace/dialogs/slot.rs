@@ -471,6 +471,7 @@ impl SlotForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_stepdown");
                         self.typed_stepdown |= helped(ui, "manufacture.help_stepdown", |ui| {
                             ui_kit::row(ui, tr("manufacture.face_stepdown"), |ui| ui_kit::length_field(ui, &mut self.stepdown, units, decimals))
                         })

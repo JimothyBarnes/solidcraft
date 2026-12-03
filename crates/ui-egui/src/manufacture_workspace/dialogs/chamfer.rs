@@ -657,10 +657,12 @@ impl ChamferForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_cutting");
                         helped(ui, "manufacture.help_direction", |ui| {
                             let label = tr("manufacture.contour_direction");
                             ui_kit::choice_row(ui, label, "manufacture_chamfer_direction", &mut self.direction, &directions)
                         });
+                        form_tabs::group(ui, "manufacture.group_chamfer");
                         self.typed_width |= helped(ui, "manufacture.help_chamfer_width", |ui| {
                             ui_kit::row(ui, tr("manufacture.chamfer_width"), |ui| ui_kit::length_field(ui, &mut self.width, units, decimals))
                         })

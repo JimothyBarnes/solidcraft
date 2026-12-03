@@ -331,6 +331,7 @@ impl BoreForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_cutting");
                         helped(ui, "manufacture.help_direction", |ui| {
                             let label = tr("manufacture.contour_direction");
                             ui_kit::choice_row(ui, label, "manufacture_bore_direction", &mut self.direction, &directions)

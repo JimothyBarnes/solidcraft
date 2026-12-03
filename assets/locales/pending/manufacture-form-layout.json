@@ -1,6 +1,8 @@
 {
   "en": {
+    "manufacture.group_chamfer": "Chamfer size",
     "manufacture.group_cutting": "Cutting",
+    "manufacture.group_cycle": "Cycle",
     "manufacture.group_heights": "Heights",
     "manufacture.group_holding": "Holding the part",
     "manufacture.group_lead": "Lead in and out",

@@ -436,6 +436,7 @@ impl ThreadForm {
                         self.heights.rows(ui, units, decimals);
                     }
                     Tab::Passes => {
+                        form_tabs::group(ui, "manufacture.group_cutting");
                         helped(ui, "manufacture.help_thread_passes", |ui| {
                             ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=20, ""))
                         });

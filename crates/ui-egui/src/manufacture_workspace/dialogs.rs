@@ -2854,6 +2854,7 @@ impl DrillForm {
                     }
                     Tab::Passes => {
                         let cycle = self.cycle;
+                        form_tabs::group(ui, "manufacture.group_cycle");
                         helped(ui, "manufacture.help_drill_cycle", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.drill_cycle"), "manufacture_drill_cycle", &mut self.cycle, &cycles)
                         });
