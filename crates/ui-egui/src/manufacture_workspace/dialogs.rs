@@ -1295,6 +1295,8 @@ pub(crate) struct SetupForm {
     own: Option<OwnOrigin>,
     /// Whether the form waits for the origin to be clicked on the model or on a sketch.
     pub selecting: bool,
+    /// How the work offset is turned from the model's axes (decision 0064 of the CAM work).
+    pub turn: Turn,
     /// Why what was clicked last can't be the origin.
     not_taken: Option<String>,
     /// 0 for G54 up to 5 for G59.
@@ -1315,6 +1317,82 @@ pub(crate) struct SetupForm {
     /// The setup being changed, when the form changes one.
     editing: Option<Edited>,
     pub error: Option<String>,
+}
+
+/// How a setup's work offset is turned from the model's axes (decision 0064 of the CAM work): its Z
+/// and X, each along one of the model's six axis directions, in model coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Turn {
+    pub z: [f64; 3],
+    pub x: [f64; 3],
+}
+
+impl Default for Turn {
+    fn default() -> Turn {
+        Turn { z: [0.0, 0.0, 1.0], x: [1.0, 0.0, 0.0] }
+    }
+}
+
+impl Turn {
+    /// Turned over, for a part's second side: Z the other way, X kept (so Y the other way too).
+    pub fn flipped(self) -> Turn {
+        // (0 stays 0, not -0.)
+        Turn { z: self.z.map(|v| if v == 0.0 { 0.0 } else { -v }), ..self }
+    }
+
+    /// A quarter turn about Z, anticlockwise seen from above: X goes where Y was.
+    pub fn rotated(self) -> Turn {
+        let [zx, zy, zz] = self.z;
+        let [xx, xy, xz] = self.x;
+        Turn { x: [zy * xz - zz * xy, zz * xx - zx * xz, zx * xy - zy * xx], ..self }
+    }
+
+    pub fn is_model(&self) -> bool {
+        *self == Turn::default()
+    }
+
+    /// As a setup keeps it.
+    fn params(&self) -> Value {
+        if self.is_model() { json!({"kind": "model"}) } else { json!({"kind": "explicit", "z": self.z, "x": self.x}) }
+    }
+
+    /// A setup's orientation as the form can show it: the model's, or turned square to it.
+    fn kept(orientation: &Value) -> Option<Turn> {
+        match orientation["kind"].as_str()? {
+            "model" => Some(Turn::default()),
+            "explicit" => {
+                let axis = |v: &Value| -> Option<[f64; 3]> {
+                    let v: [f64; 3] = serde_json::from_value(v.clone()).ok()?;
+                    axis_name(v).map(|_| v)
+                };
+                Some(Turn { z: axis(&orientation["z"])?, x: axis(&orientation["x"])? })
+            }
+            _ => None,
+        }
+    }
+
+    /// In words: the model's axes, or which of the model's its Z and X run along.
+    fn words(&self) -> String {
+        match (self.is_model(), axis_name(self.z), axis_name(self.x)) {
+            (true, ..) => tr("manufacture.orientation_model").to_string(),
+            (false, Some(z), Some(x)) => solidcraft_ui_text::format("manufacture.orientation_turned", &[("z", z), ("x", x)]),
+            _ => String::new(),
+        }
+    }
+}
+
+/// The name of the model's axis direction `v` is along ("+X", "−Z"), or `None` for one at an angle.
+fn axis_name(v: [f64; 3]) -> Option<&'static str> {
+    const NAMES: [([f64; 3], &str); 6] = [
+        ([1.0, 0.0, 0.0], "+X"),
+        ([-1.0, 0.0, 0.0], "−X"),
+        ([0.0, 1.0, 0.0], "+Y"),
+        ([0.0, -1.0, 0.0], "−Y"),
+        ([0.0, 0.0, 1.0], "+Z"),
+        ([0.0, 0.0, -1.0], "−Z"),
+    ];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    NAMES.iter().find(|(axis, _)| len > 0.0 && (0..3).all(|k| (v[k] / len - axis[k]).abs() <= 1e-9)).map(|(_, name)| *name)
 }
 
 /// A setup's work origin that is none of the stock's points.
@@ -1379,6 +1457,7 @@ impl SetupForm {
             origin: 0,
             own: None,
             selecting: false,
+            turn: Turn::default(),
             not_taken: None,
             work_offset: 0,
             usual_name: format!("Setup {}", data.setups.len() + 1),
@@ -1413,8 +1492,9 @@ impl SetupForm {
             (None, true) => ORIGINS.iter().position(|o| json!({"x": o.1[0], "y": o.1[1], "z": o.1[2]}) == *anchor),
             (None, false) => None,
         };
-        let shown = base["stock"]["kind"] == "relative_box" && even && base["wcs"]["orientation"]["kind"] == "model";
-        let Some(origin) = origin.filter(|_| shown) else { return Err(other()) };
+        let turn = Turn::kept(&base["wcs"]["orientation"]);
+        let shown = base["stock"]["kind"] == "relative_box" && even;
+        let (Some(origin), Some(turn)) = (origin.filter(|_| shown), turn) else { return Err(other()) };
         let mut form = SetupForm {
             name: setup.name.clone(),
             side,
@@ -1426,6 +1506,7 @@ impl SetupForm {
             origin,
             own,
             selecting: false,
+            turn,
             not_taken: None,
             work_offset: usize::from(setup.work_offset.clamp(1, 6)) - 1,
             usual_name: setup.name.clone(),
@@ -1486,7 +1567,7 @@ impl SetupForm {
             "stock": {"kind": "relative_box", "offsets": {
                 "x_min": self.side, "x_max": self.side, "y_min": self.side, "y_max": self.side, "z_min": self.bottom, "z_max": self.top
             }},
-            "wcs": {"origin": origin, "orientation": {"kind": "model"}},
+            "wcs": {"origin": origin, "orientation": self.turn.params()},
             "work_offset": self.work_offset.min(5) + 1,
             "safe_heights": {"clearance": self.clearance, "retract": self.retract},
         });
@@ -1643,6 +1724,18 @@ impl SetupForm {
                 if let Some(note) = &origin_note {
                     ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
                 }
+                helped(ui, "manufacture.help_setup_orientation", |ui| ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words()));
+                ui.horizontal_wrapped(|ui| {
+                    if ui_kit::text_button(ui, tr("manufacture.orientation_flip"), true).clicked() {
+                        self.turn = self.turn.flipped();
+                    }
+                    if ui_kit::text_button(ui, tr("manufacture.orientation_rotate"), true).clicked() {
+                        self.turn = self.turn.rotated();
+                    }
+                    if ui_kit::text_button(ui, tr("manufacture.orientation_reset"), !self.turn.is_model()).clicked() {
+                        self.turn = Turn::default();
+                    }
+                });
                 helped(ui, "manufacture.help_setup_work_offset", |ui| {
                     let label = tr("manufacture.setup_work_offset");
                     ui_kit::choice_row(ui, label, "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS)

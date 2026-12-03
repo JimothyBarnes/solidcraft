@@ -176,14 +176,14 @@ fn a_setup_measures_its_stock_and_wcs_on_the_models_exact_box() {
     let post = run(&mut s, "cam.setup.measure", json!({"id": "setup-1"}));
     assert_eq!(post["bodies"], json!(["Post"]));
     assert!(near(&post["model_box"]["min"], [100.0, 0.0, 0.0]), "{post}");
-    // A body the design no longer has, a missing setup and a turned WCS are refused by name.
+    // A body the design no longer has, a missing setup and a WCS turned at an angle to the model are refused by name.
     run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "model_bodies": ["Gone"]}));
     assert!(refused(&mut s, "cam.setup.measure", json!({"id": "setup-1"})).contains("'Gone' is not in the design"));
     assert!(refused(&mut s, "cam.setup.measure", json!({"id": "setup-9"})).contains("no setup 'setup-9'"));
     run(
         &mut s,
         "cam.setup.edit",
-        json!({"id": "setup-1", "model_bodies": [], "wcs": {"origin": {"kind": "stock_box", "anchor": {"x": "center", "y": "center", "z": "max"}}, "orientation": {"kind": "explicit", "z": [0, 1, 0], "x": [1, 0, 0]}}}),
+        json!({"id": "setup-1", "model_bodies": [], "wcs": {"origin": {"kind": "stock_box", "anchor": {"x": "center", "y": "center", "z": "max"}}, "orientation": {"kind": "explicit", "z": [0, 1, 1], "x": [1, 0, 0]}}}),
     );
     assert!(refused(&mut s, "cam.setup.measure", json!({"id": "setup-1"})).contains("not supported yet"));
 }
@@ -1693,6 +1693,44 @@ fn boxed(s: &mut Session, corner: [f64; 3], size: [f64; 3], operation: &str) {
         "solid.box",
         json!({"length": size[0], "width": size[1], "height": size[2], "corner": corner, "operation": operation, "targets": ["Plate"]}),
     );
+}
+
+/// A part turned over for its second side (decision 0064): a pocket 30 x 20, 6 deep, in the plate's
+/// underside (the model's X 10 to 40, Y 10 to 30) is found from above in its setup turned over (Z the
+/// model's -Z, X kept, so Y its -Y), cut and posted. Worked out by hand: the origin over the stock's middle
+/// is the model's (50, 40); along the turned axes the pocket's middle is X -25, Y +20 (the model's Y 20 is
+/// 20 short of 40, along -Y), its walls X -40 to -10, Y 10 to 30, and its floor 6 under the part's top
+/// (the plate's bottom, 1 mm under the stock's top): Z -7.
+#[test]
+fn a_pocket_on_the_underside_is_found_and_cut_from_a_setup_turned_over() {
+    let mut s = plate();
+    boxed(&mut s, [10.0, 10.0, 0.0], [30.0, 20.0, 6.0], "cut");
+    let over = json!({"origin": {"kind": "stock_box", "anchor": {"x": "center", "y": "center", "z": "max"}}, "orientation": {"kind": "explicit", "z": [0, 0, -1], "x": [1, 0, 0]}});
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "wcs": over}));
+    let found = run(&mut s, "cam.setup.pockets", json!({"id": "setup-1"}));
+    assert_eq!(found["pockets"].as_array().map(Vec::len), Some(1), "{found:#}");
+    let pocket = &found["pockets"][0];
+    assert_eq!(
+        (pocket["floor"].as_f64(), pocket["depth"].as_f64(), pocket["size"].clone()),
+        (Some(-7.0), Some(6.0), json!([30.0, 20.0])),
+        "{pocket:#}"
+    );
+    let at = pocket["at"].clone();
+    let (x, y) = (at[0].as_f64().unwrap(), at[1].as_f64().unwrap());
+    assert!((-40.0..=-10.0).contains(&x) && (10.0..=30.0).contains(&y), "{at}");
+    // The 10 mm tool's centre keeps 5 from the walls: X -35 to -15, Y 15 to 25 (Y -25 to -15 had the turn been missed).
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [at]}}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let (min, max) = (|k: usize| t["min"][k].as_f64().unwrap(), |k: usize| t["max"][k].as_f64().unwrap());
+    assert!(min(0) >= -35.0 - 1e-9 && max(0) <= -15.0 + 1e-9 && min(1) >= 15.0 - 1e-9 && max(1) <= 25.0 + 1e-9, "{t}");
+    assert_eq!((min(2), max(2)), (-7.0, 25.0), "{t}");
+    // The program says so, read back: down to Z -7 in the setup's own coordinates.
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"}));
+    let text = posted["text"].as_str().unwrap();
+    assert!(text.contains("Z-7.") && text.contains("G54"), "{text}");
+    // The simulation, in the same coordinates, finds the pocket's floor cut to size and nothing cut into the part.
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    assert_eq!(sim["gouge_count"].as_u64(), Some(0), "{sim}");
 }
 
 #[test]
