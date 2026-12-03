@@ -305,7 +305,7 @@ impl EngraveForm {
                             ui_kit::row(ui, tr("manufacture.engrave_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
                         })
                         .changed();
-                        self.heights.rows(ui, units, decimals);
+                        self.heights.rows(ui, units, decimals, self.worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).as_ref());
                     }
                     Tab::Passes | Tab::Linking => {}
                 });

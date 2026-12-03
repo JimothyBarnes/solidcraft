@@ -566,7 +566,7 @@ impl PocketForm {
                     }
                     Tab::Heights => {
                         form_tabs::group(ui, "manufacture.group_heights");
-                        self.heights.rows(ui, units, decimals);
+                        self.heights.rows(ui, units, decimals, self.worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).as_ref());
                     }
                     Tab::Passes => {
                         form_tabs::group(ui, "manufacture.group_stepdown");

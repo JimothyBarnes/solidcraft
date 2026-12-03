@@ -12,6 +12,12 @@
     "manufacture.group_stock_to_leave": "Stock to leave",
     "manufacture.group_tool": "Tool",
     "manufacture.group_what_to_cut": "What to cut",
+    "manufacture.height_comes_to": "Z {z}",
+    "manufacture.height_highest_cut": "highest cut Z {z}",
+    "manufacture.height_lowest_cut": "lowest cut Z {z}",
+    "manufacture.side_clearance": "Clearance Z {z}",
+    "manufacture.side_lowest_cut": "Lowest cut Z {z}",
+    "manufacture.side_retract": "Retract Z {z}",
     "manufacture.strip_hide": "hide",
     "manufacture.strip_show": "show",
     "manufacture.strip_to_check": "{count} to check"

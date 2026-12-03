@@ -4,7 +4,9 @@
 //! operation's own are used, as before.
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
+use solidcraft_engine::cmd::{Drawn, OperationPreview};
 use solidcraft_engine::doc::display_units::format_length;
+use solidcraft_theme::Tokens;
 use solidcraft_ui_text::tr;
 
 use super::form_tabs::helped;
@@ -177,8 +179,13 @@ impl HeightsForm {
     }
 
     /// The rows of a form's tab for them: where each height the operation takes is measured from,
-    /// its offset, and for a point, the point and a button to pick it.
-    pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
+    /// its offset, and for a point, the point and a button to pick it. With the operation's preview
+    /// (`seen`), a side view of them over the stock and the part, and beside each offset what it
+    /// comes to (decision 0063 of the CAM work).
+    pub(crate) fn rows(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8, seen: Option<&Seen>) {
+        if let Some(seen) = seen {
+            side_view(ui, seen, units, decimals);
+        }
         // Set in, as the kit's nested rows are: which height each is of is seen at a glance.
         let offset = format!("  {}", tr("manufacture.height_offset"));
         for (k, ((key, label), help)) in HEIGHTS.iter().zip(HEIGHTS_HELP).enumerate() {
@@ -188,8 +195,16 @@ impl HeightsForm {
             let names = labels(froms(k));
             let Some(row) = self.rows.get_mut(k) else { continue };
             helped(ui, help, |ui| ui_kit::choice_row(ui, tr(*label), &format!("manufacture_height_{key}"), &mut row.from, &names));
+            let comes_to =
+                seen.and_then(|seen| seen.of_height(k)).map(|(key, z)| solidcraft_ui_text::format(key, &[("z", &format_length(z, units, decimals))]));
             helped(ui, "manufacture.help_height_offset", |ui| {
-                ui_kit::row(ui, &offset, |ui| ui_kit::length_field(ui, &mut row.offset, units, decimals))
+                ui_kit::row(ui, &offset, |ui| {
+                    let field = ui_kit::length_field(ui, &mut row.offset, units, decimals);
+                    if let Some(comes_to) = &comes_to {
+                        ui.label(egui::RichText::new(comes_to).size(Tokens::get().font_label).color(Tokens::get().form_dim));
+                    }
+                    field
+                })
             });
             if word(froms(k), row.from) != "point" {
                 continue;
@@ -210,6 +225,98 @@ impl HeightsForm {
             }
         }
     }
+}
+
+/// What an operation's preview shows of its heights (decision 0063 of the CAM work), Z in the setup's
+/// WCS: its clearance and retract, the highest and the lowest it cuts at, and the stock's and the
+/// part's top and bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Seen {
+    pub clearance: f64,
+    pub retract: f64,
+    /// The highest Z of its cuts along (not its plunges, which start at the retract height), and the
+    /// lowest of its cuts and plunges; `None` where it has none.
+    pub highest_cut: Option<f64>,
+    pub lowest_cut: Option<f64>,
+    pub stock: (f64, f64),
+    pub part: (f64, f64),
+}
+
+impl Seen {
+    pub(crate) fn of(preview: &OperationPreview) -> Seen {
+        let zs = |cuts: fn(&Drawn) -> bool| -> Vec<f64> {
+            preview.pieces.iter().filter(|(drawn, ..)| cuts(drawn)).flat_map(|(_, a, b)| [a.z, b.z]).collect()
+        };
+        let highest_cut = zs(|d| matches!(d, Drawn::Cut)).into_iter().reduce(f64::max);
+        let lowest_cut = zs(|d| !matches!(d, Drawn::Rapid)).into_iter().reduce(f64::min);
+        let p = &preview.placement;
+        Seen {
+            clearance: preview.travel[0],
+            retract: preview.travel[1],
+            highest_cut,
+            lowest_cut,
+            stock: (p.stock.max.z, p.stock.min.z),
+            part: (p.model.max.z, p.model.min.z),
+        }
+    }
+
+    /// What height `k` of [`HEIGHTS`] comes to: its message, and the Z.
+    fn of_height(&self, k: usize) -> Option<(&'static str, f64)> {
+        match HEIGHTS.get(k)?.0 {
+            "clearance" => Some(("manufacture.height_comes_to", self.clearance)),
+            "retract" => Some(("manufacture.height_comes_to", self.retract)),
+            "top" => self.highest_cut.map(|z| ("manufacture.height_highest_cut", z)),
+            "bottom" => self.lowest_cut.map(|z| ("manufacture.height_lowest_cut", z)),
+            _ => None,
+        }
+    }
+}
+
+/// The heights seen from the side, to scale up and down: the stock, the part in it, the clearance
+/// (dashed) and retract lines, and the band the tool cuts in, in the warning colour where it goes
+/// below the stock. Each line's Z is written at its right.
+fn side_view(ui: &mut egui::Ui, seen: &Seen, units: &str, decimals: u8) {
+    let t = Tokens::get();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), t.control_height * 4.5), egui::Sense::hover());
+    solidcraft_ui_registry::publish_target("dialog:heights_side_view", rect);
+    let painter = ui.painter_at(rect);
+    let mut said: Vec<String> = Vec::new();
+    let mut zs = vec![seen.clearance, seen.retract, seen.stock.0, seen.stock.1, seen.part.0, seen.part.1];
+    zs.extend(seen.highest_cut.into_iter().chain(seen.lowest_cut));
+    let (hi, lo) = zs.iter().fold((f64::MIN, f64::MAX), |(hi, lo), z| (hi.max(*z), lo.min(*z)));
+    let span = (hi - lo).max(1e-6);
+    let pad = t.space_8;
+    let y = |z: f64| rect.top() + pad + ((hi - z) / span) as f32 * (rect.height() - 2.0 * pad);
+    let (left, right) = (rect.left() + t.space_24, rect.left() + rect.width() * 0.58);
+    let stock = egui::Rect::from_x_y_ranges(left..=right, y(seen.stock.0)..=y(seen.stock.1));
+    painter.rect_filled(stock, 0.0, t.form_dim.gamma_multiply(0.25));
+    let part = egui::Rect::from_x_y_ranges((left + t.space_16)..=(right - t.space_16), y(seen.part.0)..=y(seen.part.1));
+    painter.rect_filled(part, 0.0, t.form_dim.gamma_multiply(0.6));
+    let label_x = right + t.space_12;
+    let font = egui::FontId::proportional(t.font_small);
+    let line = |z: f64, dashed: bool, colour: egui::Color32, key: &str| {
+        let at = y(z);
+        if dashed {
+            painter.extend(egui::Shape::dashed_line(&[egui::pos2(rect.left(), at), egui::pos2(right, at)], egui::Stroke::new(1.2, colour), 6.0, 4.0));
+        } else {
+            painter.line_segment([egui::pos2(rect.left(), at), egui::pos2(right, at)], egui::Stroke::new(1.2, colour));
+        }
+        let text = solidcraft_ui_text::format(key, &[("z", &format_length(z, units, decimals))]);
+        painter.text(egui::pos2(label_x, at), egui::Align2::LEFT_CENTER, &text, font.clone(), colour);
+        text
+    };
+    said.push(line(seen.clearance, true, t.form_primary, "manufacture.side_clearance"));
+    said.push(line(seen.retract, false, t.form_primary, "manufacture.side_retract"));
+    if let (Some(top), Some(bottom)) = (seen.highest_cut.or(seen.lowest_cut), seen.lowest_cut) {
+        let below = bottom < seen.stock.1 - 1e-9;
+        let colour = if below { t.warning } else { t.form_ink };
+        let band = egui::Rect::from_x_y_ranges((rect.left() + t.space_4)..=(rect.left() + t.space_12), y(top)..=y(bottom));
+        painter.rect_filled(band, 0.0, colour);
+        said.push(line(bottom, false, colour, "manufacture.side_lowest_cut"));
+    }
+    // What it draws, in words, for a screen reader: its lines' names and heights.
+    let said = said.join(", ");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &said));
 }
 
 #[cfg(test)]

@@ -2378,6 +2378,9 @@ pub struct OperationPreview {
     pub notes: Vec<String>,
     /// What to check before it is run (not in `notes`).
     pub warnings: Vec<Warning>,
+    /// Its own clearance and retract heights, Z in the setup's WCS: the setup's, or those its heights
+    /// give (decision 0063 of the CAM work: the form shows what each height comes to).
+    pub travel: [f64; 2],
 }
 
 /// What `command` (`cam.op.face`, `cam.op.drill`, `cam.op.contour`, `cam.op.pocket` or `cam.op.chamfer`) would make from `params`,
@@ -2400,8 +2403,17 @@ pub fn manufacture_preview(s: &Session, command: &str, params: &Value) -> std::r
     let number = |key: &str| worked.numbers.get(key).and_then(Value::as_f64).unwrap_or(0.0);
     let sharing = sharing_note(&d, tool).map(|text| Warning { about: About::Tool, text });
     let bodies = super::cam_bodies::note(s, setup).map(|text| Warning { about: About::Setup, text });
+    let travel = match &op.heights {
+        Some(heights) => {
+            let point = |height: &Option<HeightRef>| height.as_ref().and_then(|h| point_height(&placement, h));
+            let placed = heights.placed(&placement, (point(&heights.clearance), point(&heights.retract))).map_err(|e| e.to_string())?;
+            [placed.clearance_z, placed.retract_z]
+        }
+        None => [placement.clearance_z, placement.retract_z],
+    };
     Ok(OperationPreview {
         placement,
+        travel,
         pieces: worked.toolpath.drawn(VIEW_ARC_TOLERANCE).map_err(|e| e.to_string())?,
         rpm: number("rpm"),
         feed: number("feed"),
