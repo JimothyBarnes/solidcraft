@@ -97,8 +97,9 @@ pub(crate) enum Shown<'a> {
     /// An operation not made yet: its toolpath, with the active setup.
     Operation(&'a OperationPreview),
     /// A simulation: the stock as the setup's operations leave it, or as far as they have come
-    /// with the tool where it is then, in place of the stock box.
-    Stock(&'a Simulated, Option<&'a ToolAt>),
+    /// with the tool where it is then, in place of the stock box; and the place of the finding
+    /// clicked, in the setup's WCS (decision 0068 of the CAM work).
+    Stock(&'a Simulated, Option<&'a ToolAt>, Option<solidcraft_kernel::api::Vec3>),
 }
 
 impl Dialog {
@@ -179,7 +180,17 @@ impl Dialog {
             Dialog::Slot(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Engrave(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
-            Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| (key, Shown::Stock(&shown.0, shown.1.as_ref()))),
+            Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
+                let mark = form.mark();
+                // The scene is built again when the mark moves, as when the stock does.
+                let marked = mark.map_or(0, |at| {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    [at.x, at.y, at.z].map(f64::to_bits).hash(&mut h);
+                    h.finish()
+                });
+                (key ^ marked, Shown::Stock(&shown.0, shown.1.as_ref(), mark))
+            }),
             _ => None,
         }
     }

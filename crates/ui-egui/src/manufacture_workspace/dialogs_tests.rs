@@ -7036,3 +7036,57 @@ fn the_browser_selects_operations_and_draws_the_others_toolpaths_faint() {
     h.frames(3);
     assert_eq!(selected(&h), Vec::<&str>::new());
 }
+
+#[test]
+fn simulate_lists_what_the_program_finds_and_a_click_shows_it() {
+    // Decision 0068 of the CAM work. Drills into the block where it has no holes: each hole a gouge, one move each. Three
+    // drills of a hole each, at X 10, 20 and 30, Y 10; then one of twelve holes, for more gouges than are listed.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let drill =
+        |holes: Value| json!({"holes": holes, "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    for x in [10, 20, 30] {
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill(json!([[x, 10]]))})).unwrap();
+    }
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    let form = simulate_form(&mut h);
+    let found: Vec<_> = form.findings.iter().map(|f| (f.kind, f.operation)).collect();
+    let gouge = simulate::Kind::Gouge;
+    assert_eq!(found, [(gouge, 0), (gouge, 1), (gouge, 2)]);
+    // Each a row: its operation and move, how deep and where.
+    let second = form.findings[1].clone();
+    assert!((second.at.x - 20.0).abs() < 1.0 && (second.at.y - 10.0).abs() < 1.0, "{second:?}");
+    for i in 0..3 {
+        assert!(crate::scenario::rect_of(&format!("dialog:sim_finding:{i}")).is_some(), "row {i}");
+    }
+    // A click on the second shows the end of its move: the tool in Drill 2, back up over its hole; Drill 2 selected in the
+    // browser, so its toolpath is the bright one; and its place marked.
+    h.step(&json!({"click": {"handle": "dialog:sim_finding:1"}})).unwrap();
+    h.frames(3);
+    let form = simulate_form(&mut h);
+    let tool = form.tool().cloned().unwrap_or_else(|| panic!("the tool is shown, at {:?}", form.along));
+    assert_eq!(tool.operation, 1);
+    assert!((tool.at.x - 20.0).abs() < 1e-6 && (tool.at.y - 10.0).abs() < 1e-6, "{:?}", tool.at);
+    assert_eq!((form.picked, form.mark()), (Some(1), Some(second.at)));
+    assert!(crate::manufacture_workspace::operation_selected(&h.app, "op-2") && !crate::manufacture_workspace::operation_selected(&h.app, "op-1"));
+    // The slider moved: the mark goes.
+    let form = simulate_form(&mut h);
+    form.along = Some(0.0);
+    form.picked = None;
+    h.frames(2);
+    assert_eq!(simulate_form(&mut h).mark(), None);
+    press(&mut h, "Close");
+    // Twelve holes more, on the block whether its origin is at its middle or at a corner: fifteen gouges, ten listed and
+    // the rest counted.
+    let holes: Vec<[f64; 2]> = (0..12).map(|i| [10.0 + 1.5 * f64::from(i), 5.0]).collect();
+    h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill(json!(holes))})).unwrap();
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    assert_eq!(simulate_form(&mut h).findings.len(), 15);
+    assert!(crate::scenario::rect_of("dialog:sim_finding:9").is_some() && crate::scenario::rect_of("dialog:sim_finding:10").is_none());
+    assert!(h.widget("and 5 more").is_some());
+    press(&mut h, "Close");
+}

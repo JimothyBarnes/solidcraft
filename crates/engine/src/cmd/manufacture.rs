@@ -2575,6 +2575,18 @@ impl Playback {
         found.unwrap_or_else(|why| vec![format!("The simulation could not be run: {}", said(why))])
     }
 
+    /// How far along the setup's toolpaths the end of move `move_index` of operation `operation` is,
+    /// mm, as [`Playback::at`] takes it: a finding's place in the program (decision 0068 of the CAM
+    /// work). Its moves numbered as a simulation's findings number them (a hole is one move). `None`
+    /// where there is no such move, or the operation is left out.
+    pub fn along_to(&self, operation: usize, move_index: usize) -> Option<f64> {
+        let before: f64 = self.operations.iter().take(operation).map(|op| op.length).sum();
+        let (toolpath, _, _) = self.operations.get(operation)?.ready.as_ref().ok()?;
+        let moves = toolpath.moves.get(..=move_index)?.to_vec();
+        let made = Toolpath { start: toolpath.start, moves }.length().ok()?;
+        Some(before + made)
+    }
+
     /// The stock after the first `along` mm of the setup's toolpaths (all of them at
     /// [`Playback::length`] or past it; none below 0), with what was found while cutting that
     /// far, and where the tool is then: nowhere once every toolpath is done. An operation the

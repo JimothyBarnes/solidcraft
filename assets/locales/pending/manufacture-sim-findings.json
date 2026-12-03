@@ -1,0 +1,44 @@
+{
+  "en": {
+    "manufacture.sim_findings": "What the whole program finds. Click one to show the stock and the tool at the end of that move.",
+    "manufacture.sim_finding_gouge": "{operation}, move {move}: into the part {depth} at {at}",
+    "manufacture.sim_finding_rapid": "{operation}, move {move}: a rapid {depth} into material at {at}",
+    "manufacture.sim_finding_body": "{operation}, move {move}: the {part} {depth} into material at {at}",
+    "manufacture.sim_findings_more": "and {count} more"
+  },
+  "ar": {
+    "manufacture.sim_findings": "ما يجده البرنامج كله. انقر أحدها لعرض الخام والأداة عند نهاية تلك الحركة.",
+    "manufacture.sim_finding_gouge": "{operation}، الحركة {move}: داخل القطعة {depth} عند {at}",
+    "manufacture.sim_finding_rapid": "{operation}، الحركة {move}: حركة سريعة {depth} داخل المادة عند {at}",
+    "manufacture.sim_finding_body": "{operation}، الحركة {move}: {part} {depth} داخل المادة عند {at}",
+    "manufacture.sim_findings_more": "و{count} أخرى"
+  },
+  "he": {
+    "manufacture.sim_findings": "מה שהתוכנית כולה מוצאת. לחצו על אחד כדי להציג את חומר הגלם ואת הכלי בסוף אותה תנועה.",
+    "manufacture.sim_finding_gouge": "{operation}, תנועה {move}: לתוך החלק {depth} ב-{at}",
+    "manufacture.sim_finding_rapid": "{operation}, תנועה {move}: תנועה מהירה {depth} לתוך החומר ב-{at}",
+    "manufacture.sim_finding_body": "{operation}, תנועה {move}: {part} {depth} לתוך החומר ב-{at}",
+    "manufacture.sim_findings_more": "ועוד {count}"
+  },
+  "ja": {
+    "manufacture.sim_findings": "プログラム全体で見つかったもの。クリックすると、その移動の終わりでの素材と工具を表示します。",
+    "manufacture.sim_finding_gouge": "{operation}、移動 {move}: 部品に {depth} 食い込み（{at}）",
+    "manufacture.sim_finding_rapid": "{operation}、移動 {move}: 早送りが素材に {depth} 入る（{at}）",
+    "manufacture.sim_finding_body": "{operation}、移動 {move}: {part}が素材に {depth} 入る（{at}）",
+    "manufacture.sim_findings_more": "ほか {count} 件"
+  },
+  "vi": {
+    "manufacture.sim_findings": "Những gì cả chương trình phát hiện. Nhấp vào một mục để xem phôi và dao ở cuối lần di chuyển đó.",
+    "manufacture.sim_finding_gouge": "{operation}, lần di chuyển {move}: ăn vào chi tiết {depth} tại {at}",
+    "manufacture.sim_finding_rapid": "{operation}, lần di chuyển {move}: chạy nhanh {depth} vào vật liệu tại {at}",
+    "manufacture.sim_finding_body": "{operation}, lần di chuyển {move}: {part} {depth} vào vật liệu tại {at}",
+    "manufacture.sim_findings_more": "và {count} mục khác"
+  },
+  "zh": {
+    "manufacture.sim_findings": "整个程序发现的问题。点击其中一项，显示该移动结束时的毛坯和刀具。",
+    "manufacture.sim_finding_gouge": "{operation}，第 {move} 步：切入零件 {depth}，位置 {at}",
+    "manufacture.sim_finding_rapid": "{operation}，第 {move} 步：快速移动进入材料 {depth}，位置 {at}",
+    "manufacture.sim_finding_body": "{operation}，第 {move} 步：{part}进入材料 {depth}，位置 {at}",
+    "manufacture.sim_findings_more": "另有 {count} 项"
+  }
+}

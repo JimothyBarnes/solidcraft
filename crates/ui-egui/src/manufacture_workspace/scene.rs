@@ -36,6 +36,8 @@ const MAX_STOCK_TRIANGLES: usize = 400_000;
 const STOCK_LIFT: f64 = 0.02;
 /// How far from the part's height the stock still counts as cut to size, mm.
 const TO_SIZE: f64 = 0.02;
+/// How big the mark of a finding clicked in Simulate is, pixels across.
+const MARK_SIZE: f32 = 12.0;
 /// How much fainter a toolpath is drawn while another is selected: its colours' alpha divided by this.
 const FAINT: u8 = 4;
 /// How many flat sides the tool is drawn with round its axis.
@@ -119,10 +121,20 @@ pub(crate) fn draw(app: &SolveApp, sc: &mut GpuScene) {
     }
     // A simulation shows the stock as it is left, in place of the box it started as.
     let simulated = match form {
-        Some(Shown::Stock(simulated, tool)) => {
+        Some(Shown::Stock(simulated, tool, mark)) => {
             stock_left(sc, simulated);
             if let Some(tool) = tool {
                 tool_there(sc, &simulated.placement, tool);
+            }
+            // The finding clicked: a mark at its place, seen through the stock and the part too. A
+            // line from the place to itself, which the line shader caps into a square the same size
+            // at every zoom.
+            if let Some(at) = mark {
+                let t = Tokens::get();
+                let (p, colour) = (&simulated.placement, sc.color(c4(t.interference)));
+                let at = on_model(p, at.x, at.y, at.z);
+                sc.line(at, at, colour, MARK_SIZE, false);
+                sc.hidden_line(at, at, colour, MARK_SIZE);
             }
             Some(simulated)
         }
@@ -391,7 +403,7 @@ fn toolpath(
 #[cfg(test)]
 pub(crate) fn tool_triangles(app: &SolveApp) -> (usize, usize) {
     let mut sc = GpuScene::default();
-    if let Some(Shown::Stock(simulated, Some(tool))) = form(app).map(|(_, shown)| shown) {
+    if let Some(Shown::Stock(simulated, Some(tool), _)) = form(app).map(|(_, shown)| shown) {
         tool_there(&mut sc, &simulated.placement, tool);
     }
     (sc.tris.len() / crate::gpu::TRI_SIZE / 3, sc.guide_trans.len() / crate::gpu::TRI_SIZE / 3)

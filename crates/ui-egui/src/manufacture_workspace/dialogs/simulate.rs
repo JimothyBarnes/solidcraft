@@ -2,10 +2,13 @@
 //! its stock on a grid of heights, what was found, and the stock as it is left drawn on the model
 //! (`super::super::scene`): all the way, or as far along the program as its slider is, with the
 //! tool where it is then; and played through. It runs no command and changes nothing:
-//! `cam.simulate` gives a script the same numbers.
+//! `cam.simulate` gives a script the same numbers. What the whole program finds is listed a row
+//! each: a click shows it, the stock and the tool as they are at the end of that move, its
+//! operation selected in the browser and the place marked on the model (decision 0068).
 use serde_json::json;
-use solidcraft_engine::cmd::{Playback, Simulated, ToolAt, manufacture_bodies_note, manufacture_playback};
+use solidcraft_engine::cmd::{BodyPart, Playback, Simulated, ToolAt, manufacture_bodies_note, manufacture_playback};
 use solidcraft_engine::doc::display_units::format_length;
+use solidcraft_kernel::api::Vec3;
 use solidcraft_ui_text::tr;
 
 use super::{SetupChoice, Worked, imperial, minutes_seconds, refusal, setups};
@@ -16,6 +19,55 @@ use crate::ui_kit;
 const PLAY_SECONDS: f64 = 20.0;
 /// The longest one frame plays for, seconds: after a frame that took longer the tool does not jump.
 const LONGEST_FRAME: f64 = 0.1;
+/// How many findings of each kind are listed a row each.
+const LISTED: usize = 10;
+
+/// What a finding is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    /// A cut into the part.
+    Gouge,
+    /// A rapid through material.
+    Rapid,
+    /// The tool's shank or holder in material.
+    Body(BodyPart),
+}
+
+/// One thing the whole program finds, a row of the window.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Finding {
+    pub kind: Kind,
+    /// Which of the setup's operations (those in the program, in their order), and which of its moves.
+    pub operation: usize,
+    pub move_index: usize,
+    /// Where, in the setup's WCS, and how deep, mm.
+    pub at: Vec3,
+    pub depth: f64,
+}
+
+/// What a simulation found, gouges first, then rapids, then the tool's body; each in the program's order.
+pub(crate) fn findings_of(simulated: &Simulated) -> Vec<Finding> {
+    let stock = &simulated.stock;
+    let mut gouges: Vec<Finding> = stock
+        .gouges
+        .iter()
+        .map(|g| Finding { kind: Kind::Gouge, operation: g.operation, move_index: g.move_index, at: g.at, depth: g.depth })
+        .collect();
+    let mut rapids: Vec<Finding> = stock
+        .rapid_hits
+        .iter()
+        .map(|h| Finding { kind: Kind::Rapid, operation: h.operation, move_index: h.move_index, at: h.at, depth: h.depth })
+        .collect();
+    let mut bodies: Vec<Finding> = stock
+        .body_hits
+        .iter()
+        .map(|h| Finding { kind: Kind::Body(h.part), operation: h.operation, move_index: h.move_index, at: h.at, depth: h.depth })
+        .collect();
+    for list in [&mut gouges, &mut rapids, &mut bodies] {
+        list.sort_by_key(|f| (f.operation, f.move_index));
+    }
+    gouges.into_iter().chain(rapids).chain(bodies).collect()
+}
 
 /// Simulate: a setup's stock as its operations leave it, or as far as they have come.
 pub(crate) struct SimForm {
@@ -35,6 +87,12 @@ pub(crate) struct SimForm {
     bodies_note: Worked<Option<String>>,
     /// The setup of the list the viewport was last told to draw.
     drawn_setup: Option<usize>,
+    /// What the whole program finds, a row each, and how many of each kind it found in all (gouges,
+    /// rapids, the tool's body): kept from when the stock was last shown all the way.
+    pub(crate) findings: Vec<Finding>,
+    counts: [usize; 3],
+    /// The finding last clicked, while it is shown: its place is marked on the model.
+    pub(crate) picked: Option<usize>,
 }
 
 /// A volume held in mm³ as a person reads it: cubic centimetres, or cubic inches in an inch design.
@@ -55,7 +113,26 @@ impl SimForm {
             worked: Worked::new(),
             bodies_note: Worked::new(),
             drawn_setup: None,
+            findings: Vec::new(),
+            counts: [0; 3],
+            picked: None,
         }
+    }
+
+    /// Where the finding clicked is, in the setup's WCS, while it is shown.
+    pub(crate) fn mark(&self) -> Option<Vec3> {
+        self.picked.and_then(|i| self.findings.get(i)).map(|f| f.at)
+    }
+
+    /// Shows the finding `i`: the stock and the tool as they are at the end of its move. Its
+    /// operation's id, for the browser to select.
+    pub(crate) fn go_to(&mut self, i: usize) -> Option<String> {
+        let finding = self.findings.get(i)?;
+        let playback = self.prepared.get().map(|(_, playback)| playback)?;
+        let along = playback.along_to(finding.operation, finding.move_index)?;
+        let id = playback.operations.get(finding.operation)?.id.clone();
+        (self.along, self.playing, self.picked) = ((along < playback.length).then_some(along), false, Some(i));
+        Some(id)
     }
 
     /// The simulation as far as it is shown, none while it could not be run.
@@ -100,6 +177,20 @@ impl SimForm {
             Ok(playback) => playback.at(along.unwrap_or(f64::INFINITY)).map(Box::new),
             Err(why) => Err(why.clone()),
         });
+        // All the way: what the whole program finds.
+        if self.along.is_none() {
+            match self.worked.get() {
+                Some((_, shown)) => {
+                    let stock = &shown.0.stock;
+                    let found = findings_of(&shown.0);
+                    if found != self.findings {
+                        (self.findings, self.picked) = (found, None);
+                    }
+                    self.counts = [stock.gouge_count, stock.rapid_hit_count, stock.body_hit_count];
+                }
+                None => (self.findings, self.counts, self.picked) = (Vec::new(), [0; 3], None),
+            }
+        }
     }
 
     /// One frame of playing: on by the frame's share of [`PLAY_SECONDS`], and all the way and
@@ -135,7 +226,7 @@ impl SimForm {
             None if shown.0.operations.iter().any(|operation| operation.skipped.is_some()) => tr("manufacture.sim_tool_done_but").to_string(),
             None => tr("manufacture.sim_tool_done").to_string(),
         });
-        let (mut shown_to, mut play) = (self.along.unwrap_or(length), None);
+        let (mut shown_to, mut play, mut go) = (self.along.unwrap_or(length), None, None);
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         // The setup picked is the one the viewport draws.
         if self.drawn_setup != Some(self.setup)
@@ -256,17 +347,77 @@ impl SimForm {
                     let said = solidcraft_ui_text::format("manufacture.sim_below", &[("depth", &format_length(stock.below_stock, units, decimals))]);
                     ui_kit::status_line(ui, &said, ui_kit::StatusTone::Warning);
                 }
+                // What the whole program finds, a row each: a click shows it.
+                if !self.findings.is_empty() {
+                    ui_kit::text(ui, tr("manufacture.sim_findings"), ui_kit::Text::Note("manufacture_sim_findings"));
+                }
+                let length = |mm: f64| format_length(mm, units, decimals);
+                for (rank, count) in self.counts.iter().enumerate() {
+                    let of_kind = || self.findings.iter().enumerate().filter(move |(_, f)| kind_rank(f.kind) == rank);
+                    for (i, finding) in of_kind().take(LISTED) {
+                        let operation = name_of(finding.operation);
+                        let at = format!("X {} Y {} Z {}", length(finding.at.x), length(finding.at.y), length(finding.at.z));
+                        let (step, depth) = ((finding.move_index + 1).to_string(), length(finding.depth));
+                        let mut args = vec![("operation", operation), ("move", step.as_str()), ("depth", depth.as_str()), ("at", at.as_str())];
+                        let key = match finding.kind {
+                            Kind::Gouge => "manufacture.sim_finding_gouge",
+                            Kind::Rapid => "manufacture.sim_finding_rapid",
+                            Kind::Body(part) => {
+                                args.push((
+                                    "part",
+                                    tr(match part {
+                                        BodyPart::Shank => "manufacture.sim_part_shank",
+                                        BodyPart::Holder => "manufacture.sim_part_holder",
+                                    }),
+                                ));
+                                "manufacture.sim_finding_body"
+                            }
+                        };
+                        let said = solidcraft_ui_text::format(key, &args);
+                        let tone = if self.picked == Some(i) { ui_kit::StatusTone::Warning } else { ui_kit::StatusTone::Error };
+                        let row = ui_kit::status_line(ui, &said, tone).interact(egui::Sense::click());
+                        row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
+                        if row.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        solidcraft_ui_registry::publish_target(&format!("dialog:sim_finding:{i}"), row.rect);
+                        if row.clicked() {
+                            go = Some(i);
+                        }
+                    }
+                    let more = count.saturating_sub(of_kind().take(LISTED).count());
+                    if more > 0 {
+                        let said = solidcraft_ui_text::format("manufacture.sim_findings_more", &[("count", &more.to_string())]);
+                        ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
+                    }
+                }
                 ui_kit::text(ui, tr("manufacture.sim_legend"), ui_kit::Text::Note("manufacture_sim_legend"));
                 ui_kit::status_line(ui, tr("manufacture.sim_note"), ui_kit::StatusTone::Warning);
             });
         // The slider moved: shown there (all the way at its end), and not playing.
         if !shown_to.is_nan() && length > 0.0 {
             self.along = (shown_to < length).then_some(shown_to.max(0.0));
+            self.picked = None;
         }
         if let Some(on) = play {
             self.play(on);
+            self.picked = None;
+            ctx.request_repaint();
+        }
+        // A finding clicked: shown, and its operation selected in the browser (its toolpath the bright one).
+        if let Some(id) = go.and_then(|i| self.go_to(i)) {
+            crate::manufacture_workspace::select_operations(app, [id]);
             ctx.request_repaint();
         }
         (action == ui_kit::Action::None && !closed).then_some(self)
+    }
+}
+
+/// The order a finding's kind is listed in: gouges, rapids, the tool's body.
+fn kind_rank(kind: Kind) -> usize {
+    match kind {
+        Kind::Gouge => 0,
+        Kind::Rapid => 1,
+        Kind::Body(_) => 2,
     }
 }
