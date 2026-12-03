@@ -2839,6 +2839,12 @@ pub fn findings_of(done: &Simulated) -> Vec<Finding> {
 }
 
 /// A part of a tool that does not cut, in a word.
+/// A length with all its digits, as a note says it: tidied to four decimals where it is shown, and its inches worked out
+/// from all of them first, so they are what Simulate shows for it (one rounding).
+fn whole(mm: f64) -> String {
+    format!("{mm:.9}")
+}
+
 /// What the simulation `done` found, in a line each.
 fn lines_of(done: &Simulated) -> Vec<String> {
     let mut notes = Vec::new();
@@ -2846,31 +2852,31 @@ fn lines_of(done: &Simulated) -> Vec<String> {
     let name_of = |index: usize| done.operations.get(index).map_or("an operation", |op| op.name.as_str());
     if let Some(deepest) = sim.gouges.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
         notes.push(format!(
-            "The simulation found {} move(s) that cut into the part, the deepest {:.2} mm, in {}.",
+            "The simulation found {} move(s) that cut into the part, the deepest {} mm, in {}.",
             sim.gouge_count,
-            deepest.depth,
+            whole(deepest.depth),
             name_of(deepest.operation)
         ));
     }
     if let Some(deepest) = sim.rapid_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
         notes.push(format!(
-            "The simulation found {} rapid move(s) through material, the deepest {:.2} mm, in {}.",
+            "The simulation found {} rapid move(s) through material, the deepest {} mm, in {}.",
             sim.rapid_hit_count,
-            deepest.depth,
+            whole(deepest.depth),
             name_of(deepest.operation)
         ));
     }
     if let Some(deepest) = sim.body_hits.iter().max_by(|a, b| a.depth.total_cmp(&b.depth)) {
         notes.push(format!(
-            "The simulation found {} move(s) with a tool's shank or holder in material, the deepest {:.2} mm (the {}), in {}.",
+            "The simulation found {} move(s) with a tool's shank or holder in material, the deepest {} mm (the {}), in {}.",
             sim.body_hit_count,
-            deepest.depth,
+            whole(deepest.depth),
             body_part(deepest.part),
             name_of(deepest.operation)
         ));
     }
     if sim.below_stock > sim.tolerance {
-        notes.push(format!("A tool goes {:.2} mm below the bottom of the stock: check what is under the part.", sim.below_stock));
+        notes.push(format!("A tool goes {} mm below the bottom of the stock: check what is under the part.", whole(sim.below_stock)));
     }
     notes.extend(done.operations.iter().filter_map(|op| op.skipped.as_ref().map(|why| format!("{} was not simulated: {why}", op.name))));
     notes
@@ -3318,10 +3324,10 @@ fn offset_notes(d: &ManufactureData, used: &[u32]) -> Vec<String> {
 
 /// `notes` as someone who works in `units` reads them: in inches too (decision 0051 of the CAM work).
 fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
-    let tidy = notes.iter().map(|note| solidcraft_cam::tidied(note));
+    // The inches from all the digits, then the long numbers tidied: one rounding.
     match units {
-        LengthUnit::Millimetre => tidy.collect(),
-        LengthUnit::Inch => tidy.map(|note| solidcraft_cam::with_inches(&note)).collect(),
+        LengthUnit::Millimetre => notes.iter().map(|note| solidcraft_cam::tidied(note)).collect(),
+        LengthUnit::Inch => notes.iter().map(|note| solidcraft_cam::tidied(&solidcraft_cam::with_inches(note))).collect(),
     }
 }
 

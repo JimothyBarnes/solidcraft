@@ -537,8 +537,45 @@ pub(super) fn beside_its_name<'a>(why: &'a str, id: &str, name: &str) -> &'a str
 
 /// [`in_units_of`] for a part of a line, which is no sentence.
 fn part_in_units(units: &str, said: &str) -> String {
-    let tidy = solidcraft_engine::cmd::manufacture_tidied(said);
-    if imperial(units) { solidcraft_engine::cmd::manufacture_with_inches(&tidy) } else { tidy }
+    // The inches from all the digits, then the long numbers tidied: one rounding, as Simulate's own.
+    let said = plain_names(said);
+    let said = if imperial(units) { solidcraft_engine::cmd::manufacture_with_inches(&said) } else { said };
+    solidcraft_engine::cmd::manufacture_tidied(&said)
+}
+
+/// `said` with each operation called by its name, as a person calls it: "operation op-3 (Contour 3): ..." is
+/// "Contour 3: ...". The engine's words keep the id, for scripts and the agent.
+pub(super) fn plain_names(said: &str) -> String {
+    let mut out = String::with_capacity(said.len());
+    let mut rest = said;
+    loop {
+        let at = ["operation op-", "Operation op-"].iter().filter_map(|word| rest.find(word)).min();
+        let Some(at) = at else { break };
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let after = from.get("operation op-".len()..).unwrap_or_default();
+        let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let named = after
+            .get(digits..)
+            .filter(|_| digits > 0)
+            .and_then(|tail| tail.strip_prefix(" ("))
+            .and_then(|tail| tail.find("): ").map(|end| (tail.get(..end).unwrap_or_default(), tail.get(end + 3..).unwrap_or_default())));
+        match named {
+            Some((name, then)) => {
+                out.push_str(name);
+                out.push_str(": ");
+                rest = then;
+            }
+            // Not one: the word as it is, and on.
+            None => {
+                let (word, then) = from.split_at(1);
+                out.push_str(word);
+                rest = then;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// What a form's parameters would make, worked out again when they or the design change.

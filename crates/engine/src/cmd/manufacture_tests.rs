@@ -4249,8 +4249,7 @@ fn a_simulation_finds_a_holder_in_the_stock() {
     assert!((deepest - 4.0).abs() < 1e-9, "{deepest}");
     // The setup sheet gives it as a line to check.
     let sheet = run(&mut s, "cam.setup.sheet", json!({"setup": "setup-1"}));
-    let said =
-        format!("The simulation found {count} move(s) with a tool's shank or holder in material, the deepest 4.00 mm (the holder), in Pocket 1.");
+    let said = format!("The simulation found {count} move(s) with a tool's shank or holder in material, the deepest 4 mm (the holder), in Pocket 1.");
     assert!(sheet["notes"].as_array().unwrap().iter().any(|note| note == &json!(said)), "{}", sheet["notes"]);
     // Sticking 20 out, the holder stays above the stock, and nothing is found.
     let mut longer = mill10();
@@ -5059,7 +5058,7 @@ fn a_program_and_its_form_say_what_the_simulation_finds_as_the_sheet_does_after_
     run(&mut s, "cam.tool.edit", held(12.0));
     run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [[0, 0]]}}));
     let holder = found_everywhere(&mut s, "a holder in the stock");
-    assert!(holder.len() == 1 && holder[0].contains("the deepest 4.00 mm (the holder), in Pocket 1."), "{holder:?}");
+    assert!(holder.len() == 1 && holder[0].contains("the deepest 4 mm (the holder), in Pocket 1."), "{holder:?}");
     // Its tool changed, and changed back: each time what is true then.
     run(&mut s, "cam.tool.edit", held(20.0));
     assert!(found_everywhere(&mut s, "a longer tool").is_empty());
