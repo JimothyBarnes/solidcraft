@@ -274,6 +274,13 @@ fn labels(choices: &[(&'static str, &'static str)]) -> Vec<&'static str> {
 
 /// Whether the unit `units` is the inch or the foot: speeds then read in feet a minute, and a
 /// new form starts from round inch sizes.
+/// A length a form makes up itself from the tool's size (a stepdown, a stepover, a lead), as an inch
+/// shop would type it where Manufacture works in inches: to a thousandth of an inch (decision 0065 of
+/// the CAM work), and that is the value used. In mm it is as it was worked out.
+pub(super) fn made_up(app: &SolveApp, mm: f64) -> f64 {
+    if imperial(&crate::manufacture_workspace::units(app)) { (mm / 25.4 * 1000.0).round() / 1000.0 * 25.4 } else { mm }
+}
+
 fn imperial(units: &str) -> bool {
     let per_mm = unit_scale(units).0;
     [25.4, 304.8].iter().any(|mm| (per_mm * mm - 1.0).abs() < 1e-9)
@@ -417,6 +424,7 @@ fn speed_and_feed(
     flutes: Option<f64>,
     units: &str,
 ) -> (bool, bool) {
+    form_tabs::group(ui, "manufacture.group_speed_feed");
     let speed = helped(ui, "manufacture.help_spindle_speed", |ui| {
         ui_kit::row(ui, tr("manufacture.face_spindle_speed"), |ui| ui_kit::number_field(ui, rpm, 0.0..=MAX_RPM, 10.0, " rpm"))
     })
@@ -1881,7 +1889,7 @@ impl FaceForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "face");
         let tool = starters(&tools).next().map_or(0, |(at, _)| at);
-        let stepover = tools.get(tool).map_or(0.0, |t| 0.7 * t.diameter);
+        let stepover = tools.get(tool).map_or(0.0, |t| made_up(app, 0.7 * t.diameter));
         FaceForm {
             setups,
             tools,
@@ -1964,7 +1972,7 @@ impl FaceForm {
     /// were not typed as it gives them.
     fn refresh(&mut self, app: &SolveApp) {
         if !self.typed_stepover {
-            self.stepover = self.tools.get(self.tool).map_or(self.stepover, |t| 0.7 * t.diameter);
+            self.stepover = self.tools.get(self.tool).map_or(self.stepover, |t| made_up(app, 0.7 * t.diameter));
         }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
@@ -2054,6 +2062,7 @@ impl FaceForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_face_tool", &mut self.tool, &tool_labels)
                         });
@@ -2064,6 +2073,7 @@ impl FaceForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup: the row is a choice only for a new one.
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
@@ -2071,7 +2081,10 @@ impl FaceForm {
                         });
                         form_tabs::said(ui, tr("manufacture.face_note"));
                     }
-                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
+                        self.heights.rows(ui, units, decimals);
+                    }
                     Tab::Passes => {
                         helped(ui, "manufacture.help_face_pattern", |ui| {
                             ui_kit::choice_row(ui, tr_label("Pattern"), "manufacture_face_pattern", &mut self.pattern, &patterns)
@@ -2091,13 +2104,14 @@ impl FaceForm {
                     Tab::Linking => {}
                 });
                 form_tabs::below(ui, |ui| {
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let facts: Vec<(&str, &str)> = [(tr("manufacture.face_time"), time.as_deref())]
+                        .into_iter()
+                        .filter_map(|(name, value)| value.map(|value| (name, value)))
+                        .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
                         form_tabs::said(ui, &note);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_face_preview_note"));
@@ -2750,6 +2764,7 @@ impl DrillForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         let tool = self.tool;
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_drill_tool", &mut self.tool, &tool_labels)
@@ -2774,6 +2789,7 @@ impl DrillForm {
                         }
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         if let (Some(kept), Some(setup)) = (&kept_holes, setup_labels.first()) {
                             // An operation stays in its setup and on its holes.
                             helped(ui, "manufacture.help_setup", |ui| ui_kit::value_row(ui, tr("manufacture.field_setup"), setup));
@@ -2808,6 +2824,7 @@ impl DrillForm {
                         }
                     }
                     Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
                         // Holes picked go each to its own bottom, or a depth typed below each one's top; with a
                         // bottom height all go down to that.
                         let replaced = self.heights.replaces_bottom();
@@ -2868,13 +2885,14 @@ impl DrillForm {
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let facts: Vec<(&str, &str)> = [(tr("manufacture.face_time"), time.as_deref())]
+                        .into_iter()
+                        .filter_map(|(name, value)| value.map(|value| (name, value)))
+                        .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
                         form_tabs::said(ui, &note);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_drill_preview_note"));

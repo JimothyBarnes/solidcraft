@@ -376,6 +376,7 @@ impl ThreadForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_thread_tool", &mut self.tool, &tool_labels)
                         });
@@ -386,6 +387,7 @@ impl ThreadForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup and keeps its holes: rows to read, not to choose.
                         match (&kept, setup_labels.first()) {
                             (Some(kept), Some(label)) => {
@@ -422,6 +424,7 @@ impl ThreadForm {
                         said(ui, tr("manufacture.thread_note"));
                     }
                     Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
                         if self.heights.replaces_bottom() {
                             said(ui, tr("manufacture.depth_replaced"));
                         } else {
@@ -450,13 +453,12 @@ impl ThreadForm {
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
-                    if let Some(drill) = &drill {
-                        ui_kit::value_row(ui, tr("manufacture.thread_drill"), drill);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
-                    }
+                    let facts: Vec<(&str, &str)> =
+                        [(tr("manufacture.thread_drill"), drill.as_deref()), (tr("manufacture.face_time"), time.as_deref())]
+                            .into_iter()
+                            .filter_map(|(name, value)| value.map(|value| (name, value)))
+                            .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

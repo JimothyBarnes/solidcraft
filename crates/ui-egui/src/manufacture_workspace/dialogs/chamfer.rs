@@ -599,6 +599,7 @@ impl ChamferForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_chamfer_tool", &mut self.tool, &tool_labels)
                         });
@@ -609,6 +610,7 @@ impl ChamferForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup and on its geometry: the rows are choices only for a new one.
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
@@ -650,7 +652,10 @@ impl ChamferForm {
                             said(ui, tr(note));
                         }
                     }
-                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
+                        self.heights.rows(ui, units, decimals);
+                    }
                     Tab::Passes => {
                         helped(ui, "manufacture.help_direction", |ui| {
                             let label = tr("manufacture.contour_direction");
@@ -677,16 +682,15 @@ impl ChamferForm {
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let facts: Vec<(&str, &str)> =
+                        [(tr("manufacture.chamfer_tip_z"), tip.as_deref()), (tr("manufacture.face_time"), time.as_deref())]
+                            .into_iter()
+                            .filter_map(|(name, value)| value.map(|value| (name, value)))
+                            .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);
-                    }
-                    if let Some(tip) = &tip {
-                        ui_kit::value_row(ui, tr("manufacture.chamfer_tip_z"), tip);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_chamfer_preview_note"));

@@ -276,6 +276,7 @@ impl EngraveForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_engrave_tool", &mut self.tool, &tool_labels)
                         });
@@ -286,6 +287,7 @@ impl EngraveForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup: the row is a choice only for a new one.
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
@@ -298,6 +300,7 @@ impl EngraveForm {
                         said(ui, tr("manufacture.engrave_note"));
                     }
                     Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
                         self.typed_depth |= helped(ui, "manufacture.help_engrave_depth", |ui| {
                             ui_kit::row(ui, tr("manufacture.engrave_depth"), |ui| ui_kit::length_field(ui, &mut self.depth, units, decimals))
                         })
@@ -307,19 +310,18 @@ impl EngraveForm {
                     Tab::Passes | Tab::Linking => {}
                 });
                 form_tabs::below(ui, |ui| {
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let facts: Vec<(&str, &str)> = [
+                        (tr("manufacture.engrave_length"), length.as_deref()),
+                        (tr("manufacture.engrave_width"), width.as_deref()),
+                        (tr("manufacture.face_time"), time.as_deref()),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| value.map(|value| (name, value)))
+                    .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);
-                    }
-                    if let Some(length) = &length {
-                        ui_kit::value_row(ui, tr("manufacture.engrave_length"), length);
-                    }
-                    if let Some(width) = &width {
-                        ui_kit::value_row(ui, tr("manufacture.engrave_width"), width);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_engrave_preview_note"));

@@ -192,7 +192,8 @@ impl ContourForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "contour");
         let (tool, diameter) = super::starters(&tools).next().map_or((0, 0.0), |(at, t)| (at, t.diameter));
-        let (stepdown, lead, stepover) = (STEPDOWN_SHARE * diameter, LEAD_SHARE * diameter, STEPOVER_SHARE * diameter);
+        let made_up = |share: f64| super::made_up(app, share * diameter);
+        let (stepdown, lead, stepover) = (made_up(STEPDOWN_SHARE), made_up(LEAD_SHARE), made_up(STEPOVER_SHARE));
         // Tabs 0.250 in wide and 0.080 in high.
         let units = crate::manufacture_workspace::units(app);
         let (tab_width, typed_tab_width) = super::starting(&units, TAB_WIDTH, 6.35);
@@ -521,13 +522,13 @@ impl ContourForm {
             }
         }
         if !self.typed_stepdown {
-            self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |t| STEPDOWN_SHARE * t.diameter);
+            self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |t| super::made_up(app, STEPDOWN_SHARE * t.diameter));
         }
         if !self.typed_lead {
-            self.lead = self.tools.get(self.tool).map_or(self.lead, |t| LEAD_SHARE * t.diameter);
+            self.lead = self.tools.get(self.tool).map_or(self.lead, |t| super::made_up(app, LEAD_SHARE * t.diameter));
         }
         if !self.typed_stepover {
-            self.stepover = self.tools.get(self.tool).map_or(self.stepover, |t| STEPOVER_SHARE * t.diameter);
+            self.stepover = self.tools.get(self.tool).map_or(self.stepover, |t| super::made_up(app, STEPOVER_SHARE * t.diameter));
         }
         self.passes = self.passes.clamp(1, MOST_PASSES);
         (self.leave, self.lead) = (self.leave.max(0.0), self.lead.max(0.0));
@@ -711,7 +712,6 @@ impl ContourForm {
                         });
                         new_tool = ui_kit::icon_label_button(ui, tr("manufacture.new_tool"), "cam_tool_new", true, false).clicked();
                         self.picked_tool |= self.tool != tool;
-                        form_tabs::group(ui, "manufacture.group_speed_feed");
                         let flutes = Some(super::flutes(&self.tools, self.tool));
                         let (rpm, feed) = speed_and_feed(ui, &mut self.rpm, (&mut self.feed, &mut self.feed_held), flutes, units);
                         self.typed_rpm |= rpm;

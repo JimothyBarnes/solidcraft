@@ -287,10 +287,10 @@ impl PocketForm {
         }
         let diameter = self.tools.get(self.tool).map(|t| t.diameter);
         if !self.typed_stepover {
-            self.stepover = diameter.map_or(self.stepover, |d| STEPOVER_SHARE * d);
+            self.stepover = diameter.map_or(self.stepover, |d| super::made_up(app, STEPOVER_SHARE * d));
         }
         if !self.typed_stepdown {
-            self.stepdown = diameter.map_or(self.stepdown, |d| STEPDOWN_SHARE * d);
+            self.stepdown = diameter.map_or(self.stepdown, |d| super::made_up(app, STEPDOWN_SHARE * d));
         }
         self.leave = self.leave.max(0.0);
         self.finish = self.finish.max(0.0);
@@ -501,6 +501,7 @@ impl PocketForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         let tool = self.tool;
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_pocket_tool", &mut self.tool, &tool_labels)
@@ -513,6 +514,7 @@ impl PocketForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup: the row is a choice only for a new one.
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
@@ -562,7 +564,10 @@ impl PocketForm {
                             said(ui, tr("manufacture.pocket_open_note"));
                         }
                     }
-                    Tab::Heights => self.heights.rows(ui, units, decimals),
+                    Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
+                        self.heights.rows(ui, units, decimals);
+                    }
                     Tab::Passes => {
                         helped(ui, "manufacture.help_direction", |ui| {
                             let label = tr("manufacture.contour_direction");
@@ -601,17 +606,19 @@ impl PocketForm {
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let rings_name = tr(if in_passes { "manufacture.pocket_passes" } else { "manufacture.pocket_rings" });
+                    let facts: Vec<(&str, &str)> = [
+                        (tr("manufacture.contour_levels"), worked_out.as_ref().map(|(levels, _)| levels.as_str())),
+                        (rings_name, worked_out.as_ref().map(|(_, rings)| rings.as_str())),
+                        (tr("manufacture.face_time"), time.as_deref()),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, value)| value.map(|value| (name, value)))
+                    .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);
-                    }
-                    if let Some((levels, rings)) = &worked_out {
-                        ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
-                        ui_kit::value_row(ui, tr(if in_passes { "manufacture.pocket_passes" } else { "manufacture.pocket_rings" }), rings);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_pocket_preview_note"));

@@ -262,7 +262,7 @@ impl SlotForm {
             self.bottom = bottom;
         }
         if !self.typed_stepdown {
-            self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |tool| STEPDOWN_SHARE * tool.diameter);
+            self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |tool| super::made_up(app, STEPDOWN_SHARE * tool.diameter));
         }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
@@ -430,6 +430,7 @@ impl SlotForm {
                 }
                 form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
                     Tab::Tool => {
+                        form_tabs::group(ui, "manufacture.group_tool");
                         let tool = self.tool;
                         helped(ui, "manufacture.help_tool", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.field_tool"), "manufacture_slot_tool", &mut self.tool, &tool_labels)
@@ -442,6 +443,7 @@ impl SlotForm {
                         self.typed_feed |= feed;
                     }
                     Tab::Geometry => {
+                        form_tabs::group(ui, "manufacture.group_what_to_cut");
                         // An operation stays in its setup: the row is a choice only for a new one.
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
@@ -457,6 +459,7 @@ impl SlotForm {
                         said(ui, tr("manufacture.slot_note"));
                     }
                     Tab::Heights => {
+                        form_tabs::group(ui, "manufacture.group_heights");
                         if self.heights.replaces_bottom() {
                             said(ui, tr("manufacture.contour_bottom_replaced"));
                         } else if one_bottom {
@@ -482,16 +485,15 @@ impl SlotForm {
                     if changed {
                         form_tabs::to_do(ui, &mut tab, Tab::Geometry, tr("manufacture.found_changed"));
                     }
-                    form_tabs::to_check(ui, &mut tab, &warnings);
+                    let facts: Vec<(&str, &str)> =
+                        [(tr("manufacture.contour_levels"), levels.as_deref()), (tr("manufacture.face_time"), time.as_deref())]
+                            .into_iter()
+                            .filter_map(|(name, value)| value.map(|value| (name, value)))
+                            .collect();
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);
-                    }
-                    if let Some(levels) = &levels {
-                        ui_kit::value_row(ui, tr("manufacture.contour_levels"), levels);
-                    }
-                    if let Some(time) = &time {
-                        ui_kit::value_row(ui, tr("manufacture.face_time"), time);
                     }
                     if ready {
                         ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_slot_preview_note"));
