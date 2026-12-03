@@ -83,6 +83,7 @@ fn a_sheet_says_what_the_machine_needs_set_up() {
     // The stock and the part by their sizes, and where each lies from the origin.
     has("<tr><th>Stock</th><td>62.00 × 42.00 × 21.00 mm, aluminium</td></tr>");
     has("<tr><th>Part</th><td>60.00 × 40.00 × 20.00 mm</td></tr>");
+    has("<tr><th>Orientation</th><td>As modelled (Z up)</td></tr>");
     has("<tr><th>Work origin</th><td>G54 at the middle of the stock&#39;s top</td></tr>");
     has("<tr><th>Stock from the origin</th><td>X -31.00 to 31.00, Y -21.00 to 21.00, Z -21.00 to 0.00 mm</td></tr>");
     has("<tr><th>Part from the origin</th><td>X -30.00 to 30.00, Y -20.00 to 20.00, Z -21.00 to -1.00 mm</td></tr>");
@@ -115,6 +116,22 @@ fn a_sheet_says_what_the_machine_needs_set_up() {
     }
     // The same sheet twice is the same page.
     assert_eq!(html, sheet().html().unwrap());
+}
+
+/// A setup turned over for a part's second side, or a quarter turn, says so (decision 0064): the shop
+/// loads the part as the program expects it.
+#[test]
+fn a_sheet_says_how_the_part_is_turned() {
+    let mut turned = sheet();
+    (turned.placement.x_axis, turned.placement.y_axis, turned.placement.z_axis) = (p(1.0, 0.0, 0.0), p(0.0, -1.0, 0.0), p(0.0, 0.0, -1.0));
+    let html = turned.html().unwrap();
+    assert!(
+        html.contains("<tr><th>Orientation</th><td>Turned over: the model's underside is up (the work offset's Z is the model's −Z, its X the model's +X)</td></tr>"),
+        "{html}"
+    );
+    (turned.placement.x_axis, turned.placement.y_axis, turned.placement.z_axis) = (p(0.0, 1.0, 0.0), p(-1.0, 0.0, 0.0), p(0.0, 0.0, 1.0));
+    let html = turned.html().unwrap();
+    assert!(html.contains("<tr><th>Orientation</th><td>Turned: the work offset's Z is the model's +Z, its X the model's +Y</td></tr>"), "{html}");
 }
 
 #[test]
