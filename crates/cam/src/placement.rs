@@ -110,6 +110,64 @@ fn along(v: Vec3, axis: Vec3) -> bool {
     len > 0.0 && (v.x / len - axis.x).abs() <= AXIS_SLOP && (v.y / len - axis.y).abs() <= AXIS_SLOP && (v.z / len - axis.z).abs() <= AXIS_SLOP
 }
 
+/// The one of the model's six axis directions (+X, -X, +Y, …) that `v` points along, exactly;
+/// `None` for a direction at an angle to all of them.
+fn square(v: Vec3) -> Option<Vec3> {
+    [X, Y, Z].into_iter().flat_map(|a| [a, neg(a)]).find(|a| along(v, *a))
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+fn times(a: Vec3, k: f64) -> Vec3 {
+    Vec3 { x: a.x * k, y: a.y * k, z: a.z * k }
+}
+
+/// The work coordinate system's X, Y and Z (in model coordinates) and how to go between them: a
+/// point's coordinates along them, and back (decision 0064 of the CAM work). Its axes are each
+/// along one of the model's, so both ways are exact: a swap of coordinates and their signs.
+#[derive(Clone, Copy)]
+struct Axes {
+    x: Vec3,
+    y: Vec3,
+    z: Vec3,
+}
+
+impl Axes {
+    /// The coordinates along these axes of `p` (model coordinates, from the model's origin).
+    fn of(&self, p: Vec3) -> Vec3 {
+        Vec3 { x: dot(p, self.x), y: dot(p, self.y), z: dot(p, self.z) }
+    }
+
+    /// The point whose coordinates along these axes are `q`, in model coordinates.
+    fn back(&self, q: Vec3) -> Vec3 {
+        add(add(times(self.x, q.x), times(self.y, q.y)), times(self.z, q.z))
+    }
+
+    /// The box, along these axes, of the box `b` (model coordinates): exactly its own, its corners
+    /// swapped about.
+    fn bounds(&self, b: Bounds) -> Bounds {
+        let corners = (0..8).map(|k| {
+            self.of(Vec3 {
+                x: if k & 1 == 0 { b.min.x } else { b.max.x },
+                y: if k & 2 == 0 { b.min.y } else { b.max.y },
+                z: if k & 4 == 0 { b.min.z } else { b.max.z },
+            })
+        });
+        corners.fold(Bounds { min: Vec3 { x: f64::MAX, y: f64::MAX, z: f64::MAX }, max: Vec3 { x: f64::MIN, y: f64::MIN, z: f64::MIN } }, |b, c| {
+            Bounds {
+                min: Vec3 { x: b.min.x.min(c.x), y: b.min.y.min(c.y), z: b.min.z.min(c.z) },
+                max: Vec3 { x: b.max.x.max(c.x), y: b.max.y.max(c.y), z: b.max.z.max(c.z) },
+            }
+        })
+    }
+}
+
 impl Setup {
     /// Places this setup on a model whose bodies to machine fill `model` (model coordinates).
     /// One whose work origin was selected on the model is refused: see [`Setup::place_at`].
@@ -123,13 +181,21 @@ impl Setup {
         let what = format!("setup {}", self.id);
         let not_yet = |m: &str| Err(Error::BadValue(format!("{what}: {m} is not supported yet")));
         model.check(&format!("{what}: the model's box"))?;
-        match &self.wcs.orientation {
-            WcsOrientation::Model => {}
-            WcsOrientation::Explicit { z, x } if along(*z, Z) && along(*x, X) => {}
-            WcsOrientation::Explicit { .. } | WcsOrientation::FromFace { .. } => {
-                return not_yet("a work coordinate system turned from the model's axes");
-            }
-        }
+        let axes = match &self.wcs.orientation {
+            WcsOrientation::Model => Axes { x: X, y: Y, z: Z },
+            WcsOrientation::Explicit { z, x } => match (square(*z), square(*x)) {
+                (Some(z), Some(x)) if dot(z, x) == 0.0 => Axes { x, y: cross(z, x), z },
+                (Some(_), Some(_)) => return Err(Error::BadValue(format!("{what}: its work offset's X runs along its Z: turn it again"))),
+                _ => {
+                    return not_yet(
+                        "a work offset turned at an angle to the model's axes (one turned square to them, as Flip Z and Rotate 90° turn it, is)",
+                    );
+                }
+            },
+            WcsOrientation::FromFace { .. } => return not_yet("a work offset turned by a face"),
+        };
+        // From here on the model's box is along the work offset's axes, and so is everything made from it.
+        let model = axes.bounds(model);
         let stock = match self.stock {
             Stock::RelativeBox { offsets: o } => Bounds {
                 min: Vec3 { x: model.min.x - o.x_min, y: model.min.y - o.y_min, z: model.min.z - o.z_min },
@@ -162,16 +228,18 @@ impl Setup {
             Stock::FromBody { .. } => return not_yet("stock from a body"),
             Stock::FromSetup { .. } => return not_yet("stock from an earlier setup"),
         };
+        // The work origin, along the work offset's axes.
         let origin = match &self.wcs.origin {
             WcsOrigin::StockBox { anchor } => stock.anchor(*anchor),
-            WcsOrigin::Explicit { point } => *point,
+            WcsOrigin::Explicit { point } => axes.of(*point),
             WcsOrigin::ModelPoint { .. } => match selected {
-                Some(p) if [p.x, p.y, p.z].iter().all(|v| v.abs() <= MAX_COORDINATE) => p,
+                Some(p) if [p.x, p.y, p.z].iter().all(|v| v.abs() <= MAX_COORDINATE) => axes.of(p),
                 _ => return Err(Error::BadValue(format!("{what}: the model point its work origin was selected at has not been found"))),
             },
         };
         let stock = stock.moved(neg(origin));
         let model = model.moved(neg(origin));
+        let origin = axes.back(origin);
         let h = self.safe_heights;
         let Some(machine) = crate::machine::machine(self.machine.as_deref()) else {
             let id = self.machine.as_deref().unwrap_or_default();
@@ -180,9 +248,9 @@ impl Setup {
         };
         let placed = Placement {
             origin,
-            x_axis: X,
-            y_axis: Y,
-            z_axis: Z,
+            x_axis: axes.x,
+            y_axis: axes.y,
+            z_axis: axes.z,
             model,
             stock,
             clearance_z: stock.max.z + h.clearance,

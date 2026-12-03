@@ -168,12 +168,15 @@ fn placed(sc: &mut GpuScene, p: &Placement, sides: bool) {
     for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
         sc.guide_line(corner(a), corner(b), edge, 1.2);
     }
-    // The work origin: X, Y and Z arms in the one set of axis colours.
+    // The work origin: X, Y and Z arms in the one set of axis colours, and thinner where the part
+    // hides them (under a part turned over, decision 0064), so the origin is never lost.
     let size = p.stock.size();
     let arm = (TRIAD_SHARE * size.x.max(size.y).max(size.z)).max(1.0);
     for (to, colour) in [([arm, 0.0, 0.0], t.axis_x), ([0.0, arm, 0.0], t.axis_y), ([0.0, 0.0, arm], t.axis_z)] {
         let colour = sc.color(c4(colour));
-        sc.guide_line(on_model(p, 0.0, 0.0, 0.0), on_model(p, to[0], to[1], to[2]), colour, 2.5);
+        let (from, to) = (on_model(p, 0.0, 0.0, 0.0), on_model(p, to[0], to[1], to[2]));
+        sc.guide_line(from, to, colour, 2.5);
+        sc.hidden_line(from, to, colour, 1.5);
     }
 }
 

@@ -176,6 +176,21 @@ pub fn manufacture_click_origin(s: &Session, picked: &Sel) -> Found<SelectedOrig
     checked(s, &st, &link)
 }
 
+/// The work offset's Z a click on the model gives (decision 0064 of the CAM work): straight out of the
+/// flat face clicked, its outward unit normal in model coordinates. A face that isn't flat, or a
+/// click on anything but a face, is refused with the reason. It reads the design and changes nothing.
+pub fn manufacture_face_z(s: &Session, picked: &Sel) -> Found<[f64; 3]> {
+    let Sel::Face { body, index, .. } = picked else { return Err("click a flat face of the part".into()) };
+    let st = s.world_state().map_err(|e| e.to_string())?;
+    let solids = solids(&st, Some(body))?;
+    let b = solids.first().ok_or_else(|| format!("there is no body '{body}'"))?;
+    match kernel::face_surface(&b.body, *index) {
+        Some(kernel::FaceSurface::Plane { normal, .. }) => Ok([normal.x, normal.y, normal.z]),
+        Some(_) => Err("that face is not flat: click a flat face, and Z comes straight out of it".into()),
+        None => Err("the model has changed since that click: click again".into()),
+    }
+}
+
 /// `link` as a setup keeps it, if it is found now as it will be from now on, and is what was
 /// selected.
 fn checked(s: &Session, st: &ModelState, link: &Link) -> Found<SelectedOrigin> {

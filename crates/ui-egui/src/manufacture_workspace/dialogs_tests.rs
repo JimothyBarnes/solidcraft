@@ -5817,6 +5817,79 @@ fn new_setup_takes_the_heights_the_tool_travels_and_lifts_at() {
     assert_eq!(data(&mut h)["setups"][0]["safe_heights"], json!({"clearance": 40.0, "retract": 3.0}));
 }
 
+/// The work offset turned by the form's Flip Z and Rotate 90° (decision 0064), said in words, kept by the
+/// setup, and shown again when it is changed; Reset puts the model's axes back. Worked out by hand: turned
+/// over, Z is the model's -Z with X kept; a quarter turn then takes X to where Y is, the model's -Y.
+#[test]
+fn new_setup_turns_the_work_offset_over_and_a_quarter_turn() {
+    let mut h = harness();
+    block(&mut h);
+    ribbon(&mut h, "cam.setup.create");
+    assert_eq!(open(&h), "setup");
+    assert_eq!(setup_form(&mut h).turn, Turn::default());
+    assert!(h.widget(tr("manufacture.orientation_model")).is_some());
+    press(&mut h, tr("manufacture.orientation_flip"));
+    assert_eq!(setup_form(&mut h).turn, Turn { z: [0.0, 0.0, -1.0], x: [1.0, 0.0, 0.0] });
+    let words = solidcraft_ui_text::format("manufacture.orientation_turned", &[("z", "−Z"), ("x", "+X")]);
+    assert!(h.widget(&words).is_some(), "{words}");
+    press(&mut h, tr("manufacture.orientation_rotate"));
+    let turned = Turn { z: [0.0, 0.0, -1.0], x: [0.0, -1.0, 0.0] };
+    assert_eq!(setup_form(&mut h).turn, turned);
+    // Four quarter turns are the one it was.
+    for _ in 0..4 {
+        press(&mut h, tr("manufacture.orientation_rotate"));
+    }
+    assert_eq!(setup_form(&mut h).turn, turned);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "explicit", "z": [0.0, 0.0, -1.0], "x": [0.0, -1.0, 0.0]}));
+    // Its operations work in it: a facing's top is the stock's top, Z 0, and it travels 25 above it.
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    let cut = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
+    assert_eq!(cut["max"][2].as_f64(), Some(25.0), "{}", cut["max"]);
+    // Changed: the form opens on it, and Reset puts the model's axes back.
+    let form = SetupForm::edit(&h.app, "setup-1").unwrap();
+    assert_eq!(form.turn, turned);
+    h.app.manufacture_workspace.dialog = Some(Dialog::Setup(form));
+    h.frames(3);
+    press(&mut h, tr("manufacture.orientation_reset"));
+    press(&mut h, "OK");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "model"}));
+}
+
+/// Select Z face stands the part on the face clicked (decision 0064). Worked out by hand for the block
+/// 60 x 40 x 20 with 1 mm of stock on its sides and top: its front face (the model's Y 0) gives Z the
+/// model's -Y with X kept, so Y is the model's +Z; the stock's top centre is 1 mm out from that face, at
+/// the middle of its width and height: the model's (30, -1, 10).
+#[test]
+fn new_setup_stands_the_part_on_the_face_clicked() {
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    (setup_form(&mut h).side, setup_form(&mut h).top) = (1.0, 1.0);
+    h.frames(2);
+    press(&mut h, tr("manufacture.orientation_select"));
+    assert!(setup_form(&mut h).selecting_z && h.widget(tr("manufacture.orientation_selecting")).is_some());
+    click_model(&mut h, [30.0, 0.0, 10.0]);
+    let form = setup_form(&mut h);
+    assert_eq!((form.turn, form.selecting_z), (Turn { z: [0.0, -1.0, 0.0], x: [1.0, 0.0, 0.0] }, false), "{:?}", form.not_taken);
+    let words = solidcraft_ui_text::format("manufacture.orientation_turned", &[("z", "−Y"), ("x", "+X")]);
+    assert!(h.widget(&words).is_some(), "{words}");
+    h.frames(3);
+    let origin = setup_form(&mut h).placed.get().map(|(_, p)| [p.origin.x, p.origin.y, p.origin.z].map(|v| (v * 1e6).round() / 1e6));
+    assert_eq!(origin, Some([30.0, -1.0, 10.0]));
+    // Escape while it waits keeps the orientation as it was.
+    press(&mut h, tr("manufacture.orientation_select"));
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert_eq!((setup_form(&mut h).turn.z, setup_form(&mut h).selecting_z), ([0.0, -1.0, 0.0], false));
+    press(&mut h, "Create");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "explicit", "z": [0.0, -1.0, 0.0], "x": [1.0, 0.0, 0.0]}));
+}
+
 #[test]
 fn new_setup_puts_the_setup_on_a_machine_and_its_tools_run_to_its_top_speed() {
     let mut h = harness();

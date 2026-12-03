@@ -19,6 +19,28 @@ pub const MAX_SHEET_ROWS: usize = 10_000;
 pub const MAX_SHEET_PIECES: usize = 20_000;
 /// The longest text taken for one name or note, in characters.
 const MAX_TEXT: usize = 400;
+
+/// How the part sits on the machine, in words (decision 0064): as it was modelled, turned over, or
+/// which of the model's axes the work offset's Z and X run along.
+fn orientation(p: &Placement) -> String {
+    let name = |v: solidcraft_kernel_api::Vec3| -> &str {
+        match (v.x.round() as i32, v.y.round() as i32, v.z.round() as i32) {
+            (1, 0, 0) => "+X",
+            (-1, 0, 0) => "−X",
+            (0, 1, 0) => "+Y",
+            (0, -1, 0) => "−Y",
+            (0, 0, 1) => "+Z",
+            (0, 0, -1) => "−Z",
+            _ => "a direction at an angle to its axes",
+        }
+    };
+    let (z, x) = (name(p.z_axis), name(p.x_axis));
+    match (z, x) {
+        ("+Z", "+X") => "As modelled (Z up)".to_string(),
+        ("−Z", _) => format!("Turned over: the model's underside is up (the work offset's Z is the model's −Z, its X the model's {x})"),
+        _ => format!("Turned: the work offset's Z is the model's {z}, its X the model's {x}"),
+    }
+}
 /// How wide the picture is drawn, in CSS pixels, and the least and most it is scaled by a mm.
 const PICTURE_WIDTH: f64 = 720.0;
 /// The margin round the stock in the picture, as a share of its longer side.
@@ -218,6 +240,7 @@ impl SetupSheet {
             size(p.model.min.y, p.model.max.y),
             size(p.model.min.z, p.model.max.z)
         );
+        let _ = writeln!(h, "<tr><th>Orientation</th><td>{}</td></tr>", orientation(p));
         let _ = writeln!(h, "<tr><th>Work origin</th><td>{offset} at {}</td></tr>", escaped(&self.origin));
         for (what, b) in [("Stock from the origin", &p.stock), ("Part from the origin", &p.model)] {
             let _ = writeln!(
