@@ -6,7 +6,9 @@
 //! each: a click shows it, the stock and the tool as they are at the end of that move, its
 //! operation selected in the browser and the place marked on the model (decision 0068).
 use serde_json::json;
-use solidcraft_engine::cmd::{BodyPart, Playback, Simulated, ToolAt, manufacture_bodies_note, manufacture_playback};
+use solidcraft_engine::cmd::{
+    BodyPart, Finding, FindingKind as Kind, Playback, Simulated, ToolAt, findings_of, manufacture_bodies_note, manufacture_playback,
+};
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_ui_text::tr;
@@ -21,53 +23,6 @@ const PLAY_SECONDS: f64 = 20.0;
 const LONGEST_FRAME: f64 = 0.1;
 /// How many findings of each kind are listed a row each.
 const LISTED: usize = 10;
-
-/// What a finding is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kind {
-    /// A cut into the part.
-    Gouge,
-    /// A rapid through material.
-    Rapid,
-    /// The tool's shank or holder in material.
-    Body(BodyPart),
-}
-
-/// One thing the whole program finds, a row of the window.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Finding {
-    pub kind: Kind,
-    /// Which of the setup's operations (those in the program, in their order), and which of its moves.
-    pub operation: usize,
-    pub move_index: usize,
-    /// Where, in the setup's WCS, and how deep, mm.
-    pub at: Vec3,
-    pub depth: f64,
-}
-
-/// What a simulation found, gouges first, then rapids, then the tool's body; each in the program's order.
-pub(crate) fn findings_of(simulated: &Simulated) -> Vec<Finding> {
-    let stock = &simulated.stock;
-    let mut gouges: Vec<Finding> = stock
-        .gouges
-        .iter()
-        .map(|g| Finding { kind: Kind::Gouge, operation: g.operation, move_index: g.move_index, at: g.at, depth: g.depth })
-        .collect();
-    let mut rapids: Vec<Finding> = stock
-        .rapid_hits
-        .iter()
-        .map(|h| Finding { kind: Kind::Rapid, operation: h.operation, move_index: h.move_index, at: h.at, depth: h.depth })
-        .collect();
-    let mut bodies: Vec<Finding> = stock
-        .body_hits
-        .iter()
-        .map(|h| Finding { kind: Kind::Body(h.part), operation: h.operation, move_index: h.move_index, at: h.at, depth: h.depth })
-        .collect();
-    for list in [&mut gouges, &mut rapids, &mut bodies] {
-        list.sort_by_key(|f| (f.operation, f.move_index));
-    }
-    gouges.into_iter().chain(rapids).chain(bodies).collect()
-}
 
 /// Simulate: a setup's stock as its operations leave it, or as far as they have come.
 pub(crate) struct SimForm {
@@ -351,46 +306,15 @@ impl SimForm {
                 if !self.findings.is_empty() {
                     ui_kit::text(ui, tr("manufacture.sim_findings"), ui_kit::Text::Note("manufacture_sim_findings"));
                 }
-                let length = |mm: f64| format_length(mm, units, decimals);
-                for (rank, count) in self.counts.iter().enumerate() {
-                    let of_kind = || self.findings.iter().enumerate().filter(move |(_, f)| kind_rank(f.kind) == rank);
-                    for (i, finding) in of_kind().take(LISTED) {
-                        let operation = name_of(finding.operation);
-                        let at = format!("X {} Y {} Z {}", length(finding.at.x), length(finding.at.y), length(finding.at.z));
-                        let (step, depth) = ((finding.move_index + 1).to_string(), length(finding.depth));
-                        let mut args = vec![("operation", operation), ("move", step.as_str()), ("depth", depth.as_str()), ("at", at.as_str())];
-                        let key = match finding.kind {
-                            Kind::Gouge => "manufacture.sim_finding_gouge",
-                            Kind::Rapid => "manufacture.sim_finding_rapid",
-                            Kind::Body(part) => {
-                                args.push((
-                                    "part",
-                                    tr(match part {
-                                        BodyPart::Shank => "manufacture.sim_part_shank",
-                                        BodyPart::Holder => "manufacture.sim_part_holder",
-                                    }),
-                                ));
-                                "manufacture.sim_finding_body"
-                            }
-                        };
-                        let said = solidcraft_ui_text::format(key, &args);
-                        let tone = if self.picked == Some(i) { ui_kit::StatusTone::Warning } else { ui_kit::StatusTone::Error };
-                        let row = ui_kit::status_line(ui, &said, tone).interact(egui::Sense::click());
-                        row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
-                        if row.hovered() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        solidcraft_ui_registry::publish_target(&format!("dialog:sim_finding:{i}"), row.rect);
-                        if row.clicked() {
-                            go = Some(i);
-                        }
-                    }
-                    let more = count.saturating_sub(of_kind().take(LISTED).count());
-                    if more > 0 {
-                        let said = solidcraft_ui_text::format("manufacture.sim_findings_more", &[("count", &more.to_string())]);
-                        ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
-                    }
-                }
+                let rows: Vec<(String, Kind)> = self
+                    .findings
+                    .iter()
+                    .map(|f| {
+                        let step = solidcraft_ui_text::format("manufacture.finding_move", &[("move", &(f.move_index + 1).to_string())]);
+                        (finding_words(f, name_of(f.operation), &step, units, decimals), f.kind)
+                    })
+                    .collect();
+                go = finding_rows(ui, "sim_finding", &rows, self.counts, self.picked);
                 ui_kit::text(ui, tr("manufacture.sim_legend"), ui_kit::Text::Note("manufacture_sim_legend"));
                 ui_kit::status_line(ui, tr("manufacture.sim_note"), ui_kit::StatusTone::Warning);
             });
@@ -411,6 +335,69 @@ impl SimForm {
         }
         (action == ui_kit::Action::None && !closed).then_some(self)
     }
+}
+
+/// A finding in words, as Simulate and Post list it: its operation, where it is in the program (`step`: its move, or
+/// its line), what it is, how deep and where, in `units`.
+pub(super) fn finding_words(finding: &Finding, operation: &str, step: &str, units: &str, decimals: u8) -> String {
+    let length = |mm: f64| format_length(mm, units, decimals);
+    let at = format!("X {} Y {} Z {}", length(finding.at.x), length(finding.at.y), length(finding.at.z));
+    let depth = length(finding.depth);
+    let mut args = vec![("operation", operation), ("step", step), ("depth", depth.as_str()), ("at", at.as_str())];
+    let key = match finding.kind {
+        Kind::Gouge => "manufacture.finding_gouge",
+        Kind::Rapid => "manufacture.finding_rapid",
+        Kind::Body(part) => {
+            args.push((
+                "part",
+                tr(match part {
+                    BodyPart::Shank => "manufacture.sim_part_shank",
+                    BodyPart::Holder => "manufacture.sim_part_holder",
+                }),
+            ));
+            "manufacture.finding_body"
+        }
+    };
+    solidcraft_ui_text::format(key, &args)
+}
+
+/// Rows of findings (`rows`: each in words, and its kind, in the order found), ten of each kind and then how many more
+/// of `counts` there are (gouges, rapids, the tool's body); the one `picked` in the warning colour. Each row is a button,
+/// its handle `dialog:{id}:{i}`. The row clicked, if one was.
+pub(super) fn finding_rows(ui: &mut egui::Ui, id: &str, rows: &[(String, Kind)], counts: [usize; 3], picked: Option<usize>) -> Option<usize> {
+    let mut clicked = None;
+    for (rank, count) in counts.iter().enumerate() {
+        let of_kind = || rows.iter().enumerate().filter(move |(_, (_, kind))| kind_rank(*kind) == rank);
+        for (i, (said, _)) in of_kind().take(LISTED) {
+            let tone = if picked == Some(i) { ui_kit::StatusTone::Warning } else { ui_kit::StatusTone::Error };
+            let row = ui_kit::status_line(ui, said, tone).interact(egui::Sense::click());
+            row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), said));
+            if row.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            solidcraft_ui_registry::publish_target(&format!("dialog:{id}:{i}"), row.rect);
+            if row.clicked() {
+                clicked = Some(i);
+            }
+        }
+        let more = count.saturating_sub(of_kind().take(LISTED).count());
+        if more > 0 {
+            let said = solidcraft_ui_text::format("manufacture.sim_findings_more", &[("count", &more.to_string())]);
+            ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
+        }
+    }
+    clicked
+}
+
+/// How many of each kind there are in `findings`: gouges, rapids, the tool's body.
+pub(super) fn counted(findings: impl Iterator<Item = Kind>) -> [usize; 3] {
+    let mut counts = [0; 3];
+    for kind in findings {
+        if let Some(count) = counts.get_mut(kind_rank(kind)) {
+            *count += 1;
+        }
+    }
+    counts
 }
 
 /// The order a finding's kind is listed in: gouges, rapids, the tool's body.

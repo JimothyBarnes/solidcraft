@@ -7054,7 +7054,7 @@ fn simulate_lists_what_the_program_finds_and_a_click_shows_it() {
     h.frames(3);
     let form = simulate_form(&mut h);
     let found: Vec<_> = form.findings.iter().map(|f| (f.kind, f.operation)).collect();
-    let gouge = simulate::Kind::Gouge;
+    let gouge = solidcraft_engine::cmd::FindingKind::Gouge;
     assert_eq!(found, [(gouge, 0), (gouge, 1), (gouge, 2)]);
     // Each a row: its operation and move, how deep and where.
     let second = form.findings[1].clone();
@@ -7089,4 +7089,39 @@ fn simulate_lists_what_the_program_finds_and_a_click_shows_it() {
     assert!(crate::scenario::rect_of("dialog:sim_finding:9").is_some() && crate::scenario::rect_of("dialog:sim_finding:10").is_none());
     assert!(h.widget("and 5 more").is_some());
     press(&mut h, "Close");
+}
+
+#[test]
+fn post_lists_what_the_simulation_finds_and_a_click_shows_its_line() {
+    // Decision 0068 of the CAM work. Three drills into the block where it has no holes, at X 10, 20 and 30, Y 10: a
+    // gouge each, each at the line of the program its hole is drilled on.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    for x in [10, 20, 30] {
+        let drill = json!({"holes": [[x, 10]], "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill})).unwrap();
+    }
+    ribbon(&mut h, "cam.post");
+    h.frames(3);
+    let (text, second) =
+        post_form(&mut h).worked.get().map(|(_, program)| (program.text.clone(), program.findings.get(1).and_then(|f| f.line))).expect("a program");
+    let lines: Vec<&str> = text.lines().collect();
+    let second = second.expect("the second at a line");
+    assert!(lines[second - 1].split_whitespace().any(|w| w == "X20."), "{}", lines[second - 1]);
+    // Each a row, its line in it; none marked in the program yet.
+    for i in 0..3 {
+        assert!(crate::scenario::rect_of(&format!("dialog:post_finding:{i}")).is_some(), "row {i}");
+    }
+    assert!(crate::scenario::rect_of("dialog:lines:manufacture_post_program:shown").is_none());
+    // A click on the second: its line marked, and in view in the program's pane.
+    h.step(&json!({"click": {"handle": "dialog:post_finding:1"}})).unwrap();
+    h.frames(3);
+    assert_eq!(post_form(&mut h).picked, Some(1));
+    let pane = crate::scenario::rect_of("dialog:lines:manufacture_post_program").expect("the program's pane");
+    let shown = crate::scenario::rect_of("dialog:lines:manufacture_post_program:shown").expect("the line marked");
+    assert!(pane.contains_rect(shown), "{shown:?} in {pane:?}");
+    assert!(h.widget(lines[second - 1]).is_some());
+    press(&mut h, "Cancel");
 }
