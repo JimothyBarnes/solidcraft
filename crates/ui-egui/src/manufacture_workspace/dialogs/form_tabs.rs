@@ -1,10 +1,10 @@
-//! The tabs down the left side of an operation's form, the rows of the open one, and what stays
-//! in view under them all (decision 0054 of the CAM work).
+//! The tabs along the top of an operation's form, the rows of the open one in their groups, and
+//! what stays in view under them all (decisions 0054 and 0065 of the CAM work).
 //!
 //! The tabs are in one order in every form. What matters whichever tab is open (warnings, notes,
 //! the cutting time) is drawn by [`below`]: the open tab's rows scroll where they have too little
 //! room, and what is below them does not.
-use egui::{Color32, Painter, Rect, Stroke, pos2, vec2};
+use egui::{Rect, Stroke, pos2, vec2};
 use solidcraft_engine::cmd::{About, Warning};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::tr;
@@ -46,46 +46,6 @@ impl Tab {
             Tab::Linking => "manufacture.tab_linking",
         })
     }
-
-    /// The lines of its symbol, in a square of one by one, y down.
-    fn lines(self) -> Vec<Vec<[f32; 2]>> {
-        match self {
-            // An end mill: its shank, its body and two flutes.
-            Tab::Tool => vec![
-                vec![[0.36, 0.42], [0.36, 0.0], [0.64, 0.0], [0.64, 0.42]],
-                vec![[0.26, 0.42], [0.74, 0.42], [0.74, 1.0], [0.26, 1.0], [0.26, 0.42]],
-                vec![[0.26, 0.74], [0.74, 0.5]],
-                vec![[0.26, 1.0], [0.74, 0.76]],
-            ],
-            // The outline of a part with a step in it.
-            Tab::Geometry => vec![vec![[0.06, 0.94], [0.06, 0.1], [0.56, 0.1], [0.56, 0.5], [0.94, 0.5], [0.94, 0.94], [0.06, 0.94]]],
-            // Three levels, and an arrow from the lowest to the highest.
-            Tab::Heights => vec![
-                vec![[0.0, 0.06], [0.56, 0.06]],
-                vec![[0.0, 0.5], [0.56, 0.5]],
-                vec![[0.0, 0.94], [0.56, 0.94]],
-                vec![[0.82, 0.94], [0.82, 0.06]],
-                vec![[0.66, 0.24], [0.82, 0.06], [0.98, 0.24]],
-            ],
-            // Passes to and fro.
-            Tab::Passes => vec![vec![[0.04, 0.1], [0.96, 0.1], [0.96, 0.5], [0.04, 0.5], [0.04, 0.9], [0.96, 0.9]]],
-            // Along, and off by an arc.
-            Tab::Linking => {
-                let arc = (0..=8).map(|k| {
-                    let angle = std::f32::consts::FRAC_PI_2 * (1.0 - k as f32 / 8.0);
-                    [0.5 + 0.4 * angle.cos(), 0.5 + 0.4 * angle.sin()]
-                });
-                vec![[[0.04, 0.9]].into_iter().chain(arc).chain([[0.9, 0.08]]).collect()]
-            }
-        }
-    }
-
-    fn paint(self, painter: &Painter, at: Rect, ink: Color32) {
-        for line in self.lines() {
-            let points = line.into_iter().map(|[x, y]| pos2(at.left() + x * at.width(), at.top() + y * at.height())).collect();
-            painter.add(egui::Shape::line(points, Stroke::new(1.5, ink)));
-        }
-    }
 }
 
 /// Where the height of what [`below`] drew last is kept, for [`page`] to leave room for it.
@@ -93,77 +53,86 @@ fn below_memory() -> egui::Id {
     egui::Id::unique("sc_manufacture_form_below")
 }
 
-/// The `tabs` of a form, each with whether something in it needs a look, and beside them the
-/// `rows` of the open one. A tab that is not among them is not opened: the first is.
+/// The `tabs` of a form along its top, each with whether something in it needs a look, and under
+/// them the `rows` of the open one (decision 0065 of the CAM work: the rows have the form's whole
+/// width). A tab that is not among them is not opened: the first is.
 pub(super) fn page(ui: &mut egui::Ui, open: &mut Tab, tabs: &[(Tab, bool)], rows: impl FnOnce(&mut egui::Ui, Tab)) {
     let t = Tokens::get();
     if !tabs.iter().any(|(tab, _)| tab == open) {
         *open = tabs.first().map_or(Tab::Tool, |(tab, _)| *tab);
     }
-    let font = egui::FontId::proportional(t.font_small);
-    let widest =
-        tabs.iter().map(|(tab, _)| ui.painter().layout_no_wrap(tab.name().to_owned(), font.clone(), t.form_ink).size().x).fold(0.0_f32, f32::max);
-    let size = vec2((widest + t.space_8 * 2.0).clamp(t.control_height * 2.0, t.control_height * 3.5), t.control_height + t.space_24);
-    let column = size.y * tabs.len() as f32;
-    // The rows take what the screen leaves beside the window's own header and buttons and what is
-    // below them, and at least as much as the tabs.
-    let below = ui.data(|d| d.get_temp::<f32>(below_memory())).unwrap_or(0.0);
-    let screen = ui.ctx().content_rect().height() - t.form_header_height - t.form_footer_height - t.space_24 * 4.0;
-    let room = (screen - below).max(column);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = t.space_12;
-        ui.allocate_ui_with_layout(vec2(size.x, column), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+    let strip = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = t.space_4;
             for (tab, look) in tabs {
-                if button(ui, size, *tab, *tab == *open, *look).clicked() {
+                if button(ui, *tab, *tab == *open, *look).clicked() {
                     *open = *tab;
                 }
             }
+        })
+        .response
+        .rect;
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    t.secondary_hline(ui.painter(), line.x_range(), line.center().y, t.dialog_rule);
+    // The rows take what the screen leaves beside the window's own header and buttons, the tabs and
+    // what is below them.
+    let below = ui.data(|d| d.get_temp::<f32>(below_memory())).unwrap_or(0.0);
+    let screen = ui.ctx().content_rect().height() - t.form_header_height - t.form_footer_height - t.space_24 * 4.0 - strip.height();
+    let least = t.control_height * 4.0;
+    let room = (screen - below).max(least);
+    let tab = *open;
+    egui::ScrollArea::vertical()
+        .id_salt(("manufacture_form_tab", tab.key()))
+        .max_height(room)
+        .min_scrolled_height(least)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = t.form_gap_y;
+            ui.add_space(t.space_4);
+            rows(ui, tab);
         });
-        let tab = *open;
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(column);
-            egui::ScrollArea::vertical()
-                .id_salt(("manufacture_form_tab", tab.key()))
-                .max_height(room)
-                .min_scrolled_height(column)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = t.form_gap_y;
-                    rows(ui, tab);
-                });
-        });
-    });
 }
 
-/// One tab: its symbol, its name under it, and a dot where something in it needs a look.
-fn button(ui: &mut egui::Ui, size: egui::Vec2, tab: Tab, on: bool, look: bool) -> egui::Response {
+/// One tab: its name, underlined when it is open, and a dot after it where something in it needs a
+/// look.
+fn button(ui: &mut egui::Ui, tab: Tab, on: bool, look: bool) -> egui::Response {
     let t = Tokens::get();
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let name = tab.name();
-    if on || response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, t.control_radius, if on { t.selected_bg } else { t.hover });
+    let ink = if on { t.form_primary } else { t.form_ink };
+    let font = if on { crate::ui_kit::type_face::semibold(t.font_label) } else { egui::FontId::proportional(t.font_label) };
+    let galley = ui.painter().layout_no_wrap(name.to_owned(), font, ink);
+    let dot = if look { t.space_8 + t.space_4 } else { 0.0 };
+    let size = vec2(galley.size().x + dot + t.space_12 * 2.0, t.control_height + t.space_8);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
     }
     if response.has_focus() {
         ui.painter().rect_stroke(rect, t.control_radius, Stroke::new(1.0, t.form_primary), egui::StrokeKind::Inside);
     }
-    let ink = if on { t.form_primary } else { t.form_ink };
-    let symbol = Rect::from_center_size(pos2(rect.center().x, rect.top() + t.space_8 + t.space_10), vec2(t.space_16, t.space_16));
-    tab.paint(ui.painter(), symbol, ink);
-    if look {
-        ui.painter().circle_filled(symbol.right_top() + vec2(t.space_6, 0.0), t.space_4, t.warning);
-    }
-    let mut job = egui::text::LayoutJob::simple_singleline(name.to_owned(), egui::FontId::proportional(t.font_small), ink);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - t.space_4).max(0.0));
-    let galley = ui.painter().layout_job(job);
-    let at = pos2(rect.center().x - galley.size().x / 2.0, rect.bottom() - t.space_6 - galley.size().y);
+    let at = pos2(rect.left() + t.space_12, rect.center().y - galley.size().y / 2.0);
+    let text = Rect::from_min_size(at, galley.size());
     ui.painter().galley(at, galley, ink);
+    if look {
+        ui.painter().circle_filled(pos2(text.right() + t.space_8, text.top() + t.space_4), t.space_4, t.warning);
+    }
+    if on {
+        let y = rect.bottom() - 1.0;
+        ui.painter().line_segment([pos2(rect.left() + t.space_4, y), pos2(rect.right() - t.space_4, y)], Stroke::new(2.0, t.form_primary));
+    }
     // Said in words too: a dot alone is nothing to a screen reader.
     let said = if look { solidcraft_ui_text::format("manufacture.tab_look", &[("tab", name)]) } else { name.to_owned() };
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, &said));
     solidcraft_ui_registry::publish_target(&format!("dialog:form_tab:{}", tab.key()), rect);
     response.backing_on_hover_text(said)
+}
+
+/// The heading of a group of a tab's rows (decision 0065 of the CAM work: "Speed and feed",
+/// "Stepdown"), the message `heading`: smaller than a row's name, and dimmer.
+pub(super) fn group(ui: &mut egui::Ui, heading: &str) {
+    let t = Tokens::get();
+    ui.add_space(t.space_4);
+    ui.label(egui::RichText::new(tr(heading)).size(t.font_small).strong().color(t.form_dim));
 }
 
 /// What stays in view under the tabs and their rows, whichever tab is open.
@@ -212,6 +181,46 @@ fn tab_of(warning: &Warning) -> Tab {
 /// Whether one of `warnings` is about something on `tab`.
 pub(super) fn warned(warnings: &[Warning], tab: Tab) -> bool {
     warnings.iter().any(|warning| tab_of(warning) == tab)
+}
+
+/// The foot of a form, the same whichever tab is open (decision 0065 of the CAM work): one line with
+/// how many warnings there are (a click shows them, and a click on one opens its tab) and `facts`
+/// (each a name and its value: what the strategy worked out, the cutting time), then the warnings
+/// when they are shown. They are shown until hidden, and at first where there is one.
+pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], facts: &[(&str, &str)]) {
+    let t = Tokens::get();
+    let key = egui::Id::unique("sc_manufacture_form_strip_hidden");
+    let hidden = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = t.space_12;
+        if !warnings.is_empty() {
+            let count = warnings.len().to_string();
+            let words = solidcraft_ui_text::format("manufacture.strip_to_check", &[("count", &count)]);
+            let shown = if hidden { tr("manufacture.strip_show") } else { tr("manufacture.strip_hide") };
+            // The kit's warning line, which a click shows or hides the warnings with (as `to_do`'s lines open a tab).
+            let said = format!("{words} · {shown}");
+            let toggle = ui_kit::status_line(ui, &said, ui_kit::StatusTone::Warning).interact(egui::Sense::click());
+            toggle.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
+            if toggle.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            solidcraft_ui_registry::publish_target("dialog:form_strip_warnings", toggle.rect);
+            if toggle.clicked() {
+                ui.data_mut(|d| d.insert_temp(key, !hidden));
+            }
+        }
+        // Each its name, then its value: two words a screen reader says apart.
+        for (name, value) in facts {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = t.space_4;
+                ui.label(egui::RichText::new(*name).size(t.font_label).color(t.form_dim));
+                ui.label(egui::RichText::new(*value).size(t.font_label).color(t.form_ink));
+            });
+        }
+    });
+    if !hidden {
+        to_check(ui, open, warnings);
+    }
 }
 
 /// What the engine warns of, below the rows: a click on a warning opens its tab.

@@ -5890,6 +5890,32 @@ fn new_setup_stands_the_part_on_the_face_clicked() {
     assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "explicit", "z": [0.0, -1.0, 0.0], "x": [1.0, 0.0, 0.0]}));
 }
 
+/// Heights you can see (decision 0063): beside each height what it comes to. Worked out by hand for the
+/// block 60 x 40 x 20 in the vise setup (1 mm of stock on top, the origin on the stock's top): the
+/// clearance is Z 25 and the retract Z 5, and an outside contour cuts down to the part's bottom, Z -21. A
+/// clearance 10 above the setup's comes to Z 35.
+#[test]
+fn the_heights_tab_says_what_each_height_comes_to() {
+    let mut h = harness();
+    faced(&mut h);
+    ribbon(&mut h, "cam.op.contour");
+    form_tab(&mut h, "heights");
+    h.frames(3);
+    let decimals = h.app.preferences.length_decimals;
+    let length = move |z: f64| solidcraft_engine::doc::display_units::format_length(z, "mm", decimals);
+    let shows = |h: &Harness, key: &str, z: f64| h.widget(&solidcraft_ui_text::format(key, &[("z", &length(z))])).is_some();
+    let seen = contour_form(&mut h).worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).unwrap();
+    assert_eq!((seen.clearance, seen.retract, seen.lowest_cut, seen.stock.0, seen.part), (25.0, 5.0, Some(-21.0), 0.0, (-1.0, -21.0)));
+    assert!(shows(&h, "manufacture.height_comes_to", 25.0) && shows(&h, "manufacture.height_comes_to", 5.0), "the clearance and the retract");
+    assert!(shows(&h, "manufacture.height_lowest_cut", -21.0), "the lowest cut");
+    // Over them the side view of them is drawn.
+    assert!(solidcraft_ui_registry::handle_at("dialog:heights_side_view").is_some());
+    contour_form(&mut h).heights.set("clearance", "setup", 10.0);
+    h.frames(4);
+    assert!(shows(&h, "manufacture.height_comes_to", 35.0), "a clearance 10 above the setup's");
+    assert_eq!(contour_form(&mut h).worked.get().map(|(_, preview)| preview.travel), Some([35.0, 5.0]));
+}
+
 #[test]
 fn new_setup_puts_the_setup_on_a_machine_and_its_tools_run_to_its_top_speed() {
     let mut h = harness();
