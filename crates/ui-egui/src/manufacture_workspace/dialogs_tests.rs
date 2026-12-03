@@ -1762,7 +1762,10 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     (form.lead, form.typed_lead, form.tabs) = (5.0, true, 2);
     h.frames(3);
     assert!(h.widget("3 × 3.67 mm").is_some(), "11 mm in three levels");
-    assert!(h.widget(tr("manufacture.contour_tabs_note")).is_some() && h.widget(tr("manufacture.contour_loose")).is_none());
+    // The form no longer warns that the part is loose. (The Browser's row of the first contour, which has no tabs, still
+    // does: its words are that row's description, decision 0066.)
+    let loose = contour_form(&mut h).worked.get().is_some_and(|(_, preview)| preview.warnings.iter().any(|w| matches!(w.about, About::Holding)));
+    assert!(h.widget(tr("manufacture.contour_tabs_note")).is_some() && !loose);
     assert!(h.widget(tr("manufacture.contour_tab_width")).is_some() && h.widget(tr("manufacture.contour_tab_height")).is_some());
     let form = contour_form(&mut h);
     assert_eq!((form.tab_width, form.tab_height, form.worked.trouble()), (6.0, 2.0, None));
@@ -6927,10 +6930,13 @@ fn the_browser_marks_what_to_check_and_what_has_no_toolpath() {
     // On hover, each says what the form says: the warning in the form's units, why there is no toolpath, and the
     // setup which of its operations those are.
     let flutes = "of flutes: chips can pack, and a shank wider than the hole hits the part. Use a longer tool, or check it in the simulation.";
-    let mm = format!("The holes go 52.6026 mm deep, past tool 1's 40 mm {flutes}");
-    let both = format!("The holes go 52.6026 mm (2.071 in) deep, past tool 1's 40 mm (1.5748 in) {flutes}");
+    // To the tip: 50.8 mm, 2.000 in.
+    let mm = format!("The holes go 50.8 mm deep, past tool 1's 40 mm {flutes}");
+    let both = format!("The holes go 50.8 mm (2.000 in) deep, past tool 1's 40 mm (1.5748 in) {flutes}");
     let gone = "The hole picked at X 1.000 mm Y 2.000 mm Z 3.000 mm is not there now: no hole the setup can drill has its wall or bottom there; pick it again.";
-    let said = |h: &Harness, id: &str, name: &str| super::browser::operation_mark(&h.app, id, name).map(|(status, tip)| (status, tip.plain()));
+    let said = |h: &Harness, id: &str, name: &str| {
+        crate::manufacture_workspace::browser::operation_mark(&h.app, id, name).map(|(status, tip)| (status, tip.plain()))
+    };
     assert_eq!(said(&h, "op-1", "Drill 1"), None);
     assert_eq!(said(&h, "op-2", "Drill 2"), Some((Status::Warning, mm.clone())));
     assert_eq!(said(&h, "op-3", "Drill 3"), Some((Status::Error, gone.to_string())));
@@ -6942,10 +6948,10 @@ fn the_browser_marks_what_to_check_and_what_has_no_toolpath() {
         let marks: Vec<_> = ["op-1", "op-2", "op-3"]
             .into_iter()
             .zip(["Drill 1", "Drill 2", "Drill 3"])
-            .map(|(id, name)| (name, super::browser::operation_mark(&h.app, id, name)))
+            .map(|(id, name)| (name, crate::manufacture_workspace::browser::operation_mark(&h.app, id, name)))
             .collect();
         let named: Vec<_> = marks.iter().map(|(name, mark)| (*name, mark.as_ref())).collect();
-        super::browser::setup_mark(&named).map(|(status, tip)| (status, tip.plain()))
+        crate::manufacture_workspace::browser::setup_mark(&named).map(|(status, tip)| (status, tip.plain()))
     };
     assert_eq!(of_setup(&h), Some((Status::Error, "No toolpath: Drill 3\nTo check: Drill 2".to_string())));
     // Out of the program, an operation is not marked; the setup's mark is then its other operations'.
