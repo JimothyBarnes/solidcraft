@@ -1726,13 +1726,13 @@ impl SetupForm {
                 }
                 helped(ui, "manufacture.help_setup_orientation", |ui| ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words()));
                 ui.horizontal_wrapped(|ui| {
-                    if ui_kit::text_button(ui, tr("manufacture.orientation_flip"), true).clicked() {
+                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_flip"), "turn_around", true, false).clicked() {
                         self.turn = self.turn.flipped();
                     }
-                    if ui_kit::text_button(ui, tr("manufacture.orientation_rotate"), true).clicked() {
+                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked() {
                         self.turn = self.turn.rotated();
                     }
-                    if ui_kit::text_button(ui, tr("manufacture.orientation_reset"), !self.turn.is_model()).clicked() {
+                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
                         self.turn = Turn::default();
                     }
                 });
