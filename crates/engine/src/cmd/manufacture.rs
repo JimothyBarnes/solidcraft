@@ -2540,7 +2540,7 @@ impl std::fmt::Write for Numbered {
 }
 
 /// What simulations lately found ([`Playback::found`]): by a number for all they depend on.
-static FOUND: std::sync::Mutex<Vec<(u64, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+static FOUND: std::sync::Mutex<Vec<(u64, (Vec<String>, Vec<Finding>))>> = std::sync::Mutex::new(Vec::new());
 
 impl Playback {
     fn new(placement: Placement, blank: solidcraft_cam::Simulation, operations: Vec<PlaybackOperation>) -> Playback {
@@ -2569,10 +2569,13 @@ impl Playback {
     }
 
     /// What cutting all of it found, in a line each, for the sheet and for a program: it is the
-    /// last look before the machine.
-    fn found(&self) -> Vec<String> {
-        let found = read_or_kept(&FOUND, self.number(), || Ok(lines_of(&self.at(f64::INFINITY).map_err(|e| bad("cam.simulate", e))?.0)));
-        found.unwrap_or_else(|why| vec![format!("The simulation could not be run: {}", said(why))])
+    /// last look before the machine. And each thing found, where it is (decision 0068 of the CAM work).
+    fn found(&self) -> (Vec<String>, Vec<Finding>) {
+        let found = read_or_kept(&FOUND, self.number(), || {
+            let done = self.at(f64::INFINITY).map_err(|e| bad("cam.simulate", e))?.0;
+            Ok((lines_of(&done), findings_of(&done)))
+        });
+        found.unwrap_or_else(|why| (vec![format!("The simulation could not be run: {}", said(why))], Vec::new()))
     }
 
     /// How far along the setup's toolpaths the end of move `move_index` of operation `operation` is,
@@ -2789,6 +2792,50 @@ fn simulate(s: &mut Session, p: &Value) -> Result<Value> {
                 .collect(),
         },
     )
+}
+
+/// What a thing a simulation found is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FindingKind {
+    /// A cut into the part.
+    Gouge,
+    /// A rapid through material.
+    Rapid,
+    /// The tool's shank or holder in material.
+    Body(BodyPart),
+}
+
+/// One thing a simulation found, where it is (decision 0068 of the CAM work).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finding {
+    pub kind: FindingKind,
+    /// Which of the setup's operations (those in the program, in their order), and which of its moves (a hole is one).
+    pub operation: usize,
+    pub move_index: usize,
+    /// Where, in the setup's WCS, and how deep, mm.
+    pub at: solidcraft_kernel::api::Vec3,
+    pub depth: f64,
+}
+
+/// What the simulation `done` found, each thing where it is: cuts into the part first, then rapids through
+/// material, then the tool's body in material; each in the program's order. The simulation keeps the first
+/// hundred of each, and the deepest.
+pub fn findings_of(done: &Simulated) -> Vec<Finding> {
+    let sim = &done.stock;
+    let found = |kind: FindingKind, operation: usize, move_index: usize, at: solidcraft_kernel::api::Vec3, depth: f64| Finding {
+        kind,
+        operation,
+        move_index,
+        at,
+        depth,
+    };
+    let mut gouges: Vec<Finding> = sim.gouges.iter().map(|g| found(FindingKind::Gouge, g.operation, g.move_index, g.at, g.depth)).collect();
+    let mut rapids: Vec<Finding> = sim.rapid_hits.iter().map(|h| found(FindingKind::Rapid, h.operation, h.move_index, h.at, h.depth)).collect();
+    let mut bodies: Vec<Finding> = sim.body_hits.iter().map(|h| found(FindingKind::Body(h.part), h.operation, h.move_index, h.at, h.depth)).collect();
+    for list in [&mut gouges, &mut rapids, &mut bodies] {
+        list.sort_by_key(|f| (f.operation, f.move_index));
+    }
+    gouges.into_iter().chain(rapids).chain(bodies).collect()
 }
 
 /// A part of a tool that does not cut, in a word.
@@ -3135,7 +3182,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     notes.extend(super::cam_bodies::note(s, setup));
     // What the simulation found.
     match manufacture_playback(s, &setup.id, None) {
-        Ok(playback) => notes.extend(playback.found()),
+        Ok(playback) => notes.extend(playback.found().0),
         Err(why) => notes.push(format!("The simulation could not be run: {why}")),
     }
     let used: Vec<u32> = operations.iter().map(|o| o.tool).collect();
@@ -3195,7 +3242,7 @@ fn setup_sheet(s: &mut Session, p: &Value) -> Result<Value> {
 fn post(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.post";
     let p: CamPostParams = parse(CMD, "parameters", p)?;
-    let (posted, notes, warnings) = posted_program(s, CMD, &p)?;
+    let (posted, notes, warnings, _) = posted_program(s, CMD, &p)?;
     if let Some(path) = &p.path {
         write_file(CMD, path, posted.text.as_bytes(), p.overwrite, "the program")?;
     }
@@ -3225,6 +3272,18 @@ pub struct ProgramPreview {
     pub notes: Vec<String>,
     /// Those of the notes to check before the program is run.
     pub warnings: Vec<String>,
+    /// What the simulation found of it, each where the program is.
+    pub findings: Vec<ProgramFinding>,
+}
+
+/// A thing the simulation found of a program, and where the program is (decision 0068 of the CAM work).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgramFinding {
+    pub finding: Finding,
+    /// Its operation's name.
+    pub operation: String,
+    /// The line of the program its move ends on (counted from 1), where it was written.
+    pub line: Option<usize>,
 }
 
 /// The program `cam.post` would write from `params`, without writing a file: for Post Process
@@ -3233,9 +3292,10 @@ pub struct ProgramPreview {
 pub fn manufacture_program(s: &Session, params: &Value) -> std::result::Result<ProgramPreview, String> {
     const CMD: &str = "cam.preview";
     let p: CamPostParams = parse(CMD, "parameters", given(params)).map_err(said)?;
-    let (posted, notes, warnings) = posted_program(s, CMD, &p).map_err(said)?;
+    let (posted, notes, warnings, findings) = posted_program(s, CMD, &p).map_err(said)?;
     Ok(ProgramPreview {
         warnings,
+        findings,
         lines: posted.text.lines().count(),
         moves: posted.written.moves.len(),
         notes: notes.into_iter().chain(posted.notes).collect(),
@@ -3267,8 +3327,9 @@ fn in_units(notes: Vec<String>, units: LengthUnit) -> Vec<String> {
 
 /// A setup's program as `p` asks for it, read back, and what its operations had to say. It
 /// writes no file.
-/// A setup's program, what there is to say of it, and what of that is to be checked before it is run.
-fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, Vec<String>, Vec<String>)> {
+/// A setup's program, what there is to say of it, what of that is to be checked before it is run, and what the
+/// simulation found of it, each at its line.
+fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, Vec<String>, Vec<String>, Vec<ProgramFinding>)> {
     let d = load(s, cmd)?;
     let setup = d.setups.iter().find(|x| x.id == p.setup).ok_or_else(|| bad(cmd, format!("the design has no setup '{}'", p.setup)))?;
     let post = super::cam_posts::named(cmd, &p.post)?;
@@ -3329,16 +3390,22 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     }
     // Operations that follow one another with the same tool keep it: no change to the tool that
     // is in the spindle, and nothing stopped for one (decision 0022 of the CAM work).
-    let marks: Vec<usize> = starts.iter().map(|start| start.0).collect();
-    let (program, at) =
-        program.ok_or_else(|| bad(cmd, format!("setup '{}' has no operations to post", setup.id)))?.without_needless_changes_marked(&marks);
     // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
-    let found = match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
+    let (found, spots) = match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
         Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
-        Err(why) => vec![format!("The simulation could not be run: {why}")],
+        Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
     };
+    // Where each operation starts, and each thing found is, in the program as it is posted: marks of the moves
+    // they are at (a thing found is at a move, and every move is kept).
+    let spots: Vec<(Finding, usize)> =
+        spots.into_iter().filter_map(|f| starts.get(f.operation).map(|start| start.0 + f.move_index).map(|k| (f, k))).collect();
+    let marks: Vec<usize> = starts.iter().map(|start| start.0).chain(spots.iter().map(|(_, k)| *k)).collect();
+    let (program, mut at) =
+        program.ok_or_else(|| bad(cmd, format!("setup '{}' has no operations to post", setup.id)))?.without_needless_changes_marked(&marks);
+    let spot_marks = at.split_off(starts.len());
+    let names: Vec<String> = starts.iter().map(|start| start.1.clone()).collect();
     notes.extend(found.iter().cloned());
     // What the program says of itself: each operation's name where it starts, and its tools. Which
     // tool each has is said by its place, as several may have one number.
@@ -3362,10 +3429,19 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     };
     let mut posted = post.write(&program, &ctx).map_err(|e| bad(cmd, e.to_string()))?;
     posted.notes = in_units(std::mem::take(&mut posted.notes), units);
+    let findings = spots
+        .into_iter()
+        .zip(spot_marks)
+        .map(|((finding, _), k)| {
+            let line = posted.move_lines.get(k).copied().flatten();
+            let operation = names.get(finding.operation).cloned().unwrap_or_default();
+            ProgramFinding { finding, operation, line }
+        })
+        .collect();
     // What it found comes first of what is to be checked: the most there is to check, and first to be seen.
     let rest = notes.iter().filter(|note| !only_noted.contains(note) && !found.contains(note));
     let warnings = found.iter().chain(rest).cloned().collect();
-    Ok((posted, in_units(notes, units), in_units(warnings, units)))
+    Ok((posted, in_units(notes, units), in_units(warnings, units), findings))
 }
 
 #[cfg(test)]

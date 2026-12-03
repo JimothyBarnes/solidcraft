@@ -100,6 +100,28 @@ N200 M30
 }
 
 #[test]
+fn each_move_is_found_at_the_last_line_it_was_written_on() {
+    // Decision 0068 of the CAM work. The bracket as the Fanuc-style post writes it (the test above), its lines counted
+    // from 1 at the tape mark: the rapid down to the first cut ends at line 13 (N110 G43 H1 Z5., after N100 G0 X10. Y0.),
+    // the plunge is line 14, the arc line 16 (after the plane, N130 G17), the retract line 17. The tool change, the
+    // spindle and the coolant are lines 9, 10 and 11, and so on.
+    let posted = Post::builtin("fanuc_mill").unwrap().write(&bracket(), &ctx()).unwrap();
+    assert_eq!(posted.move_lines, [Some(9), Some(10), Some(11), Some(13), Some(14), Some(16), Some(17), Some(18), Some(19)]);
+    let line = |n: usize| posted.text.lines().nth(n - 1).unwrap_or_default();
+    assert_eq!(
+        [line(13), line(14), line(16), line(17)],
+        ["N110 G43 H1 Z5.", "N120 G1 Z-1. F200.", "N140 G3 X0. Y10. I-10. J0. F400.", "N150 G0 Z5."]
+    );
+    // One for each move posted, the others' lines included, in both posts.
+    for post in ["fanuc_mill", "haas_mill"] {
+        let posted = Post::builtin(post).unwrap().write(&holes(), &ctx()).unwrap();
+        assert_eq!(posted.move_lines.len(), holes().moves.len(), "{post}");
+        assert!(posted.move_lines.iter().flatten().all(|n| *n >= 1 && *n <= posted.text.lines().count()), "{post}");
+        assert!(posted.move_lines.windows(2).all(|w| w[0] <= w[1] || w[0].is_none() || w[1].is_none()), "{post}: in order");
+    }
+}
+
+#[test]
 fn a_hand_made_toolpath_reads_back_within_a_micron_from_both_posts() {
     // P0's acceptance (SPEC §5): post, read back, the same moves within 1e-6 mm.
     let mut tp = bracket();
