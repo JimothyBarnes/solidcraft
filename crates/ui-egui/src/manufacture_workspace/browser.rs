@@ -5,7 +5,10 @@
 //! order as well. The eyes of the active setup and its operations, whose toolpaths are the ones
 //! drawn, show and hide those: only the picture, not what is simulated or posted. The active
 //! setup's operations, and the setup, are marked at their rows' ends where there is something to
-//! check or no toolpath, the words on hover (decision 0066 of the CAM work).
+//! check or no toolpath, the words on hover (decision 0066 of the CAM work). The active setup's
+//! operations in the program can be selected, as the design's rows are: the toolpaths of those
+//! selected are drawn bright and the others faint; a click on the setup selects none (decision
+//! 0067).
 use egui::Id;
 use serde_json::{Value, json};
 use solidcraft_theme::Tokens;
@@ -14,7 +17,7 @@ use super::dialogs::Target;
 use crate::SolveApp;
 use crate::ui_kit::{
     Item, Row, Status, StatusTip, Text,
-    browser::{Event, Node, NodeMenu, RowOut, Rows},
+    browser::{Event, How, Node, NodeMenu, RowOut, Rows, Selectable},
 };
 
 /// The menu entry that opens a row's form; the other entries are commands.
@@ -23,6 +26,17 @@ const EDIT: &str = "manufacture.edit";
 /// `cam.op.move`, under two names.
 const MOVE_UP: &str = "manufacture.move_up";
 const MOVE_DOWN: &str = "manufacture.move_down";
+
+/// The kind of selectable row an operation's is: a Shift range takes operations only.
+const OPERATION_ROWS: u32 = 1;
+
+/// What a click in the browser did to which operations are selected.
+pub(super) enum Pick {
+    /// The setup's row: none.
+    Nothing,
+    /// An operation's row, and how.
+    Operation(String, How),
+}
 
 /// What a row's menu or a double click asked for.
 enum Ask {
@@ -127,6 +141,12 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
     let uid = app.session.uid;
     let kept = |id: &String| data.setups.iter().flat_map(|s| &s.operations).any(|op| op.id == *id);
     app.manufacture_workspace.hidden_toolpaths.retain(|(design, id)| *design != uid || kept(id));
+    // Nor selected; and only the active setup's are.
+    let in_active = |id: &String| data.setups.iter().filter(|s| active.as_ref() == Some(&s.id)).flat_map(|s| &s.operations).any(|op| op.id == *id);
+    app.manufacture_workspace.selected_operations.retain(|(design, id)| *design != uid || in_active(id));
+    let mut pick = None;
+    // The selectable rows, each by its row's id, in the order drawn: what a Shift range names.
+    let mut by_row: Vec<(u64, String)> = Vec::new();
     let mut eyes: Vec<(String, bool)> = Vec::new();
     let mut asks = Vec::new();
     let duplicate = app.tr("manufacture.duplicate").to_string();
@@ -149,6 +169,9 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         let (open, events) = branch(app, rows, &key, item, true, NodeMenu::Items(&entries));
         if events.iter().any(|event| matches!(event, Event::Activate(_))) {
             app.manufacture_workspace.active_setup = Some(setup.id.clone());
+        }
+        if events.iter().any(|event| matches!(event, Event::Activate(_) | Event::Click(_))) {
+            pick = Some(Pick::Nothing);
         }
         if let Some(visible) = eye_set(&events) {
             eyes.extend(drawn.iter().map(|id| (id.to_string(), visible)));
@@ -175,12 +198,26 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                     label: &label,
                     name: true,
                     dim: op.suppressed,
+                    selected: super::operation_selected(app, &op.id),
                     eye,
                     status,
                     status_tip: tip,
                     ..Row::default()
                 };
-                let out = row(rows, &key, item, NodeMenu::Items(&entries));
+                // Those whose toolpaths are drawn can be selected.
+                let select = if eye.is_some() {
+                    by_row.push((crate::browser::node_id(&key), op.id.clone()));
+                    Selectable::Yes(OPERATION_ROWS)
+                } else {
+                    Selectable::No
+                };
+                let out = row(rows, &key, item, select, NodeMenu::Items(&entries));
+                if let Some(how) = out.events.iter().find_map(|event| match event {
+                    Event::Select { how, .. } => Some(how.clone()),
+                    _ => None,
+                }) {
+                    pick = Some(Pick::Operation(op.id.clone(), how));
+                }
                 if let Some(visible) = eye_set(&out.events) {
                     eyes.push((op.id.clone(), visible));
                 }
@@ -202,12 +239,17 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                 let key = format!("manufacture:browser:tool:{}", tool.reference());
                 let label = format!("T{} {}", tool.number, tool.name);
                 let entries = || menu("cam.tool.delete", json!({"number": tool.reference()}));
-                let out = row(rows, &key, Row { depth: 1, icon: "cam_tool", label: &label, name: true, ..Row::default() }, NodeMenu::Items(&entries));
+                let item = Row { depth: 1, icon: "cam_tool", label: &label, name: true, ..Row::default() };
+                let out = row(rows, &key, item, Selectable::No, NodeMenu::Items(&entries));
                 asked(out.events, || Target::Tool(tool.reference()), &mut asks);
             }
         }
     }
     rows.ui().add_space(t.space_4);
+    if let Some(pick) = pick {
+        let now = selected_after(&by_row, |id| super::operation_selected(app, id), pick);
+        super::select_operations(app, now);
+    }
     for (id, visible) in eyes {
         super::show_toolpath(app, &id, visible);
     }
@@ -240,8 +282,23 @@ fn operation_icon(operation: &impl serde::Serialize) -> &'static str {
     }
 }
 
-fn row(rows: &mut Rows<'_>, key: &str, row: Row<'_>, menu: NodeMenu<'_>) -> RowOut {
-    rows.row(Node { id: crate::browser::node_id(key), key, row, menu, ..Node::default() })
+fn row(rows: &mut Rows<'_>, key: &str, row: Row<'_>, select: Selectable, menu: NodeMenu<'_>) -> RowOut {
+    rows.row(Node { id: crate::browser::node_id(key), key, row, select, menu, ..Node::default() })
+}
+
+/// The operations selected after `pick`, of the selectable rows `by_row` (each by its row's id, in
+/// the order drawn), where `selected` says which are selected now.
+pub(super) fn selected_after(by_row: &[(u64, String)], selected: impl Fn(&str) -> bool, pick: Pick) -> Vec<String> {
+    let now = || by_row.iter().filter(|(_, id)| selected(id)).map(|(_, id)| id.clone());
+    let named = |rows: &[u64]| by_row.iter().filter(|(row, _)| rows.contains(row)).map(|(_, id)| id.clone()).collect::<Vec<_>>();
+    match pick {
+        Pick::Nothing => Vec::new(),
+        Pick::Operation(id, How::Only) => vec![id],
+        Pick::Operation(id, How::Toggle) if selected(&id) => now().filter(|other| *other != id).collect(),
+        Pick::Operation(id, How::Toggle) => now().chain([id]).collect(),
+        Pick::Operation(_, How::Range(rows)) => named(&rows),
+        Pick::Operation(_, How::RangeAdd(rows)) => now().chain(named(&rows)).collect(),
+    }
 }
 
 fn fold_id(app: &SolveApp, rows: &mut Rows<'_>, key: &str) -> Id {
@@ -253,7 +310,7 @@ fn branch(app: &SolveApp, rows: &mut Rows<'_>, key: &str, mut item: Row<'_>, def
     let id = fold_id(app, rows, key);
     let mut open = rows.ui().data(|data| data.get_temp::<bool>(id)).unwrap_or(default_open);
     item.fold = Some(open);
-    let mut events = row(rows, key, item, menu).events;
+    let mut events = row(rows, key, item, Selectable::No, menu).events;
     events.retain(|event| match event {
         Event::Fold { open: now, .. } => {
             rows.ui().data_mut(|data| data.insert_temp(id, *now));
