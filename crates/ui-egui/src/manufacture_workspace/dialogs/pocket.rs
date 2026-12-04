@@ -269,7 +269,10 @@ impl PocketForm {
         // An operation being changed keeps its pockets: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.find(app, &json!({"id": setup}), || manufacture_pockets(&app.session, &setup)) {
+            if self.found.find_beside(app, &json!({"id": setup}), {
+                let setup = setup.clone();
+                move |s| manufacture_pockets(s, &setup)
+            }) {
                 // Other pockets: the first choice again. A choice and the picks are places in the list.
                 (self.pocket, self.suited_to) = (0, None);
             }
@@ -299,7 +302,10 @@ impl PocketForm {
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.pocket", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.pocket", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -619,7 +625,7 @@ impl PocketForm {
                     .into_iter()
                     .filter_map(|(name, value)| value.map(|value| (name, value)))
                     .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

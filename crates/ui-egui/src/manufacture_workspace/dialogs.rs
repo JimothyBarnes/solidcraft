@@ -578,6 +578,39 @@ pub(super) fn plain_names(said: &str) -> String {
     out
 }
 
+/// How long a form waits for work it started beside the window before it shows what it had, and that it is
+/// working: what is quick is shown at once, as when it was worked out on the window's thread.
+const QUICK: std::time::Duration = std::time::Duration::from_millis(150);
+
+#[cfg(test)]
+thread_local! {
+    /// Tests wait for every answer (none of them depends on time), but the one that sets this to wait no time at all.
+    static WAIT_IN_TESTS: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
+/// How long to wait for an answer before going on without it.
+#[cfg(not(test))]
+fn wait_for_answer() -> Option<std::time::Duration> {
+    Some(QUICK)
+}
+
+/// In tests, forever (none of them depends on time), but in one that says otherwise (and never longer than outside tests).
+#[cfg(test)]
+fn wait_for_answer() -> Option<std::time::Duration> {
+    WAIT_IN_TESTS.with(std::cell::Cell::get).map(|wait| wait.min(QUICK))
+}
+
+/// Work a form started beside the window (decision 0070 of the CAM work), and what it was asked for.
+struct Beside<T> {
+    key: u64,
+    asked: u64,
+    tool: Option<u64>,
+    /// A list of things found ([`Worked::find_beside`]) or not.
+    finding: bool,
+    since: web_time::Instant,
+    answer: std::sync::mpsc::Receiver<Result<T, String>>,
+}
+
 /// What a form's parameters would make, worked out again when they or the design change.
 struct Worked<T> {
     /// What it was last worked out for.
@@ -594,11 +627,18 @@ struct Worked<T> {
     result: Result<T, String>,
     /// The number of the tool it was last worked out with, for an operation's form.
     tool: Option<u64>,
+    /// The work running beside the window, if any: one at a time.
+    beside: Option<Beside<T>>,
 }
 
 impl<T> Worked<T> {
     fn new() -> Worked<T> {
-        Worked { key: None, asked: None, number: 0, last: None, changed: false, result: Err(String::new()), tool: None }
+        Worked { key: None, asked: None, number: 0, last: None, changed: false, result: Err(String::new()), tool: None, beside: None }
+    }
+
+    /// How long the work running beside the window has taken so far, while there is some.
+    fn working(&self) -> Option<std::time::Duration> {
+        self.beside.as_ref().map(|beside| beside.since.elapsed())
     }
 
     /// Works it out with `make` if `params` or the design changed since the last time; whether
@@ -608,12 +648,17 @@ impl<T> Worked<T> {
         if self.key == Some(key) {
             return false;
         }
-        (self.key, self.asked, self.number) = (Some(key), Some(asked), key);
-        self.result = make();
-        if self.result.is_ok() {
-            self.tool = params.get("tool").and_then(Value::as_u64);
-        }
+        self.worked_out(key, asked, params.get("tool").and_then(Value::as_u64), make());
         true
+    }
+
+    /// Takes up what was worked out for `key`.
+    fn worked_out(&mut self, key: u64, asked: u64, tool: Option<u64>, result: Result<T, String>) {
+        (self.key, self.asked, self.number) = (Some(key), Some(asked), key);
+        self.result = result;
+        if self.result.is_ok() {
+            self.tool = tool;
+        }
     }
 
     /// [`Worked::refresh`] for a list of things found on the model, which what is picked in a form
@@ -629,8 +674,15 @@ impl<T> Worked<T> {
         if self.key == Some(key) {
             return false;
         }
+        self.found(key, asked, make())
+    }
+
+    /// Takes up a list found for `key`: whether there is another list.
+    fn found(&mut self, key: u64, asked: u64, found: Result<T, String>) -> bool
+    where
+        T: PartialEq,
+    {
         self.key = Some(key);
-        let found = make();
         if self.asked != Some(asked) {
             (self.asked, self.number, self.last, self.changed) = (Some(asked), key, None, false);
             self.result = found;
@@ -659,6 +711,139 @@ impl<T> Worked<T> {
         let asked = h.finish();
         app.session.revision.hash(&mut h);
         (asked, h.finish())
+    }
+
+    /// [`Worked::refresh`] beside the window (decision 0070 of the CAM work): `make` works it out on a copy of the
+    /// design, on a worker, while the window goes on drawing what it had. What is quick is taken up at once, as before.
+    /// Whether what is shown changed.
+    fn refresh_beside(
+        &mut self,
+        app: &SolveApp,
+        params: &Value,
+        make: impl FnOnce(&solidcraft_engine::Session) -> Result<T, String> + Send + 'static,
+    ) -> bool
+    where
+        T: Send + 'static,
+    {
+        self.beside(app, params, false, make)
+    }
+
+    /// [`Worked::find`] beside the window: whether there is another list.
+    fn find_beside(
+        &mut self,
+        app: &SolveApp,
+        params: &Value,
+        make: impl FnOnce(&solidcraft_engine::Session) -> Result<T, String> + Send + 'static,
+    ) -> bool
+    where
+        T: PartialEq + Send + 'static,
+    {
+        self.beside_found(app, params, make)
+    }
+
+    /// The answer of the work running beside the window, if it came: `None` while it runs (or when none does).
+    fn answered(&mut self, wait: Option<std::time::Duration>) -> Option<(Beside<T>, Result<T, String>)> {
+        let beside = self.beside.take()?;
+        let answer = match wait {
+            None => beside.answer.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
+            Some(wait) => beside.answer.recv_timeout(wait),
+        };
+        match answer {
+            Ok(result) => Some((beside, result)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.beside = Some(beside);
+                None
+            }
+            // The worker ended with no answer (it panicked): said, as a refusal is.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Some((beside, Err("the work stopped with no answer".to_string()))),
+        }
+    }
+
+    /// Starts `make` on a worker, on a copy of the design. In the browser, where there are no threads, it works it
+    /// out at once.
+    fn start(
+        app: &SolveApp,
+        make: impl FnOnce(&solidcraft_engine::Session) -> Result<T, String> + Send + 'static,
+    ) -> std::sync::mpsc::Receiver<Result<T, String>>
+    where
+        T: Send + 'static,
+    {
+        let (send, answer) = std::sync::mpsc::channel();
+        let copy = app.session.scratch();
+        #[cfg(not(target_arch = "wasm32"))]
+        let spawned = std::thread::Builder::new().name("manufacture".into()).spawn(move || {
+            let _ = send.send(make(&copy));
+        });
+        #[cfg(target_arch = "wasm32")]
+        let spawned: std::io::Result<()> = {
+            let _ = send.send(make(&copy));
+            Ok(())
+        };
+        if let Err(why) = spawned {
+            let (send, answer) = std::sync::mpsc::channel();
+            let _ = send.send(Err(format!("the work could not be started: {why}")));
+            return answer;
+        }
+        answer
+    }
+
+    fn beside(
+        &mut self,
+        app: &SolveApp,
+        params: &Value,
+        finding: bool,
+        make: impl FnOnce(&solidcraft_engine::Session) -> Result<T, String> + Send + 'static,
+    ) -> bool
+    where
+        T: Send + 'static,
+    {
+        let (asked, key) = Self::keys(app, params);
+        let tool = params.get("tool").and_then(Value::as_u64);
+        // What was running: taken up when it is what is asked now; dropped when it is not.
+        let mut shown = false;
+        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO)) {
+            if beside.key == key && !beside.finding {
+                self.worked_out(beside.key, beside.asked, beside.tool, result);
+                shown = true;
+            }
+        }
+        if self.key == Some(key) || self.beside.is_some() {
+            return shown;
+        }
+        self.beside = Some(Beside { key, asked, tool, finding, since: web_time::Instant::now(), answer: Self::start(app, make) });
+        match self.answered(wait_for_answer()) {
+            Some((beside, result)) => {
+                self.worked_out(beside.key, beside.asked, beside.tool, result);
+                true
+            }
+            None => shown,
+        }
+    }
+
+    fn beside_found(
+        &mut self,
+        app: &SolveApp,
+        params: &Value,
+        make: impl FnOnce(&solidcraft_engine::Session) -> Result<T, String> + Send + 'static,
+    ) -> bool
+    where
+        T: PartialEq + Send + 'static,
+    {
+        let (asked, key) = Self::keys(app, params);
+        let mut changed = false;
+        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO)) {
+            if beside.key == key && beside.finding {
+                changed = self.found(beside.key, beside.asked, result);
+            }
+        }
+        if self.key == Some(key) || self.beside.is_some() {
+            return changed;
+        }
+        self.beside = Some(Beside { key, asked, tool: None, finding: true, since: web_time::Instant::now(), answer: Self::start(app, make) });
+        match self.answered(wait_for_answer()) {
+            Some((beside, result)) => self.found(beside.key, beside.asked, result),
+            None => changed,
+        }
     }
 
     /// What was worked out, with a number that changes when it does.
@@ -2031,7 +2216,10 @@ impl FaceForm {
         for _ in 0..2 {
             HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.face", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.face", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -2163,7 +2351,7 @@ impl FaceForm {
                         .into_iter()
                         .filter_map(|(name, value)| value.map(|value| (name, value)))
                         .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working());
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
                         form_tabs::said(ui, &note);
@@ -2566,7 +2754,10 @@ impl DrillForm {
         // An operation being changed keeps its holes: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+            if self.found.find_beside(app, &json!(setup), {
+                let setup = setup.clone();
+                move |s| manufacture_holes(s, &setup)
+            }) {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
@@ -2608,7 +2799,10 @@ impl DrillForm {
         for _ in 0..2 {
             HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm);
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.drill", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.drill", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -2945,7 +3139,7 @@ impl DrillForm {
                         .into_iter()
                         .filter_map(|(name, value)| value.map(|value| (name, value)))
                         .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
                         form_tabs::said(ui, &note);

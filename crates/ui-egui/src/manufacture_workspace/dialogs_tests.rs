@@ -7149,3 +7149,32 @@ fn messages_call_operations_by_their_names_and_round_a_length_once() {
     assert!(simulate.starts_with("0.1103") && said.contains("the deepest 2.8016 mm (0.1103 in)"), "{simulate} / {said}");
     assert_eq!(in_units_of("mm", &note), "The simulation found 1 move(s) that cut into the part, the deepest 2.8016 mm, in Drill 1.");
 }
+
+#[test]
+fn pocket_finds_and_works_out_beside_the_window() {
+    // Decision 0070 of the CAM work. With no wait at all, the form opens and is drawn before its search and its toolpath
+    // are worked out: they come in later frames, the same as the engine finds them.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let found = solidcraft_engine::cmd::manufacture_pockets(&h.app.session, "setup-1").unwrap().len();
+    assert!(found > 0);
+    WAIT_IN_TESTS.with(|wait| wait.set(Some(std::time::Duration::ZERO)));
+    ribbon(&mut h, "cam.op.pocket");
+    assert_eq!(open(&h), "pocket");
+    // The window goes on drawing frames while the work runs, and takes the answers up as they come (a minute at most).
+    let done = |h: &mut Harness| {
+        let form = pocket_form(h);
+        form.pockets().len() == found && form.worked.working().is_none() && form.worked.get().is_some()
+    };
+    let mut frames = 0;
+    while !done(&mut h) && frames < 60_000 {
+        h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        frames += 1;
+    }
+    WAIT_IN_TESTS.with(|wait| wait.set(None));
+    assert!(done(&mut h), "{:?} after {frames} frames", pocket_form(&mut h).worked.trouble());
+    press(&mut h, "Cancel");
+}
