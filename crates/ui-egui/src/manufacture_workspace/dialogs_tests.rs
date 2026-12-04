@@ -7339,8 +7339,11 @@ fn operations_selected_together_are_changed_together() {
     h.step(&json!({"click": {"browser": "Pocket 1 (T1)"}})).unwrap();
     h.step(&json!({"click": {"browser": "Pocket 2 (T1)"}, "ctrl": true})).unwrap();
     h.frames(2);
-    edit(&mut h.app, &Target::Operation("op-1".into()));
+    // A double click on the first, as a person opens it: its first click selects it alone for a moment, and the two are
+    // selected again when the second comes.
+    h.step(&json!({"click": {"browser": "Pocket 1 (T1)"}, "double": true})).unwrap();
     h.frames(3);
+    assert!(crate::manufacture_workspace::operation_selected(&h.app, "op-2"), "both selected still");
     let more = solidcraft_ui_text::format("manufacture.edit_also", &[("count", "1")]);
     assert!(h.widget(&format!("Pocket 1 {more}")).is_some(), "the title says it changes one more");
     let form = pocket_form(&mut h);

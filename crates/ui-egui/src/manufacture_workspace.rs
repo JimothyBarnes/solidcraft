@@ -122,6 +122,9 @@ pub struct State {
     /// toolpaths drawn bright, the others' faint (decision 0067 of the CAM work). Only the picture,
     /// as the eyes are.
     selected_operations: std::collections::BTreeSet<(u64, String)>,
+    /// The operations that were selected (in the open design, by id) before a click selected one of them alone, and when:
+    /// if that click was the first of a double click on it, its form changes them all (decision 0071 of the CAM work).
+    held_selection: Option<(u64, String, Vec<String>, web_time::Instant)>,
     /// What the viewport draws of it, kept until the design changes.
     pub(crate) scene: std::sync::Mutex<scene::Cache>,
     /// The open form (Add Tool, Import Tools, New Setup, Face, Drill, Post Process), if any.
