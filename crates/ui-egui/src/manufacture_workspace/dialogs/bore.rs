@@ -39,10 +39,6 @@ pub(crate) struct BoreForm {
     /// with room for its helix.
     pub picked_tool: bool,
     pub direction: usize,
-    /// The Z the cut ends at: the end of the holes' wall until it is typed (a little under the
-    /// part, to break through).
-    pub bottom: f64,
-    pub typed_bottom: bool,
     /// Spindle speed, rev/min, and cutting feed, mm/min: what the tool's cutting data gives for
     /// it, until typed.
     pub rpm: f64,
@@ -89,8 +85,6 @@ impl BoreForm {
             tool,
             picked_tool: false,
             direction: 0,
-            bottom: 0.0,
-            typed_bottom: false,
             rpm: 0.0,
             feed: 0.0,
             typed_rpm: false,
@@ -156,12 +150,14 @@ impl BoreForm {
     /// a drill's point, and through the part for one that goes through. A speed or feed that was
     /// not typed is left to the command.
     pub fn params(&self) -> Value {
+        let own_z = self.heights.bottom_z();
         let mut contour = match self.picked() {
             Some(group) => {
-                let bottom = match group.bottom {
-                    _ if self.typed_bottom => json!(self.bottom),
-                    HoleBottom::Through => Value::Null,
-                    HoleBottom::Flat | HoleBottom::Point => json!(group.top - group.depth),
+                // Its bottom height from Z is the bore's own Z to cut down to (decision 0073 of the CAM work).
+                let bottom = match (own_z, group.bottom) {
+                    (Some(z), _) => json!(z),
+                    (None, HoleBottom::Through) => Value::Null,
+                    (None, HoleBottom::Flat | HoleBottom::Point) => json!(group.top - group.depth),
                 };
                 json!({"side": "inside", "openings": self.holes.of(group), "bottom": bottom})
             }
@@ -170,14 +166,15 @@ impl BoreForm {
         contour["direction"] = json!(word(&DIRECTIONS, self.direction));
         set_or_clear(&mut contour, "rpm", self.typed_rpm.then_some(self.rpm));
         set_or_clear(&mut contour, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
-        super::with_heights(
-            &self.heights,
-            json!({
-                "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
-                "contour": contour,
-            }),
-        )
+        let mut params = json!({
+            "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
+            "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
+            "contour": contour,
+        });
+        if let Some(heights) = if own_z.is_some() { self.heights.params_without("bottom") } else { self.heights.params() } {
+            params["heights"] = heights;
+        }
+        params
     }
 
     /// Finds the setup's holes and works the boring out, when the design or a field changed, and
@@ -195,14 +192,14 @@ impl BoreForm {
             self.group = 0;
         }
         if self.suited_to != Some(self.group) {
-            // Other holes: their own bottom again, and the tool that suits them.
-            (self.suited_to, self.typed_bottom) = (Some(self.group), false);
+            // Other holes: their own bottom again (not a Z typed for the others), and the tool that suits them.
+            self.suited_to = Some(self.group);
+            if self.heights.bottom_z().is_some() {
+                self.heights.set("bottom", "feature", 0.0);
+            }
             if let Some(diameter) = self.picked().map(|group| group.diameter).filter(|_| !self.picked_tool) {
                 self.tool = self.fitting_tool(diameter);
             }
-        }
-        if let Some(ends) = self.picked().map(|group| group.top - group.depth).filter(|_| !self.typed_bottom) {
-            self.bottom = ends;
         }
         // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
         // says it is working, and refuses nothing yet.
@@ -353,14 +350,6 @@ impl BoreForm {
                     }
                     Tab::Heights => {
                         form_tabs::group(ui, "manufacture.group_heights");
-                        if self.heights.replaces_bottom() {
-                            said(ui, tr("manufacture.contour_bottom_replaced"));
-                        } else {
-                            self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
-                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                            })
-                            .changed();
-                        }
                         self.heights.rows(ui, units, decimals, self.worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).as_ref());
                     }
                     Tab::Passes => {

@@ -1,0 +1,38 @@
+{
+    "en": {
+        "manufacture.orientation_edge_at_an_angle": "That edge is at an angle to the model's axes: for now a work offset is turned square to them (an edge of the part's box, Flip Z, Rotate 90°).",
+        "manufacture.orientation_select_x": "Select X edge",
+        "manufacture.orientation_selecting_x": "Click a straight edge of the part: X runs along it. Escape keeps the orientation as it was.",
+        "manufacture.orientation_x_along_z": "That edge runs along Z, and X has to be square to Z: click an edge square to it, or choose Z first."
+    },
+    "ar": {
+        "manufacture.orientation_edge_at_an_angle": "هذه الحافة مائلة عن محاور النموذج: حاليًا لا تُدار إزاحة الشغل إلا بزوايا قائمة عليها (حافة من صندوق القطعة، «اقلب Z»، «تدوير 90°»).",
+        "manufacture.orientation_select_x": "تحديد حافة X",
+        "manufacture.orientation_selecting_x": "انقر حافة مستقيمة من القطعة: يمتد X على طولها. مفتاح Escape يُبقي الاتجاه كما كان.",
+        "manufacture.orientation_x_along_z": "هذه الحافة تمتد على طول Z، ويجب أن يكون X عموديًا على Z: انقر حافة عمودية عليه، أو اختر Z أولًا."
+    },
+    "he": {
+        "manufacture.orientation_edge_at_an_angle": "הקצה הזה בזווית לצירי המודל: לעת עתה היסט העבודה מסובב רק בזוויות ישרות אליהם (קצה של תיבת החלק, „הפוך Z”, „סובב 90°”).",
+        "manufacture.orientation_select_x": "בחר קצה X",
+        "manufacture.orientation_selecting_x": "לחצו על קצה ישר של החלק: X עובר לאורכו. Escape משאיר את הכיוון כפי שהיה.",
+        "manufacture.orientation_x_along_z": "הקצה הזה עובר לאורך Z, ו-X חייב להיות ניצב ל-Z: לחצו על קצה הניצב לו, או בחרו Z קודם."
+    },
+    "ja": {
+        "manufacture.orientation_edge_at_an_angle": "その稜線はモデルの軸に対して傾いています。現在、ワーク座標はモデルの軸に直角な向きにだけ回せます（部品の箱の稜線、「Zを反転」、「90°回転」）。",
+        "manufacture.orientation_select_x": "X稜線を選択",
+        "manufacture.orientation_selecting_x": "部品の直線の稜線をクリックしてください。Xはその稜線に沿います。Escで向きは元のままです。",
+        "manufacture.orientation_x_along_z": "その稜線はZに沿っていますが、XはZに直角でなければなりません。Zに直角な稜線をクリックするか、先にZを選んでください。"
+    },
+    "vi": {
+        "manufacture.orientation_edge_at_an_angle": "Cạnh đó nghiêng so với các trục của mô hình: hiện tại hệ tọa độ phôi chỉ xoay vuông góc với chúng (một cạnh của hộp bao chi tiết, «Lật Z», «Xoay 90°»).",
+        "manufacture.orientation_select_x": "Chọn cạnh X",
+        "manufacture.orientation_selecting_x": "Nhấp vào một cạnh thẳng của chi tiết: X chạy dọc theo cạnh đó. Esc giữ nguyên hướng như cũ.",
+        "manufacture.orientation_x_along_z": "Cạnh đó chạy dọc theo Z, mà X phải vuông góc với Z: nhấp vào một cạnh vuông góc với Z, hoặc chọn Z trước."
+    },
+    "zh": {
+        "manufacture.orientation_edge_at_an_angle": "该边与模型坐标轴成一定角度：目前工件坐标系只能按与模型轴垂直的方向转动（零件包围盒的边、“翻转 Z”、“旋转 90°”）。",
+        "manufacture.orientation_select_x": "选择 X 边",
+        "manufacture.orientation_selecting_x": "点击零件的一条直边：X 沿该边方向。按 Esc 保持原来的方向。",
+        "manufacture.orientation_x_along_z": "该边沿 Z 方向，而 X 必须与 Z 垂直：请点击一条与 Z 垂直的边，或先选择 Z。"
+    }
+}

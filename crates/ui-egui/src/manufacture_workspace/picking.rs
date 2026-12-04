@@ -123,19 +123,24 @@ pub(crate) fn clicked_face(app: &mut SolveApp, ctx: &egui::Context) -> Option<Se
 /// point of the edge clicked since the last frame, if one was. Nothing is left lit: the form says
 /// what it took, and its toolpath shows it.
 pub(crate) fn clicked_edge(app: &mut SolveApp, ctx: &egui::Context) -> Option<Vec3> {
+    match clicked_edge_for(app, ctx, "manufacture.contour_chains")? {
+        Sel::Edge { point, .. } => Some(point),
+        _ => None,
+    }
+}
+
+/// As [`clicked_edge`], for what `label` asks for: the edge clicked since the last frame, if one was.
+pub(crate) fn clicked_edge_for(app: &mut SolveApp, ctx: &egui::Context, label: &'static str) -> Option<Sel> {
     if taking(app).is_some_and(|accept| accept & crate::selection::EDGES == 0) {
         stop(app);
     }
     if on_model(app, ctx) {
-        start_taking(app, "manufacture.contour_chains", crate::selection::EDGES);
+        start_taking(app, label, crate::selection::EDGES);
     }
     let shown = shown(app)?;
-    let point = shown.iter().rev().find_map(|sel| match sel {
-        Sel::Edge { point, .. } => Some(*point),
-        _ => None,
-    });
+    let picked = shown.iter().rev().find(|sel| matches!(sel, Sel::Edge { .. })).cloned();
     shown.clear();
-    point
+    picked
 }
 
 /// The faces picked for the open form, to read and to change: `None` while the viewport does

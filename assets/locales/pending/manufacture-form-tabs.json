@@ -1,9 +1,7 @@
 {
   "en": {
-    "manufacture.contour_bottom_replaced": "The bottom height below says how deep this cuts, in place of Cut down to Z.",
     "manufacture.contour_chains_missing": "Pick the edges to cut along: click them on the model.",
     "manufacture.help_chip_load": "How far the tool moves for each tooth. More is a thicker chip and more load; too little rubs instead of cutting.",
-    "manufacture.help_contour_bottom": "The Z of the bottom of the cut, from the setup's zero. Lower cuts deeper.",
     "manufacture.help_contour_chains": "The edges to cut along. Click one on the model to add its chain, and again to take it out.",
     "manufacture.help_contour_geometry": "What to cut along: what is found on the model, or edges you pick on it.",
     "manufacture.help_contour_lead": "The radius of the arcs on to the wall and off it. Larger is gentler but needs more room. Zero goes straight in and out.",
@@ -35,10 +33,8 @@
     "manufacture.tab_tool": "Tool"
   },
   "ar": {
-    "manufacture.contour_bottom_replaced": "الارتفاع السفلي أدناه هو الذي يحدد عمق القطع بدلًا من «القطع حتى Z».",
     "manufacture.contour_chains_missing": "اختر الحواف التي يجري القطع على طولها: انقر عليها في النموذج.",
     "manufacture.help_chip_load": "المسافة التي تتحركها الأداة لكل سن. زيادتها تعطي رايشًا أسمك وحملًا أكبر، والقليل جدًا يحتك بدلًا من أن يقطع.",
-    "manufacture.help_contour_bottom": "قيمة Z لأسفل القطع، من نقطة صفر الإعداد. كلما انخفضت زاد عمق القطع.",
     "manufacture.help_contour_chains": "الحواف التي يجري القطع على طولها. انقر على حافة في النموذج لإضافة سلسلتها، وانقر مرة أخرى لإزالتها.",
     "manufacture.help_contour_geometry": "ما يجري القطع على طوله: ما يُعثر عليه في النموذج، أو حواف تختارها عليه.",
     "manufacture.help_contour_lead": "نصف قطر قوسي الدخول إلى الجدار والخروج منه. الأكبر ألطف لكنه يحتاج إلى مساحة أكبر. الصفر يعني دخولًا وخروجًا مستقيمين.",
@@ -70,10 +66,8 @@
     "manufacture.tab_tool": "الأداة"
   },
   "he": {
-    "manufacture.contour_bottom_replaced": "הגובה התחתון שלמטה קובע את עומק החיתוך, במקום „חיתוך עד Z”.",
     "manufacture.contour_chains_missing": "בחר את הקצוות שלאורכם יש לחתוך: לחץ עליהם במודל.",
     "manufacture.help_chip_load": "המרחק שהכלי נע לכל שן. ערך גדול יותר נותן שבב עבה יותר ועומס גדול יותר; ערך קטן מדי משפשף במקום לחתוך.",
-    "manufacture.help_contour_bottom": "ערך ה-Z של תחתית החיתוך, מנקודת האפס של ההגדרה. ערך נמוך יותר חותך עמוק יותר.",
     "manufacture.help_contour_chains": "הקצוות שלאורכם יש לחתוך. לחיצה על קצה במודל מוסיפה את השרשרת שלו, ולחיצה נוספת מסירה אותה.",
     "manufacture.help_contour_geometry": "לאורך מה לחתוך: מה שנמצא במודל, או קצוות שתבחר עליו.",
     "manufacture.help_contour_lead": "רדיוס הקשתות אל הדופן וממנה. רדיוס גדול יותר עדין יותר אך דורש יותר מקום. אפס נכנס ויוצא ישר.",
@@ -105,10 +99,8 @@
     "manufacture.tab_tool": "כלי"
   },
   "ja": {
-    "manufacture.contour_bottom_replaced": "「切削の底 Z」の代わりに、下にある下端の高さで切削の深さが決まります。",
     "manufacture.contour_chains_missing": "切削するエッジを選択してください。モデル上でクリックします。",
     "manufacture.help_chip_load": "1刃あたりに工具が進む距離です。大きくすると切りくずが厚くなり負荷が増えます。小さすぎると切れずにこすれます。",
-    "manufacture.help_contour_bottom": "セットアップの原点から見た、切削の底の Z です。低くするほど深く切削します。",
     "manufacture.help_contour_chains": "切削するエッジです。モデル上でクリックするとそのチェーンが追加され、もう一度クリックすると外れます。",
     "manufacture.help_contour_geometry": "何に沿って切削するかです。モデルから見つかったもの、またはモデル上で選択したエッジです。",
     "manufacture.help_contour_lead": "壁への進入と退出の円弧の半径です。大きいほど滑らかですが、広い場所が必要です。0 ではまっすぐ出入りします。",
@@ -140,10 +132,8 @@
     "manufacture.tab_tool": "工具"
   },
   "vi": {
-    "manufacture.contour_bottom_replaced": "Chiều cao dưới ở bên dưới quyết định độ sâu cắt, thay cho “Cắt xuống tới Z”.",
     "manufacture.contour_chains_missing": "Hãy chọn các cạnh để cắt theo: nhấp vào chúng trên mô hình.",
     "manufacture.help_chip_load": "Quãng đường dao đi cho mỗi răng. Lớn hơn thì phoi dày hơn và tải cao hơn; quá nhỏ thì dao cọ xát thay vì cắt.",
-    "manufacture.help_contour_bottom": "Giá trị Z của đáy vết cắt, tính từ gốc của thiết lập. Thấp hơn thì cắt sâu hơn.",
     "manufacture.help_contour_chains": "Các cạnh để cắt theo. Nhấp vào một cạnh trên mô hình để thêm chuỗi của nó, nhấp lần nữa để bỏ ra.",
     "manufacture.help_contour_geometry": "Cắt theo những gì: những gì tìm thấy trên mô hình, hoặc các cạnh bạn chọn trên đó.",
     "manufacture.help_contour_lead": "Bán kính cung vào thành và ra khỏi thành. Lớn hơn thì êm hơn nhưng cần nhiều chỗ hơn. 0 là vào và ra thẳng.",
@@ -175,10 +165,8 @@
     "manufacture.tab_tool": "Dao"
   },
   "zh": {
-    "manufacture.contour_bottom_replaced": "切削深度由下方的底部高度决定，而不是“切削到 Z”。",
     "manufacture.contour_chains_missing": "请选取要沿其切削的边：在模型上单击它们。",
     "manufacture.help_chip_load": "每个刀齿对应的刀具移动距离。数值越大，切屑越厚，负荷越大；太小则只摩擦而不切削。",
-    "manufacture.help_contour_bottom": "切削底部的 Z 值，从设置的零点算起。越低切得越深。",
     "manufacture.help_contour_chains": "要沿其切削的边。在模型上单击可添加其所在的链，再次单击可将其移除。",
     "manufacture.help_contour_geometry": "沿什么切削：在模型上找到的内容，或您在模型上选取的边。",
     "manufacture.help_contour_lead": "切入和离开侧壁的圆弧半径。越大越平稳，但需要更多空间。零表示直进直出。",
@@ -210,10 +198,8 @@
     "manufacture.tab_tool": "刀具"
   },
   "de": {
-    "manufacture.contour_bottom_replaced": "Die untere Höhe darunter bestimmt, wie tief gefräst wird, anstelle von „Fräsen bis Z“.",
     "manufacture.contour_chains_missing": "Die Kanten wählen, an denen gefräst wird: am Modell anklicken.",
     "manufacture.help_chip_load": "Wie weit sich das Werkzeug je Zahn bewegt. Mehr gibt einen dickeren Span und mehr Last; zu wenig reibt, statt zu schneiden.",
-    "manufacture.help_contour_bottom": "Das Z am Boden des Schnitts, vom Nullpunkt der Aufspannung aus. Niedriger fräst tiefer.",
     "manufacture.help_contour_chains": "Die Kanten, an denen gefräst wird. Ein Klick am Modell nimmt die Kette auf, ein weiterer nimmt sie heraus.",
     "manufacture.help_contour_geometry": "Woran gefräst wird: was am Modell gefunden wird, oder Kanten, die Sie daran wählen.",
     "manufacture.help_contour_lead": "Der Radius der Bögen an die Wand und von ihr weg. Größer ist sanfter, braucht aber mehr Platz. Null fährt gerade an und ab.",
@@ -245,10 +231,8 @@
     "manufacture.tab_tool": "Werkzeug"
   },
   "ko": {
-    "manufacture.contour_bottom_replaced": "'절삭 바닥 Z' 대신 아래에 있는 아래쪽 높이가 절삭 깊이를 정합니다.",
     "manufacture.contour_chains_missing": "따라 절삭할 모서리를 선택하세요. 모델에서 클릭하면 됩니다.",
     "manufacture.help_chip_load": "날 하나당 공구가 이동하는 거리입니다. 크면 칩이 두꺼워지고 부하가 커지며, 너무 작으면 깎이지 않고 문질러집니다.",
-    "manufacture.help_contour_bottom": "셋업 원점에서 본 절삭 바닥의 Z입니다. 낮을수록 더 깊이 절삭합니다.",
     "manufacture.help_contour_chains": "따라 절삭할 모서리입니다. 모델에서 클릭하면 해당 체인이 추가되고, 다시 클릭하면 빠집니다.",
     "manufacture.help_contour_geometry": "무엇을 따라 절삭할지 정합니다. 모델에서 찾은 것 또는 모델에서 선택한 모서리입니다.",
     "manufacture.help_contour_lead": "벽으로 들어가고 나오는 원호의 반지름입니다. 크면 더 부드럽지만 공간이 더 필요합니다. 0이면 곧바로 들어가고 나옵니다.",

@@ -120,9 +120,17 @@ impl HeightsForm {
 
     /// The `heights` parameter: `None` when every height shown is the operation's own.
     pub(crate) fn params(&self) -> Option<Value> {
+        self.params_without("")
+    }
+
+    /// The `heights` parameter without the height `left` (`"bottom"`), which the operation keeps itself.
+    pub(crate) fn params_without(&self, left: &str) -> Option<Value> {
         let mut heights = serde_json::Map::new();
         for (k, (key, _)) in HEIGHTS.iter().enumerate() {
             let (Some(row), true) = (self.rows.get(k), self.shown.get(k).copied().unwrap_or(false)) else { continue };
+            if *key == left {
+                continue;
+            }
             if row.from == 0 && row.offset == 0.0 {
                 continue;
             }
@@ -155,6 +163,28 @@ impl HeightsForm {
             "point" => row.at.is_some(),
             _ => true,
         }
+    }
+
+    /// Sets the height `key` to be from `from` with `offset`, as its rows would.
+    pub(crate) fn set(&mut self, key: &str, from: &str, offset: f64) {
+        let Some(k) = HEIGHTS.iter().position(|h| h.0 == key) else { return };
+        if let (Some(row), Some(at)) = (self.rows.get_mut(k), froms(k).iter().position(|f| f.0 == from)) {
+            (row.from, row.offset) = (at, offset);
+        }
+    }
+
+    /// The bottom's Z where it is shown and from Z (the setup's zero); `None` where it is from anything else.
+    pub(crate) fn bottom_z(&self) -> Option<f64> {
+        let k = HEIGHTS.iter().position(|h| h.0 == "bottom")?;
+        let row = self.rows.get(k).filter(|_| self.shown.get(k).copied().unwrap_or(false))?;
+        (word(froms(k), row.from) == "z").then_some(row.offset)
+    }
+
+    /// The bottom's offset where it is shown and from the operation's own bottom; `None` where it is from anything else.
+    pub(crate) fn own_bottom_offset(&self) -> Option<f64> {
+        let k = HEIGHTS.iter().position(|h| h.0 == "bottom")?;
+        let row = self.rows.get(k).filter(|_| self.shown.get(k).copied().unwrap_or(false))?;
+        (word(froms(k), row.from) == "feature").then_some(row.offset)
     }
 
     /// Waits for no point any longer: another of the form's tabs was opened.
@@ -211,6 +241,10 @@ impl HeightsForm {
                     field
                 })
             });
+            if let Some(seen) = seen.filter(|seen| HEIGHTS.get(k).is_some_and(|h| h.0 == "bottom") && !seen.floors.is_empty()) {
+                let floors = seen.floors.iter().map(|z| format_length(*z, units, decimals)).collect::<Vec<_>>().join(", ");
+                ui_kit::value_row(ui, &format!("  {}", tr("manufacture.height_floors")), &floors);
+            }
             if word(froms(k), row.from) != "point" {
                 continue;
             }
@@ -232,10 +266,13 @@ impl HeightsForm {
     }
 }
 
+/// Floors closer than this are one floor, mm.
+const SAME_FLOOR: f64 = 1e-6;
+
 /// What an operation's preview shows of its heights (decision 0063 of the CAM work), Z in the setup's
 /// WCS: its clearance and retract, the highest and the lowest it cuts at, and the stock's and the
 /// part's top and bottom.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Seen {
     pub clearance: f64,
     pub retract: f64,
@@ -243,6 +280,9 @@ pub(crate) struct Seen {
     /// lowest of its cuts and plunges; `None` where it has none.
     pub highest_cut: Option<f64>,
     pub lowest_cut: Option<f64>,
+    /// The floors it cuts down to, from the top down, where there are two or more: each pocket's lowest level (a pocket
+    /// reports its levels pocket by pocket). Empty where there is one.
+    pub floors: Vec<f64>,
     pub stock: (f64, f64),
     pub part: (f64, f64),
 }
@@ -254,12 +294,24 @@ impl Seen {
         };
         let highest_cut = zs(|d| matches!(d, Drawn::Cut)).into_iter().reduce(f64::max);
         let lowest_cut = zs(|d| !matches!(d, Drawn::Rapid)).into_iter().reduce(f64::min);
+        let mut floors: Vec<f64> = preview.numbers["levels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|levels| levels.as_array()?.iter().filter_map(serde_json::Value::as_f64).filter(|z| z.is_finite()).reduce(f64::min))
+            .collect();
+        floors.sort_by(|a, b| b.total_cmp(a));
+        floors.dedup_by(|a, b| (*a - *b).abs() <= SAME_FLOOR);
+        if floors.len() < 2 {
+            floors.clear();
+        }
         let p = &preview.placement;
         Seen {
             clearance: preview.travel[0],
             retract: preview.travel[1],
             highest_cut,
             lowest_cut,
+            floors,
             stock: (p.stock.max.z, p.stock.min.z),
             part: (p.model.max.z, p.model.min.z),
         }
@@ -326,14 +378,6 @@ fn side_view(ui: &mut egui::Ui, seen: &Seen, units: &str, decimals: u8) {
 
 #[cfg(test)]
 impl HeightsForm {
-    /// Sets the height `key` to be from `from` with `offset`, as its rows would.
-    pub(crate) fn set(&mut self, key: &str, from: &str, offset: f64) {
-        let Some(k) = HEIGHTS.iter().position(|h| h.0 == key) else { return };
-        if let (Some(row), Some(at)) = (self.rows.get_mut(k), froms(k).iter().position(|f| f.0 == from)) {
-            (row.from, row.offset) = (at, offset);
-        }
-    }
-
     /// Presses the height `key`'s button to pick its point on the model.
     pub(crate) fn pick(&mut self, key: &str) {
         self.set(key, "point", 0.0);

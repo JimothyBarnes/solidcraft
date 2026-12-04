@@ -47,10 +47,6 @@ pub(crate) struct SlotForm {
     /// Whether the tool was picked by hand: until then it is the widest that goes into every
     /// slot picked.
     pub picked_tool: bool,
-    /// The Z the cut ends at: where the slots picked end, when they end at one height, until it
-    /// is typed (a little under the part, to break through).
-    pub bottom: f64,
-    pub typed_bottom: bool,
     /// mm: half the tool's diameter until it is typed.
     pub stepdown: f64,
     pub typed_stepdown: bool,
@@ -103,8 +99,6 @@ impl SlotForm {
             suited_to: None,
             tool,
             picked_tool: false,
-            bottom: 0.0,
-            typed_bottom: false,
             stepdown: 0.0,
             typed_stepdown: false,
             rpm: 0.0,
@@ -152,11 +146,15 @@ impl SlotForm {
         form.setups = vec![setup];
         form.setup = 0;
         (form.tool, form.picked_tool) = (super::kept_tool(&form.tools, tool)?, true);
-        (form.bottom, form.typed_bottom) = number("bottom").map_or((0.0, false), |v| (v, true));
         // An operation being changed starts from itself, never from the defaults.
         form.fill(&base);
         form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
+        // A slot's own Z to cut down to is shown as its bottom height from Z (decision 0073 of the CAM work). With an offset
+        // on its bottom from its own, the engine goes by that offset and not by the Z, so the form shows it so.
+        if let (Some(z), Some(0.0)) = (number("bottom"), form.heights.own_bottom_offset()) {
+            form.heights.set("bottom", "z", z);
+        }
         form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
@@ -189,20 +187,6 @@ impl SlotForm {
     #[cfg(test)]
     pub fn pick_missed(&self) -> bool {
         self.clicked.missed()
-    }
-
-    /// Where the slots to cut end, when they all end at one height: the slots picked as they
-    /// were found, or, for an operation being changed, as it was last worked out.
-    fn common_bottom(&self) -> Option<f64> {
-        let mut bottoms: Vec<f64> = match &self.editing {
-            None => self.picked().iter().map(|slot| slot.bottom).collect(),
-            Some(_) => {
-                let (_, preview) = self.worked.get()?;
-                preview.numbers.get("levels")?.as_array()?.iter().filter_map(|levels| levels.as_array()?.last()?.as_f64()).collect()
-            }
-        };
-        let first = bottoms.pop()?;
-        bottoms.iter().all(|other| (other - first).abs() <= 1e-6).then_some(first)
     }
 
     /// What is missing before a slot can be cut, if anything.
@@ -240,18 +224,21 @@ impl SlotForm {
             Some(edited) => edited.base.clone(),
             None => json!({"slots": self.picked().iter().map(|found| found.at).collect::<Vec<_>>()}),
         };
-        set_or_clear(&mut slot, "bottom", self.typed_bottom.then_some(self.bottom));
+        // Its bottom height from Z is the slot's own Z to cut down to, kept as it always has been (decision 0073).
+        let own_z = self.heights.bottom_z();
+        set_or_clear(&mut slot, "bottom", own_z);
         set_or_clear(&mut slot, "stepdown", self.typed_stepdown.then_some(self.stepdown));
         set_or_clear(&mut slot, "rpm", self.typed_rpm.then_some(self.rpm));
         set_or_clear(&mut slot, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
-        super::with_heights(
-            &self.heights,
-            json!({
-                "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
-                "slot": slot,
-            }),
-        )
+        let mut params = json!({
+            "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
+            "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
+            "slot": slot,
+        });
+        if let Some(heights) = if own_z.is_some() { self.heights.params_without("bottom") } else { self.heights.params() } {
+            params["heights"] = heights;
+        }
+        params
     }
 
     /// Finds the setup's slots and works the slotting out, when the design or a field changed,
@@ -273,18 +260,15 @@ impl SlotForm {
             }
             let suited = self.suited_to.as_ref().is_some_and(|(choice, picks)| *choice == self.slot && *picks == self.picks);
             if !suited && !self.picked().is_empty() {
-                // Other slots: their own bottom again, and the tool that suits them.
-                self.typed_bottom = false;
+                // Other slots: their own bottom again (not a Z typed for the others), and the tool that suits them.
+                if self.heights.bottom_z().is_some() {
+                    self.heights.set("bottom", "feature", 0.0);
+                }
                 if !self.picked_tool {
                     self.tool = self.fitting_tool(&self.picked());
                 }
                 self.suited_to = Some((self.slot, self.picks.clone()));
             }
-        }
-        if !self.typed_bottom
-            && let Some(bottom) = self.common_bottom()
-        {
-            self.bottom = bottom;
         }
         if !self.typed_stepdown {
             self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |tool| super::made_up(app, STEPDOWN_SHARE * tool.diameter));
@@ -425,8 +409,6 @@ impl SlotForm {
         let time = self.worked.get().map(|(_, preview)| minutes_seconds(preview.cut_minutes));
         let levels = self.worked_out(units, decimals);
         let too_wide = self.tool_too_wide();
-        // One bottom to show: slots that end at different heights each keep their own.
-        let one_bottom = self.typed_bottom || self.common_bottom().is_some();
         let changed = self.editing.is_none() && self.found.changed;
         let warnings = self.worked.get().map(|(_, preview)| preview.warnings.clone()).unwrap_or_default();
         let tabs = [(Tab::Tool, too_wide), (Tab::Geometry, changed), (Tab::Heights, false), (Tab::Passes, false)]
@@ -497,14 +479,6 @@ impl SlotForm {
                     }
                     Tab::Heights => {
                         form_tabs::group(ui, "manufacture.group_heights");
-                        if self.heights.replaces_bottom() {
-                            said(ui, tr("manufacture.contour_bottom_replaced"));
-                        } else if one_bottom {
-                            self.typed_bottom |= helped(ui, "manufacture.help_slot_bottom", |ui| {
-                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                            })
-                            .changed();
-                        }
                         self.heights.rows(ui, units, decimals, self.worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).as_ref());
                     }
                     Tab::Passes => {
