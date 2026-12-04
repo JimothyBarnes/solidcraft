@@ -157,7 +157,7 @@ impl SlotForm {
         form.fill(&base);
         form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
 
@@ -353,7 +353,11 @@ impl SlotForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "slot": params["slot"].take()})),
+            Some(edited) => super::run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "slot": params["slot"].take()}),
+            ),
             None => app.run("cam.op.slot", params),
         };
         match made {

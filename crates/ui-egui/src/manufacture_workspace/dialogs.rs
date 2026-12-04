@@ -85,10 +85,118 @@ pub(crate) enum Target {
 /// What a form in edit mode changes: the thing's id as its command takes it, the title its window
 /// carries, and its parameters as the design keeps them, so that what the form does not show stays
 /// as it is.
+#[derive(Default)]
 struct Edited {
     id: Value,
     title: String,
     base: Value,
+    /// The other operations of its kind selected with it in the browser, changed with it (decision 0071 of the CAM
+    /// work), and the tool and heights it had: what is changed in the form is given to them, and nothing else.
+    others: Vec<String>,
+    tool: u32,
+    heights: Value,
+}
+
+/// What is never given from one operation to another changed with it: what each has picked on the part.
+const PICKS: [&str; 9] = ["pockets", "edges", "openings", "slots", "chains", "picked", "sketch", "holes", "points"];
+
+/// Runs `request` (`cam.op.edit` of the operation `edited` is, as its form asks it) and gives the other operations changed
+/// with it what was changed in the form: the fields of its kind that differ from what it had (but its picks), and the tool
+/// and the heights where those changed. All of them, or (where one is refused) none: the design goes back to before.
+fn run_edit(app: &mut SolveApp, edited: &Edited, request: Value) -> Result<Value, String> {
+    if edited.others.is_empty() {
+        return app.run("cam.op.edit", request);
+    }
+    let checkpoint = app.run("edit.checkpoint", json!({})).ok().and_then(|v| v["checkpoint"].as_u64());
+    let done = edit_all(app, edited, request);
+    // Refused: back to before any of them. Done: the checkpoint is dropped (`forget`), the changes kept.
+    if let Some(id) = checkpoint {
+        let _ = app.run("edit.restore_checkpoint", json!({"checkpoint": id, "forget": done.is_ok()}));
+    }
+    done
+}
+
+fn edit_all(app: &mut SolveApp, edited: &Edited, request: Value) -> Result<Value, String> {
+    let made = app.run("cam.op.edit", request.clone())?;
+    let kind =
+        request.as_object().and_then(|all| all.keys().find(|key| !matches!(key.as_str(), "id" | "tool" | "heights")).cloned()).unwrap_or_default();
+    let (was, now) = (edited.base.as_object().cloned().unwrap_or_default(), request[&kind].as_object().cloned().unwrap_or_default());
+    let changed: Vec<(String, Option<Value>)> = was
+        .keys()
+        .chain(now.keys())
+        .filter(|key| !PICKS.contains(&key.as_str()))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|key| was.get(*key) != now.get(*key))
+        .map(|key| (key.clone(), now.get(key).cloned()))
+        .collect();
+    let own = |heights: &Value| if heights.is_null() { json!({}) } else { heights.clone() };
+    let tool_changed = request["tool"].as_u64() != Some(u64::from(edited.tool));
+    let heights_changed = own(&request["heights"]) != own(&edited.heights);
+    for other in &edited.others {
+        let (_, _, _, other_kind, mut base) = kept_operation(app, other)?;
+        if other_kind != kind {
+            continue;
+        }
+        if let Some(fields) = base.as_object_mut() {
+            for (key, value) in &changed {
+                match value {
+                    Some(value) => fields.insert(key.clone(), value.clone()),
+                    None => fields.remove(key),
+                };
+            }
+        }
+        let mut asked = json!({"id": other, &kind: base});
+        if tool_changed {
+            asked["tool"] = request["tool"].clone();
+        }
+        if heights_changed {
+            asked["heights"] = own(&request["heights"]);
+        }
+        app.run("cam.op.edit", asked)?;
+    }
+    Ok(made)
+}
+
+/// The form of `dialog`'s operation being changed, if it is one.
+fn editing_of(dialog: &mut Dialog) -> Option<&mut Edited> {
+    match dialog {
+        Dialog::Face(form) => form.editing.as_mut(),
+        Dialog::Contour(form) => form.editing.as_mut(),
+        Dialog::Pocket(form) => form.editing.as_mut(),
+        Dialog::Chamfer(form) => form.editing.as_mut(),
+        Dialog::Slot(form) => form.editing.as_mut(),
+        Dialog::Engrave(form) => form.editing.as_mut(),
+        Dialog::Thread(form) => form.editing.as_mut(),
+        Dialog::Drill(form) => form.editing.as_mut(),
+        _ => None,
+    }
+}
+
+/// An operation's form opened with others of its kind selected in the browser, it among them: they are changed with it
+/// (decision 0071 of the CAM work). Its tool and heights are kept to tell what is changed.
+fn with_others(app: &SolveApp, dialog: &mut Dialog, id: &str) {
+    let Ok((_, _, tool, kind, _)) = kept_operation(app, id) else { return };
+    let heights = manufacture_data(&app.session.doc)
+        .ok()
+        .and_then(|data| data.setups.iter().flat_map(|s| s.operations.iter()).find(|o| o.id == id).and_then(|o| o.heights.clone()))
+        .and_then(|heights| serde_json::to_value(heights).ok())
+        .unwrap_or(Value::Null);
+    let uid = app.session.uid;
+    let others: Vec<String> = if super::operation_selected(app, id) {
+        app.manufacture_workspace
+            .selected_operations
+            .iter()
+            .filter(|(design, other)| *design == uid && other != id)
+            .filter(|(_, other)| kept_operation(app, other).is_ok_and(|(.., other_kind, _)| other_kind == kind))
+            .map(|(_, other)| other.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(edited) = editing_of(dialog) {
+        (edited.tool, edited.heights, edited.others) = (tool, heights, others);
+    }
 }
 
 /// What an open form adds to the viewport.
@@ -497,6 +605,10 @@ fn set_or_clear(object: &mut Value, key: &str, value: Option<f64>) {
 /// thing's name and "OK" to change it.
 fn window_words(editing: &Option<Edited>, command: &'static str) -> (String, &'static str) {
     match editing {
+        Some(edited) if !edited.others.is_empty() => {
+            let more = solidcraft_ui_text::format("manufacture.edit_also", &[("count", &edited.others.len().to_string())]);
+            (format!("{} {more}", edited.title), tr_label("OK"))
+        }
         Some(edited) => (edited.title.clone(), tr_label("OK")),
         None => (tr(command).to_string(), tr("ui.create")),
     }
@@ -1026,7 +1138,7 @@ impl ToolForm {
             rpm: tool.overrides.rpm.unwrap_or(0.0),
             typed_rpm: tool.overrides.rpm.is_some(),
             taken: Worked::new(),
-            editing: Some(Edited { id: json!(tool.reference()), title: format!("T{number} {}", tool.name), base }),
+            editing: Some(Edited { id: json!(tool.reference()), title: format!("T{number} {}", tool.name), base, ..Edited::default() }),
             error: None,
         })
     }
@@ -1779,7 +1891,7 @@ impl SetupForm {
             list_bodies: !setup.model_bodies.is_empty(),
             found: Worked::new(),
             placed: Worked::new(),
-            editing: Some(Edited { id: json!(id), title: setup.name.clone(), base: Value::Null }),
+            editing: Some(Edited { id: json!(id), title: setup.name.clone(), base: Value::Null, ..Edited::default() }),
             error: None,
         };
         form.find_bodies(app);
@@ -2195,7 +2307,7 @@ impl FaceForm {
         form.fill(&base);
         form.started = defaults::Started::Plain;
         form.heights = heights::HeightsForm::kept(app, id, [true; 4]);
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..Edited::default() });
         Ok(form)
     }
 
@@ -2271,7 +2383,11 @@ impl FaceForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "face": params["face"].take()})),
+            Some(edited) => run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "face": params["face"].take()}),
+            ),
             None => app.run("cam.op.face", params),
         };
         match made {
@@ -2626,7 +2742,7 @@ impl DrillForm {
             form.geometry = POINTS_PICKED;
         }
         form.left_geometry = form.geometry;
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..Edited::default() });
         Ok(form)
     }
 
@@ -2895,7 +3011,11 @@ impl DrillForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "drill": params["drill"].take()})),
+            Some(edited) => run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "drill": params["drill"].take()}),
+            ),
             None => app.run("cam.op.drill", params),
         };
         match made {
@@ -3834,7 +3954,12 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
         }),
     };
     match form {
-        Ok(form) => app.manufacture_workspace.dialog = Some(form),
+        Ok(mut form) => {
+            if let Target::Operation(id) = target {
+                with_others(app, &mut form, id);
+            }
+            app.manufacture_workspace.dialog = Some(form);
+        }
         Err(why) => app.set_status(why, true),
     }
 }

@@ -189,7 +189,7 @@ impl PocketForm {
         if base["edges"].as_array().is_some_and(|edges| !edges.is_empty()) {
             form.geometry = EDGES_PICKED;
         }
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
 
@@ -390,7 +390,11 @@ impl PocketForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "pocket": params["pocket"].take()})),
+            Some(edited) => super::run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "pocket": params["pocket"].take()}),
+            ),
             None => app.run("cam.op.pocket", params),
         };
         match made {

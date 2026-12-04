@@ -7319,3 +7319,38 @@ fn every_operation_form_saves_its_defaults_and_starts_from_them() {
     assert!(wrong.is_empty(), "{wrong:#?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn operations_selected_together_are_changed_together() {
+    // Decision 0071 of the CAM work. Three pockets, each with a stepdown of 1 mm; the first two selected in the browser.
+    // The first's form, opened, says it changes the other too; a stepdown of 2.5 given there goes to both, each keeping its
+    // own pocket; the third is as it was.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    let at: Vec<Value> = found["pockets"].as_array().unwrap().iter().map(|pocket| pocket["at"].clone()).collect();
+    assert!(at.len() >= 2, "{found}");
+    for pocket in [&at[0], &at[1], &at[0]] {
+        h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [pocket], "stepdown": 1}})).unwrap();
+    }
+    h.frames(3);
+    h.step(&json!({"click": {"browser": "Pocket 1 (T1)"}})).unwrap();
+    h.step(&json!({"click": {"browser": "Pocket 2 (T1)"}, "ctrl": true})).unwrap();
+    h.frames(2);
+    edit(&mut h.app, &Target::Operation("op-1".into()));
+    h.frames(3);
+    let more = solidcraft_ui_text::format("manufacture.edit_also", &[("count", "1")]);
+    assert!(h.widget(&format!("Pocket 1 {more}")).is_some(), "the title says it changes one more");
+    let form = pocket_form(&mut h);
+    (form.stepdown, form.typed_stepdown) = (2.5, true);
+    h.frames(2);
+    press(&mut h, tr_label("OK"));
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    let of = |k: usize| (ops[k]["operation"]["pocket"]["stepdown"].as_f64(), ops[k]["operation"]["pocket"]["pockets"].clone());
+    assert_eq!(of(0), (Some(2.5), json!([at[0]])));
+    assert_eq!(of(1), (Some(2.5), json!([at[1]])), "its own pocket kept");
+    assert_eq!(of(2), (Some(1.0), json!([at[0]])), "not selected: as it was");
+}

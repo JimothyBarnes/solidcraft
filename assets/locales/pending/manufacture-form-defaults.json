@@ -1,44 +1,50 @@
 {
   "en": {
-    "manufacture.save_defaults": "Save as defaults",
-    "manufacture.defaults_used": "Started from your defaults",
     "manufacture.defaults_forget": "forget them",
+    "manufacture.defaults_forgotten": "New {operation} forms start as they did before your defaults.",
     "manufacture.defaults_saved": "New {operation} forms start from these settings now (not from what is picked, the tool or its speed and feed).",
-    "manufacture.defaults_forgotten": "New {operation} forms start as they did before your defaults."
+    "manufacture.defaults_used": "Started from your defaults",
+    "manufacture.edit_also": "and {count} more",
+    "manufacture.save_defaults": "Save as defaults"
   },
   "ar": {
-    "manufacture.save_defaults": "حفظ كإعدادات افتراضية",
-    "manufacture.defaults_used": "بدأ من إعداداتك الافتراضية",
     "manufacture.defaults_forget": "انسَها",
+    "manufacture.defaults_forgotten": "تبدأ نماذج {operation} الجديدة كما كانت قبل إعداداتك الافتراضية.",
     "manufacture.defaults_saved": "تبدأ نماذج {operation} الجديدة من هذه الإعدادات الآن (لا مما هو محدد ولا الأداة ولا سرعتها وتغذيتها).",
-    "manufacture.defaults_forgotten": "تبدأ نماذج {operation} الجديدة كما كانت قبل إعداداتك الافتراضية."
+    "manufacture.defaults_used": "بدأ من إعداداتك الافتراضية",
+    "manufacture.edit_also": "و{count} أخرى",
+    "manufacture.save_defaults": "حفظ كإعدادات افتراضية"
   },
   "he": {
-    "manufacture.save_defaults": "שמור כברירות מחדל",
-    "manufacture.defaults_used": "התחיל מברירות המחדל שלך",
     "manufacture.defaults_forget": "שכח אותן",
+    "manufacture.defaults_forgotten": "טפסי {operation} חדשים מתחילים כפי שהתחילו לפני ברירות המחדל שלך.",
     "manufacture.defaults_saved": "טפסי {operation} חדשים מתחילים מההגדרות האלה מעכשיו (לא ממה שנבחר, לא מהכלי ולא מהמהירות וההזנה שלו).",
-    "manufacture.defaults_forgotten": "טפסי {operation} חדשים מתחילים כפי שהתחילו לפני ברירות המחדל שלך."
+    "manufacture.defaults_used": "התחיל מברירות המחדל שלך",
+    "manufacture.edit_also": "ועוד {count}",
+    "manufacture.save_defaults": "שמור כברירות מחדל"
   },
   "ja": {
-    "manufacture.save_defaults": "既定値として保存",
-    "manufacture.defaults_used": "あなたの既定値から開始",
     "manufacture.defaults_forget": "既定値を消す",
+    "manufacture.defaults_forgotten": "新しい{operation}フォームは既定値を保存する前と同じように始まります。",
     "manufacture.defaults_saved": "新しい{operation}フォームはこの設定から始まります（選択したもの、工具、回転数と送りは除く）。",
-    "manufacture.defaults_forgotten": "新しい{operation}フォームは既定値を保存する前と同じように始まります。"
+    "manufacture.defaults_used": "あなたの既定値から開始",
+    "manufacture.edit_also": "ほか {count} 件",
+    "manufacture.save_defaults": "既定値として保存"
   },
   "vi": {
-    "manufacture.save_defaults": "Lưu làm mặc định",
-    "manufacture.defaults_used": "Bắt đầu từ mặc định của bạn",
     "manufacture.defaults_forget": "quên chúng",
+    "manufacture.defaults_forgotten": "Các biểu mẫu {operation} mới bắt đầu như trước khi có mặc định của bạn.",
     "manufacture.defaults_saved": "Các biểu mẫu {operation} mới bắt đầu từ các thiết lập này (không gồm phần đã chọn, dao, tốc độ và lượng ăn dao).",
-    "manufacture.defaults_forgotten": "Các biểu mẫu {operation} mới bắt đầu như trước khi có mặc định của bạn."
+    "manufacture.defaults_used": "Bắt đầu từ mặc định của bạn",
+    "manufacture.edit_also": "và {count} cái khác",
+    "manufacture.save_defaults": "Lưu làm mặc định"
   },
   "zh": {
-    "manufacture.save_defaults": "保存为默认值",
-    "manufacture.defaults_used": "从您的默认值开始",
     "manufacture.defaults_forget": "忘掉它们",
+    "manufacture.defaults_forgotten": "新的{operation}表单将像保存默认值之前那样开始。",
     "manufacture.defaults_saved": "新的{operation}表单将从这些设置开始（不包括所选对象、刀具及其转速和进给）。",
-    "manufacture.defaults_forgotten": "新的{operation}表单将像保存默认值之前那样开始。"
+    "manufacture.defaults_used": "从您的默认值开始",
+    "manufacture.edit_also": "及另外 {count} 个",
+    "manufacture.save_defaults": "保存为默认值"
   }
 }
