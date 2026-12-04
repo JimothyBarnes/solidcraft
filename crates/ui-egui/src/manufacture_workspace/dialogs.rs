@@ -801,11 +801,12 @@ impl<T> Worked<T> {
         let tool = params.get("tool").and_then(Value::as_u64);
         // What was running: taken up when it is what is asked now; dropped when it is not.
         let mut shown = false;
-        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO)) {
-            if beside.key == key && !beside.finding {
-                self.worked_out(beside.key, beside.asked, beside.tool, result);
-                shown = true;
-            }
+        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO))
+            && beside.key == key
+            && !beside.finding
+        {
+            self.worked_out(beside.key, beside.asked, beside.tool, result);
+            shown = true;
         }
         if self.key == Some(key) || self.beside.is_some() {
             return shown;
@@ -831,10 +832,11 @@ impl<T> Worked<T> {
     {
         let (asked, key) = Self::keys(app, params);
         let mut changed = false;
-        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO)) {
-            if beside.key == key && beside.finding {
-                changed = self.found(beside.key, beside.asked, result);
-            }
+        if let Some((beside, result)) = self.answered(Some(std::time::Duration::ZERO))
+            && beside.key == key
+            && beside.finding
+        {
+            changed = self.found(beside.key, beside.asked, result);
         }
         if self.key == Some(key) || self.beside.is_some() {
             return changed;
