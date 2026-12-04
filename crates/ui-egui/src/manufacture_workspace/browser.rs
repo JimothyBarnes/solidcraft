@@ -127,8 +127,12 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         }
     };
     if data.setups.is_empty() {
-        // An empty browser says what to do first (UX.md section 4).
+        // An empty browser says what to do first, with the button that does it (UX.md section 4).
         crate::ui_kit::text(rows.ui(), app.tr("manufacture.browser_empty"), Text::Note("manufacture_setups"));
+        let label = app.tr("cmd.cam_setup_create").to_string();
+        if crate::ui_kit::icon_label_button(rows.ui(), &label, "cam_setup", true, false).clicked() {
+            super::dialogs::start(app, "cam.setup.create");
+        }
     }
     // The setup the viewport draws: the one whose radio is on, the first until one is picked.
     let active = data

@@ -7559,3 +7559,26 @@ fn new_setup_and_post_have_their_rows_in_named_groups() {
     }
     press(&mut h, "Cancel");
 }
+
+#[test]
+fn the_empty_browser_has_the_button_that_makes_a_setup() {
+    // UX.md section 4: an empty browser says what to do first, with the button that does it. Pressed, it opens New Setup, as
+    // the ribbon's does; with a setup, it is gone.
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.browser_empty")).is_some());
+    // The browser's own, under its words (the ribbon has one of the same name).
+    assert_eq!(h.widgets(tr("cmd.cam_setup_create")).len(), 2);
+    let button = h.widget_near(tr("cmd.cam_setup_create"), tr("manufacture.browser_empty")).unwrap();
+    let ribbon = solidcraft_ui_registry::handle_at("toolbar:cam.setup.create").unwrap();
+    assert!((f64::from(ribbon.x) - button[0]).abs() + (f64::from(ribbon.y) - button[1]).abs() > 10.0, "{button:?} is the ribbon's");
+    h.step(&json!({"click": button})).unwrap();
+    h.frames(3);
+    assert_eq!(open(&h), "setup");
+    press(&mut h, "Create");
+    h.frames(3);
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert!(h.widget(tr("manufacture.browser_empty")).is_none());
+}
