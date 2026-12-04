@@ -7533,3 +7533,29 @@ fn every_number_box_of_a_form_is_one_width() {
     assert!(widths.iter().all(|w| (w - first).abs() <= 0.5) && first >= least - 0.5, "{widths:?}, at least {least}");
     press(&mut h, "Cancel");
 }
+
+#[test]
+fn new_setup_and_post_have_their_rows_in_named_groups() {
+    // The layout's follow-up (decision 0065 of the CAM work): New Setup and Post Process in named groups, as an operation's
+    // form is: the machine and bodies, the stock, the work coordinates and the heights; the program, its options and the post files.
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    h.frames(2);
+    for group in ["machine_bodies", "stock", "work_coordinates", "heights"] {
+        let heading = tr(&format!("manufacture.group_{group}")).to_string();
+        assert!(h.widget(&heading).is_some(), "{heading}");
+    }
+    press(&mut h, "Create");
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    ribbon(&mut h, "cam.post");
+    h.frames(3);
+    for group in ["program", "options", "post_files"] {
+        let heading = tr(&format!("manufacture.group_{group}")).to_string();
+        assert!(h.widget(&heading).is_some(), "{heading}");
+    }
+    press(&mut h, "Cancel");
+}

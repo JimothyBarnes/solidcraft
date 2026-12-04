@@ -1,0 +1,50 @@
+{
+    "en": {
+        "manufacture.group_machine_bodies": "Machine and bodies",
+        "manufacture.group_options": "Options",
+        "manufacture.group_post_files": "Post files",
+        "manufacture.group_program": "Program",
+        "manufacture.group_stock": "Stock",
+        "manufacture.group_work_coordinates": "Work coordinates"
+    },
+    "ar": {
+        "manufacture.group_machine_bodies": "الآلة والأجسام",
+        "manufacture.group_options": "الخيارات",
+        "manufacture.group_post_files": "ملفات المعالجات اللاحقة",
+        "manufacture.group_program": "البرنامج",
+        "manufacture.group_stock": "الخامة",
+        "manufacture.group_work_coordinates": "إحداثيات الشغل"
+    },
+    "he": {
+        "manufacture.group_machine_bodies": "מכונה וגופים",
+        "manufacture.group_options": "אפשרויות",
+        "manufacture.group_post_files": "קובצי פוסט",
+        "manufacture.group_program": "תוכנית",
+        "manufacture.group_stock": "חומר גלם",
+        "manufacture.group_work_coordinates": "קואורדינטות עבודה"
+    },
+    "ja": {
+        "manufacture.group_machine_bodies": "機械とボディ",
+        "manufacture.group_options": "オプション",
+        "manufacture.group_post_files": "ポストファイル",
+        "manufacture.group_program": "プログラム",
+        "manufacture.group_stock": "素材",
+        "manufacture.group_work_coordinates": "ワーク座標"
+    },
+    "vi": {
+        "manufacture.group_machine_bodies": "Máy và khối",
+        "manufacture.group_options": "Tùy chọn",
+        "manufacture.group_post_files": "Tệp hậu xử lý",
+        "manufacture.group_program": "Chương trình",
+        "manufacture.group_stock": "Phôi",
+        "manufacture.group_work_coordinates": "Tọa độ phôi"
+    },
+    "zh": {
+        "manufacture.group_machine_bodies": "机床与实体",
+        "manufacture.group_options": "选项",
+        "manufacture.group_post_files": "后处理文件",
+        "manufacture.group_program": "程序",
+        "manufacture.group_stock": "毛坯",
+        "manufacture.group_work_coordinates": "工件坐标"
+    }
+}

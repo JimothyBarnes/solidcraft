@@ -2158,6 +2158,8 @@ impl SetupForm {
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
                 form_tabs::number_boxes(ui);
+                // In named groups, as an operation's form is (decision 0065 of the CAM work).
+                form_tabs::group(ui, "manufacture.group_machine_bodies");
                 helped_named(ui, tr_label("Name"), "manufacture.help_setup_name", |ui| ui_kit::text_field(ui, &mut self.name, &self.usual_name));
                 helped(ui, "manufacture.help_setup_machine", |ui| {
                     ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines)
@@ -2180,6 +2182,7 @@ impl SetupForm {
                         self.list_bodies |= ui_kit::icon_label_button(ui, tr("manufacture.setup_bodies_keep"), "cam_setup", true, false).clicked();
                     }
                 }
+                form_tabs::group(ui, "manufacture.group_stock");
                 helped(ui, "manufacture.help_setup_stock_side", |ui| {
                     ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals))
                 });
@@ -2192,6 +2195,7 @@ impl SetupForm {
                 if let Some(size) = &size {
                     ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
                 }
+                form_tabs::group(ui, "manufacture.group_work_coordinates");
                 helped(ui, "manufacture.help_setup_origin", |ui| {
                     ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins)
                 });
@@ -2235,6 +2239,7 @@ impl SetupForm {
                     let label = tr("manufacture.setup_work_offset");
                     ui_kit::choice_row(ui, label, "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS)
                 });
+                form_tabs::group(ui, "manufacture.group_heights");
                 helped(ui, "manufacture.help_setup_clearance", |ui| {
                     ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals))
                 });
@@ -3687,6 +3692,8 @@ impl PostForm {
                     ui_kit::text(ui, tr("manufacture.no_setup"), ui_kit::Text::Note("manufacture_post_missing"));
                     return;
                 }
+                // In named groups, as an operation's form is (decision 0065 of the CAM work).
+                form_tabs::group(ui, "manufacture.group_program");
                 helped(ui, "manufacture.help_post_setup", |ui| {
                     ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_post_setup", &mut self.setup, &setup_labels)
                 });
@@ -3713,17 +3720,22 @@ impl PostForm {
                 helped_row(ui, "manufacture.post_program_name", "manufacture.help_post_program_name", |ui| {
                     ui_kit::text_field(ui, &mut self.program_name, usual_name)
                 });
-                // The stop between tools, for the posts that have a word for it.
-                if self.library.posts.get(self.post).is_some_and(|post| post.optional_stop) {
+                // The stop between tools, for the posts that have a word for it, and the post's own properties, as its maker
+                // named them: options, where it has any.
+                let stops = self.library.posts.get(self.post).is_some_and(|post| post.optional_stop);
+                let properties = self.library.posts.get(self.post).map(|entry| entry.properties.clone()).unwrap_or_default();
+                if stops || !properties.is_empty() {
+                    form_tabs::group(ui, "manufacture.group_options");
+                }
+                if stops {
                     let stop = ui_kit::checkbox(ui, tr("manufacture.post_optional_stop"), &mut self.optional_stop);
                     ui_kit::BackingTooltipExt::backing_on_hover_text(stop, tr("manufacture.help_post_optional_stop"));
                 }
-                // The post's own properties, as its maker named them.
-                let properties = self.library.posts.get(self.post).map(|entry| entry.properties.clone()).unwrap_or_default();
                 for property in &properties {
                     property_row(ui, property, &mut self.properties);
                 }
                 // The post folder, where a machine maker's or a shop's posts go.
+                form_tabs::group(ui, "manufacture.group_post_files");
                 let folder = self.library.folder.clone();
                 ui_kit::value_row(ui, tr("manufacture.post_folder"), folder.as_deref().unwrap_or(tr("manufacture.post_no_folder")));
                 add = ui_kit::icon_label_button(ui, tr("manufacture.post_add"), "import", folder.is_some(), false).clicked();
