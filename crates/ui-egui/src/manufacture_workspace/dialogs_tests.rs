@@ -7427,6 +7427,14 @@ fn new_setup_runs_x_along_the_edge_clicked() {
     h.frames(2);
     ribbon(&mut h, "cam.setup.create");
     h.frames(2);
+    // Its five buttons keep the form to its width (two rows): none goes past the right of its header, as one row of five did.
+    let header = solidcraft_ui_registry::rect_of("dialog:header").unwrap();
+    for key in ["flip", "rotate", "reset", "select", "select_x"] {
+        let key = format!("manufacture.orientation_{key}");
+        let label = tr(&key);
+        let button = solidcraft_ui_registry::rect_of(&format!("dialog:button::{label}")).unwrap_or_else(|| panic!("{label}"));
+        assert!(button.right() <= header.right() + 0.5, "{label}: {button:?} past the header {header:?}");
+    }
     press(&mut h, tr("manufacture.orientation_select_x"));
     assert!(setup_form(&mut h).selecting_x && h.widget(tr("manufacture.orientation_selecting_x")).is_some());
     click_model(&mut h, [0.0, 0.0, 10.0]);

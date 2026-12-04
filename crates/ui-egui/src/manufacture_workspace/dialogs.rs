@@ -2199,6 +2199,7 @@ impl SetupForm {
                     ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
                 }
                 helped(ui, "manufacture.help_setup_orientation", |ui| ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words()));
+                // Two rows, so the form keeps its width: turning it by steps, and taking it from the model.
                 ui.horizontal_wrapped(|ui| {
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_flip"), "turn_around", true, false).clicked() {
                         self.turn = self.turn.flipped();
@@ -2206,14 +2207,16 @@ impl SetupForm {
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked() {
                         self.turn = self.turn.rotated();
                     }
+                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
+                        self.turn = Turn::default();
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select"), "plane", true, false).clicked() {
                         (self.selecting_z, self.selecting, self.selecting_x, self.not_taken) = (!self.selecting_z, false, false, None);
                     }
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked() {
                         (self.selecting_x, self.selecting, self.selecting_z, self.not_taken) = (!self.selecting_x, false, false, None);
-                    }
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
-                        self.turn = Turn::default();
                     }
                 });
                 if self.selecting_z {
