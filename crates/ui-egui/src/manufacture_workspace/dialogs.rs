@@ -3391,7 +3391,11 @@ impl PostForm {
         // change: what there is to save is seen before it is, and so is why there is nothing.
         if has_setup {
             let params = self.params();
-            if self.worked.refresh(app, &params, || manufacture_program(&app.session, &params)) {
+            let make = {
+                let params = params.clone();
+                move |s: &solidcraft_engine::Session| manufacture_program(s, &params)
+            };
+            if self.worked.refresh_beside(app, &params, make) {
                 self.error = None;
             }
         }
@@ -3455,6 +3459,14 @@ impl PostForm {
                     ui_kit::text(ui, &said, ui_kit::Text::Note("manufacture_post_unread"));
                 }
                 ui_kit::status_line(ui, tr("manufacture.post_warning"), ui_kit::StatusTone::Warning);
+                // Being written beside the window (decision 0070 of the CAM work), once that has taken long enough to be seen.
+                if let Some(took) = self.worked.working() {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                    if took >= QUICK {
+                        let said = format!("{}: {} s", tr("manufacture.working"), took.as_secs());
+                        ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
+                    }
+                }
                 refusal(ui, self.error.as_deref().or(self.worked.trouble()));
                 // The program comes last: in a window too short for the form it is the program's
                 // pane that runs off the end, never the warning or what the operations had to say.
