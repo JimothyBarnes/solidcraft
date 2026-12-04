@@ -179,7 +179,7 @@ fn with_others(app: &SolveApp, dialog: &mut Dialog, id: &str) {
     let Ok((_, _, tool, kind, _)) = kept_operation(app, id) else { return };
     let heights = manufacture_data(&app.session.doc)
         .ok()
-        .and_then(|data| data.setups.iter().flat_map(|s| s.operations.iter()).find(|o| o.id == id).and_then(|o| o.heights.clone()))
+        .and_then(|data| data.setups.iter().flat_map(|s| s.operations.iter()).find(|o| o.id == id).and_then(|o| o.heights))
         .and_then(|heights| serde_json::to_value(heights).ok())
         .unwrap_or(Value::Null);
     let uid = app.session.uid;
