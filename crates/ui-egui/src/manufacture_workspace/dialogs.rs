@@ -2157,6 +2157,7 @@ impl SetupForm {
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
+                form_tabs::number_boxes(ui);
                 helped_named(ui, tr_label("Name"), "manufacture.help_setup_name", |ui| ui_kit::text_field(ui, &mut self.name, &self.usual_name));
                 helped(ui, "manufacture.help_setup_machine", |ui| {
                     ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines)
@@ -3681,6 +3682,7 @@ impl PostForm {
             .fields()
             .actions(tr("manufacture.post_save"), tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
+                form_tabs::number_boxes(ui);
                 if !has_setup {
                     ui_kit::text(ui, tr("manufacture.no_setup"), ui_kit::Text::Note("manufacture_post_missing"));
                     return;

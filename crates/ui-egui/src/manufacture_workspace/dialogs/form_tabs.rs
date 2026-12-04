@@ -53,6 +53,15 @@ fn below_memory() -> egui::Id {
     egui::Id::unique("sc_manufacture_form_below")
 }
 
+/// How wide a form's number boxes are, in control heights: room for "100.00 in/min".
+pub(super) const NUMBER_BOX: f32 = 3.5;
+
+/// Every number box from here on one width, whatever it holds (a longer number still widens its own): set where a form's
+/// rows begin, as the kit sets a number box's width.
+pub(super) fn number_boxes(ui: &mut egui::Ui) {
+    ui.spacing_mut().interact_size.x = Tokens::get().control_height * NUMBER_BOX;
+}
+
 /// The `tabs` of a form along its top, each with whether something in it needs a look, and under
 /// them the `rows` of the open one (decision 0065 of the CAM work: the rows have the form's whole
 /// width). A tab that is not among them is not opened: the first is.
@@ -88,6 +97,7 @@ pub(super) fn page(ui: &mut egui::Ui, open: &mut Tab, tabs: &[(Tab, bool)], rows
         .auto_shrink([false, true])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = t.form_gap_y;
+            number_boxes(ui);
             ui.add_space(t.space_4);
             rows(ui, tab);
         });
