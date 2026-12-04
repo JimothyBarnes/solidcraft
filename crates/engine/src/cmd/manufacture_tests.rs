@@ -1724,6 +1724,39 @@ fn a_flat_face_clicked_gives_the_work_offset_its_z_and_a_round_one_is_refused() 
     assert!(crate::cmd::manufacture_face_z(&s, &body).unwrap_err().contains("click a flat face"));
 }
 
+/// An edge clicked for the work offset's X (decision 0064): each straight edge of a block with a round boss on top gives
+/// its direction, exactly along one of the model's axes, X, Y or Z (either way); the boss's round edges are refused, and
+/// so is a click on anything but an edge.
+#[test]
+fn a_straight_edge_clicked_gives_the_work_offset_its_x_and_a_round_one_is_refused() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 10, "height": 10, "base": [30, 20, 20], "operation": "join", "targets": ["Block"]}));
+    let edges = s.world_state().unwrap().bodies[0].body.record().edges.len();
+    let (mut axes, mut straight, mut round) = (std::collections::BTreeSet::new(), 0, 0);
+    for index in 0..edges {
+        let picked = crate::Sel::Edge { body: "Block".into(), index, point: solidcraft_kernel::api::Vec3::default() };
+        match crate::cmd::manufacture_edge_x(&s, &picked) {
+            Ok(x) => {
+                assert!(x.iter().filter(|v| v.abs() > 1e-12).count() == 1, "edge {index}: {x:?}");
+                assert!((x.iter().map(|v| v * v).sum::<f64>() - 1.0).abs() < 1e-12, "edge {index}: {x:?}");
+                axes.insert(x.map(|v| v.abs().round() as i32));
+                straight += 1;
+            }
+            Err(why) => {
+                assert!(why.contains("not straight"), "edge {index}: {why}");
+                round += 1;
+            }
+        }
+    }
+    // The box's 12 edges; the boss's top and bottom circles (one or two edges each), and maybe its seam.
+    let three: std::collections::BTreeSet<[i32; 3]> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].into_iter().collect();
+    assert_eq!(axes, three);
+    assert!(straight >= 12 && round >= 2, "{straight} straight, {round} round");
+    let face = crate::Sel::Face { body: "Block".into(), index: 0, point: solidcraft_kernel::api::Vec3::default() };
+    assert!(crate::cmd::manufacture_edge_x(&s, &face).unwrap_err().contains("click a straight edge"));
+}
+
 /// A part turned over for its second side (decision 0064): a pocket 30 x 20, 6 deep, in the plate's
 /// underside (the model's X 10 to 40, Y 10 to 30) is found from above in its setup turned over (Z the
 /// model's -Z, X kept, so Y its -Y), cut and posted. Worked out by hand: the origin over the stock's middle

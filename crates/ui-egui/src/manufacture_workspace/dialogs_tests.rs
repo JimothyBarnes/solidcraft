@@ -7403,3 +7403,44 @@ fn the_heights_tab_draws_the_heights_on_the_model() {
     assert_eq!(scene::counts(&h.app).0, before, "none on another tab");
     press(&mut h, "Cancel");
 }
+
+/// Select X edge turns the work offset about Z so X runs along the edge clicked (decision 0064). Worked out by hand for
+/// the block 60 x 40 x 20: its left top edge (the model's X 0, Z 20) runs along the model's Y, square to X, so X takes the
+/// model's +Y (the positive way) with Z kept (+Z); an upright edge runs along Z, and is refused with the reason.
+#[test]
+fn new_setup_runs_x_along_the_edge_clicked() {
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    h.frames(2);
+    press(&mut h, tr("manufacture.orientation_select_x"));
+    assert!(setup_form(&mut h).selecting_x && h.widget(tr("manufacture.orientation_selecting_x")).is_some());
+    click_model(&mut h, [0.0, 0.0, 10.0]);
+    let form = setup_form(&mut h);
+    assert_eq!((form.turn, form.selecting_x), (Turn::default(), true));
+    assert_eq!(form.not_taken.as_deref(), Some(tr("manufacture.orientation_x_along_z")));
+    click_model(&mut h, [0.0, 20.0, 20.0]);
+    let form = setup_form(&mut h);
+    assert_eq!((form.turn, form.selecting_x), (Turn { z: [0.0, 0.0, 1.0], x: [0.0, 1.0, 0.0] }, false), "{:?}", form.not_taken);
+    let words = solidcraft_ui_text::format("manufacture.orientation_turned", &[("z", "+Z"), ("x", "+Y")]);
+    assert!(h.widget(&words).is_some(), "{words}");
+    // Escape while it waits keeps the orientation as it was.
+    press(&mut h, tr("manufacture.orientation_select_x"));
+    h.step(&json!({"key": "Escape"})).unwrap();
+    h.frames(2);
+    assert_eq!((setup_form(&mut h).turn.x, setup_form(&mut h).selecting_x), ([0.0, 1.0, 0.0], false));
+    press(&mut h, "Create");
+    assert_eq!(data(&mut h)["setups"][0]["wcs"]["orientation"], json!({"kind": "explicit", "z": [0.0, 0.0, 1.0], "x": [0.0, 1.0, 0.0]}));
+}
+
+#[test]
+fn x_along_an_edge_keeps_its_way_and_is_never_along_z() {
+    let model = Turn::default();
+    assert_eq!(model.with_x([0.0, -1.0, 0.0]), Some(Turn { z: [0.0, 0.0, 1.0], x: [0.0, 1.0, 0.0] }), "the positive way, square to the X before");
+    assert_eq!(model.with_x([-1.0, 0.0, 0.0]), Some(model), "the way it pointed before");
+    assert_eq!(model.with_x([0.0, 0.0, -1.0]), None);
+    let over = model.flipped();
+    assert_eq!(over.with_x([0.0, 1.0, 0.0]).map(|t| t.x), Some([0.0, 1.0, 0.0]));
+}

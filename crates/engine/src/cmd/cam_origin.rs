@@ -191,6 +191,26 @@ pub fn manufacture_face_z(s: &Session, picked: &Sel) -> Found<[f64; 3]> {
     }
 }
 
+/// The work offset's X a click on the model gives (decision 0064 of the CAM work): along the straight
+/// edge clicked, its unit direction in model coordinates (either way along it; the form chooses). An
+/// edge that isn't straight, or a click on anything but an edge, is refused with the reason. It reads
+/// the design and changes nothing.
+pub fn manufacture_edge_x(s: &Session, picked: &Sel) -> Found<[f64; 3]> {
+    let Sel::Edge { body, index, .. } = picked else { return Err("click a straight edge of the part".into()) };
+    let st = s.world_state().map_err(|e| e.to_string())?;
+    let solids = solids(&st, Some(body))?;
+    let b = solids.first().ok_or_else(|| format!("there is no body '{body}'"))?;
+    let Some(curve) = b.body.edge_curve(*index) else { return Err("the model has changed since that click: click again".into()) };
+    if curve.kind() != kernel::EdgeCurveKind::Line {
+        return Err("that edge is not straight: click a straight edge, and X runs along it".into());
+    }
+    let [from, to] = curve.interval();
+    match curve.tangent(0.5 * (from + to)) {
+        Some(along) if along.x.is_finite() && along.y.is_finite() && along.z.is_finite() => Ok([along.x, along.y, along.z]),
+        _ => Err("that edge has no direction to take: click another".into()),
+    }
+}
+
 /// `link` as a setup keeps it, if it is found now as it will be from now on, and is what was
 /// selected.
 fn checked(s: &Session, st: &ModelState, link: &Link) -> Found<SelectedOrigin> {

@@ -19,9 +19,10 @@ use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
     About, CamLibraryToolStatus, CamLibraryTools, CamPostEntry, CamPostLibrary, CamPostProperty, HoleBottom, HoleGroup, MANUFACTURE_BREAKTHROUGH,
     OperationPreview, OriginKind, Placement, ProgramPreview, SelectedOrigin, SetupBody, Simulated, ToolAt, ToolChoice, Warning, manufacture_bodies,
-    manufacture_click_origin, manufacture_data, manufacture_face_z, manufacture_hole_at, manufacture_hole_depth, manufacture_holes,
-    manufacture_library, manufacture_measure, manufacture_number_note, manufacture_origin_note, manufacture_post_folder, manufacture_post_library,
-    manufacture_preview, manufacture_program, manufacture_selected_origin, manufacture_setup_preview, manufacture_tool_shape, manufacture_tools,
+    manufacture_click_origin, manufacture_data, manufacture_edge_x, manufacture_face_z, manufacture_hole_at, manufacture_hole_depth,
+    manufacture_holes, manufacture_library, manufacture_measure, manufacture_number_note, manufacture_origin_note, manufacture_post_folder,
+    manufacture_post_library, manufacture_preview, manufacture_program, manufacture_selected_origin, manufacture_setup_preview,
+    manufacture_tool_shape, manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number, unit_scale};
 use solidcraft_ui_text::{tr, tr_label};
@@ -267,7 +268,7 @@ impl Dialog {
             return true;
         }
         match self {
-            Dialog::Setup(form) => form.selecting || form.selecting_z,
+            Dialog::Setup(form) => form.selecting || form.selecting_z || form.selecting_x,
             Dialog::Pocket(form) => form.editing.is_none(),
             Dialog::Drill(form) => form.editing.is_none(),
             Dialog::Bore(_) => true,
@@ -1679,6 +1680,8 @@ pub(crate) struct SetupForm {
     pub turn: Turn,
     /// Whether the form waits for a flat face to be clicked, for the work offset's Z.
     pub selecting_z: bool,
+    /// Whether the form waits for a straight edge to be clicked, for the work offset's X.
+    pub selecting_x: bool,
     /// Why what was clicked last can't be the origin.
     not_taken: Option<String>,
     /// 0 for G54 up to 5 for G59.
@@ -1733,6 +1736,20 @@ impl Turn {
             [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().find(|x| square(*x)).unwrap_or(self.x)
         };
         Turn { z, x }
+    }
+
+    /// With X along an edge (`x`, the model's axis direction it is along, either way): the way along it X pointed
+    /// before where it can be, else the model's positive way; `None` where the edge is not square to Z.
+    pub fn with_x(self, x: [f64; 3]) -> Option<Turn> {
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        if dot(self.z, x).abs() > 1e-9 {
+            return None;
+        }
+        let way = dot(self.x, x);
+        let back = way < -1e-9 || (way.abs() <= 1e-9 && x.iter().sum::<f64>() < 0.0);
+        // (0 stays 0, not -0.)
+        let x = if back { x.map(|v| if v == 0.0 { 0.0 } else { -v }) } else { x };
+        Some(Turn { x, ..self })
     }
 
     pub fn rotated(self) -> Turn {
@@ -1853,6 +1870,7 @@ impl SetupForm {
             selecting: false,
             turn: Turn::default(),
             selecting_z: false,
+            selecting_x: false,
             not_taken: None,
             work_offset: 0,
             usual_name: format!("Setup {}", data.setups.len() + 1),
@@ -1903,6 +1921,7 @@ impl SetupForm {
             selecting: false,
             turn,
             selecting_z: false,
+            selecting_x: false,
             not_taken: None,
             work_offset: usize::from(setup.work_offset.clamp(1, 6)) - 1,
             usual_name: setup.name.clone(),
@@ -2066,6 +2085,37 @@ impl SetupForm {
         }
     }
 
+    /// While the form waits for an edge for the work offset's X: takes what was clicked, or why it can't be, and waits
+    /// on; Escape leaves the orientation as it was. A straight edge square to Z and to the model's axes turns the work
+    /// offset about Z, Z kept; one at an angle can't be placed yet.
+    fn select_x(&mut self, app: &mut SolveApp, ctx: &egui::Context) {
+        if !self.selecting_x {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            (self.selecting_x, self.not_taken) = (false, None);
+            return;
+        }
+        let Some(picked) = super::picking::clicked_edge_for(app, ctx, "manufacture.orientation_select_x") else { return };
+        match manufacture_edge_x(&app.session, &picked) {
+            Ok(x) => match axis_name(x) {
+                Some(_) => {
+                    // Exactly the axis it is along, not the last bits of the edge's direction.
+                    let x = x.map(|v| if v.abs() > 0.5 { v.signum() } else { 0.0 });
+                    match self.turn.with_x(x) {
+                        Some(turn) => {
+                            self.turn = turn;
+                            (self.selecting_x, self.not_taken) = (false, None);
+                        }
+                        None => self.not_taken = Some(tr("manufacture.orientation_x_along_z").to_string()),
+                    }
+                }
+                None => self.not_taken = Some(tr("manufacture.orientation_edge_at_an_angle").to_string()),
+            },
+            Err(why) => self.not_taken = Some(why),
+        }
+    }
+
     /// What to check about how the origin selected is found now, if anything.
     fn origin_note(&self, app: &SolveApp) -> Option<String> {
         match &self.own {
@@ -2085,6 +2135,7 @@ impl SetupForm {
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<SetupForm> {
         self.select(app, ctx);
         self.select_z(app, ctx);
+        self.select_x(app, ctx);
         self.refresh(app);
         let own = self.own.as_ref().map(|own| own.label(units, decimals));
         let origins: Vec<&str> = ORIGINS.iter().map(|o| tr(o.0)).chain(own.as_deref()).collect();
@@ -2139,7 +2190,7 @@ impl SetupForm {
                     ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins)
                 });
                 if ui_kit::icon_label_button(ui, tr("manufacture.origin_select"), "point", true, false).clicked() {
-                    (self.selecting, self.selecting_z, self.not_taken) = (!self.selecting, false, None);
+                    (self.selecting, self.selecting_z, self.selecting_x, self.not_taken) = (!self.selecting, false, false, None);
                 }
                 if self.selecting {
                     ui_kit::text(ui, tr("manufacture.origin_selecting"), ui_kit::Text::Note("manufacture_origin_selecting"));
@@ -2156,7 +2207,10 @@ impl SetupForm {
                         self.turn = self.turn.rotated();
                     }
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select"), "plane", true, false).clicked() {
-                        (self.selecting_z, self.selecting, self.not_taken) = (!self.selecting_z, false, None);
+                        (self.selecting_z, self.selecting, self.selecting_x, self.not_taken) = (!self.selecting_z, false, false, None);
+                    }
+                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked() {
+                        (self.selecting_x, self.selecting, self.selecting_z, self.not_taken) = (!self.selecting_x, false, false, None);
                     }
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
                         self.turn = Turn::default();
@@ -2164,6 +2218,9 @@ impl SetupForm {
                 });
                 if self.selecting_z {
                     ui_kit::text(ui, tr("manufacture.orientation_selecting"), ui_kit::Text::Note("manufacture_orientation_selecting"));
+                }
+                if self.selecting_x {
+                    ui_kit::text(ui, tr("manufacture.orientation_selecting_x"), ui_kit::Text::Note("manufacture_orientation_selecting_x"));
                 }
                 helped(ui, "manufacture.help_setup_work_offset", |ui| {
                     let label = tr("manufacture.setup_work_offset");
