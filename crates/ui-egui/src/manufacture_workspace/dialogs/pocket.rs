@@ -90,6 +90,8 @@ pub(crate) struct PocketForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: super::heights::HeightsForm,
+    /// Whether it started from the defaults kept for pocket forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl PocketForm {
@@ -108,7 +110,7 @@ impl PocketForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "pocket");
         let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
-        PocketForm {
+        let mut form = PocketForm {
             setups,
             tools,
             setup,
@@ -140,7 +142,32 @@ impl PocketForm {
             editing: None,
             heights: super::heights::HeightsForm::new([true; 4]),
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for pocket forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "pocket");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its fields from `base`, an operation's pocket parameters or the defaults of pocket forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
+        (self.stepover, self.typed_stepover) = number("stepover").map_or((0.0, false), |v| (v, true));
+        (self.stepdown, self.typed_stepdown) = number("stepdown").map_or((0.0, false), |v| (v, true));
+        self.leave = number("leave").unwrap_or(0.0);
+        self.finish = number("finish").unwrap_or(0.0);
+        self.rest = number("rest").unwrap_or(0.0);
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the pocket operation `id`, on the pockets it has; why not, when the
@@ -150,19 +177,13 @@ impl PocketForm {
         if kind != "pocket" {
             return Err(format!("operation {id} is not a pocket operation"));
         }
-        let number = |key: &str| base[key].as_f64();
         let mut form = PocketForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
         (form.tool, form.picked_tool) = (super::kept_tool(&form.tools, tool)?, true);
-        form.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
-        (form.stepover, form.typed_stepover) = number("stepover").map_or((0.0, false), |v| (v, true));
-        (form.stepdown, form.typed_stepdown) = number("stepdown").map_or((0.0, false), |v| (v, true));
-        form.leave = number("leave").unwrap_or(0.0);
-        form.finish = number("finish").unwrap_or(0.0);
-        form.rest = number("rest").unwrap_or(0.0);
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
         // Its chains stay the ones it has: shown by how many points name them.
         if base["edges"].as_array().is_some_and(|edges| !edges.is_empty()) {
@@ -485,12 +506,12 @@ impl PocketForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_pocket");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_pocket"), "cam_pocket", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     // An operation stays in its setup: the row is a choice only for a new one.
@@ -630,6 +651,7 @@ impl PocketForm {
                     .into_iter()
                     .filter_map(|(name, value)| value.map(|value| (name, value)))
                     .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -651,8 +673,17 @@ impl PocketForm {
             super::new_tool_for(app, super::Dialog::Pocket(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "pocket", tr("cmd.cam_op_pocket"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of pocket forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "pocket", tr("cmd.cam_op_pocket"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

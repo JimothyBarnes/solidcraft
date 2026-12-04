@@ -94,12 +94,17 @@ impl HeightsForm {
 
     /// The heights of the operation `id` as the design keeps them.
     pub(crate) fn kept(app: &SolveApp, id: &str, shown: [bool; 4]) -> HeightsForm {
-        let mut form = HeightsForm::new(shown);
         let kept = solidcraft_engine::cmd::manufacture_data(&app.session.doc)
             .ok()
             .and_then(|data| data.setups.iter().flat_map(|s| s.operations.iter()).find(|o| o.id == id).and_then(|o| o.heights))
             .and_then(|heights| serde_json::to_value(heights).ok())
             .unwrap_or(Value::Null);
+        HeightsForm::from_value(&kept, shown)
+    }
+
+    /// The heights `kept` gives (as an operation keeps them, or as defaults keep them: decision 0071 of the CAM work).
+    pub(crate) fn from_value(kept: &Value, shown: [bool; 4]) -> HeightsForm {
+        let mut form = HeightsForm::new(shown);
         for (k, (key, _)) in HEIGHTS.iter().enumerate() {
             let Some(height) = kept.get(*key) else { continue };
             let from = height["from"].as_str().unwrap_or("feature");

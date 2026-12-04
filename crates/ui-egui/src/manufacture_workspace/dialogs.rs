@@ -36,6 +36,7 @@ pub(crate) use form_tabs::Tab;
 mod bore;
 mod chamfer;
 mod contour;
+mod defaults;
 mod engrave;
 mod form_tabs;
 mod heights;

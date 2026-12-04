@@ -7200,3 +7200,65 @@ fn the_viewports_toolpaths_are_worked_out_beside_the_window() {
     WAIT_IN_TESTS.with(|wait| wait.set(None));
     assert_eq!(scene::counts(&h.app).2, both, "after {frames} frames");
 }
+
+#[test]
+fn a_pocket_form_saved_as_the_defaults_is_where_a_new_one_starts() {
+    // Decision 0071 of the CAM work. Kept: what was typed and chosen. Not kept: the pockets picked, the tool, its speed and
+    // feed. A new form starts from them; an operation edited starts from itself; forgotten, a form starts as before.
+    use super::defaults::Started;
+    let mut h = harness();
+    let dir = std::env::temp_dir().join(format!("solidcraft-ui-defaults-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("cam").join("defaults.json");
+    h.app.manufacture_workspace.defaults_file = Some(file.to_string_lossy().to_string());
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.pocket");
+    let form = pocket_form(&mut h);
+    assert_eq!(form.started, Started::Plain);
+    assert!(form.params()["pocket"].get("stepdown").is_none(), "nothing typed: the stepdown follows the tool");
+    // Typed: a stepdown of 3 mm, 0.5 mm left on the walls, the other direction, 5000 rev/min; saved.
+    (form.stepdown, form.typed_stepdown, form.leave, form.direction, form.rpm, form.typed_rpm) = (3.0, true, 0.5, 1, 5000.0, true);
+    let direction = form.params()["pocket"]["direction"].clone();
+    h.frames(2);
+    press(&mut h, "Save as defaults");
+    h.frames(2);
+    assert_eq!(open(&h), "pocket", "the form stays open");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let values = &kept["pocket"]["values"];
+    assert_eq!((values["stepdown"].as_f64(), values["leave"].as_f64(), &values["direction"]), (Some(3.0), Some(0.5), &direction));
+    for not_kept in ["pockets", "rpm", "feed", "tool", "setup"] {
+        assert!(values.get(not_kept).is_none() && kept["pocket"].get(not_kept).is_none(), "{not_kept}: {kept}");
+    }
+    press(&mut h, "Cancel");
+    // A new form starts from them, says so, and the speed follows the tool again.
+    ribbon(&mut h, "cam.op.pocket");
+    h.frames(3);
+    let form = pocket_form(&mut h);
+    assert_eq!(form.started, Started::FromDefaults);
+    assert_eq!((form.stepdown, form.typed_stepdown, form.leave, form.direction, form.typed_rpm), (3.0, true, 0.5, 1, false));
+    assert!(h.widget(&format!("{} · {}", tr("manufacture.defaults_used"), tr("manufacture.defaults_forget"))).is_some());
+    // Made with a stepdown of its own, 2 mm.
+    pocket_form(&mut h).stepdown = 2.0;
+    h.frames(2);
+    press(&mut h, "Create");
+    // Edited, an operation starts from itself, not from the defaults.
+    edit(&mut h.app, &Target::Operation("op-1".into()));
+    h.frames(3);
+    let form = pocket_form(&mut h);
+    assert_eq!((form.started.clone(), form.stepdown), (Started::Plain, 2.0));
+    press(&mut h, "Cancel");
+    // Forgotten: a new form starts as it did, and the file keeps no pocket defaults.
+    ribbon(&mut h, "cam.op.pocket");
+    h.step(&json!({"click": {"handle": "dialog:defaults_forget"}})).unwrap();
+    h.frames(2);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(kept.get("pocket").is_none(), "{kept}");
+    press(&mut h, "Cancel");
+    ribbon(&mut h, "cam.op.pocket");
+    let form = pocket_form(&mut h);
+    assert_eq!((form.started.clone(), form.typed_stepdown), (Started::Plain, false));
+    press(&mut h, "Cancel");
+    let _ = std::fs::remove_dir_all(&dir);
+}
