@@ -48,6 +48,74 @@ const TOOL_SIDES: usize = 32;
 pub(crate) struct Cache {
     key: Option<u64>,
     view: Option<Result<Option<SetupView>, String>>,
+    /// The view being worked out beside the window (decision 0070 of the CAM work), and what for. The one before is
+    /// drawn meanwhile.
+    pending: Option<(u64, std::sync::mpsc::Receiver<Result<Option<SetupView>, String>>)>,
+    /// A number that changes when the view does: the highlight scene is built again then.
+    shown: u64,
+}
+
+/// What the view is worked out for: the open design, its revision and the active setup.
+fn view_key(app: &SolveApp) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    app.session.uid.hash(&mut h);
+    app.session.revision.hash(&mut h);
+    app.manufacture_workspace.active_setup.hash(&mut h);
+    h.finish()
+}
+
+/// Takes up the view being worked out, if it came within `wait` (`None`: however long it takes), when it is still
+/// what `key` asks for; dropped when it is not.
+fn take_answer(cache: &mut Cache, key: u64, wait: Option<std::time::Duration>) {
+    let Some((asked, answer)) = cache.pending.take() else { return };
+    let got = match wait {
+        None => answer.recv().map_err(|_| std::sync::mpsc::RecvTimeoutError::Disconnected),
+        Some(wait) => answer.recv_timeout(wait),
+    };
+    let view = match got {
+        Ok(view) => view,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            cache.pending = Some((asked, answer));
+            return;
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the toolpaths' work stopped with no answer".to_string()),
+    };
+    if asked == key {
+        (cache.key, cache.view, cache.shown) = (Some(key), Some(view), cache.shown.wrapping_add(1));
+    }
+}
+
+/// Starts working the view out on a copy of the design, beside the window, and waits a moment for it.
+fn start(app: &SolveApp, cache: &mut Cache, key: u64) {
+    let (send, answer) = std::sync::mpsc::channel();
+    let (copy, setup) = (app.session.scratch(), app.manufacture_workspace.active_setup.clone());
+    let work = move || {
+        let _ = send.send(manufacture_view(&copy, setup.as_deref()));
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(why) = std::thread::Builder::new().name("manufacture view".into()).spawn(work) {
+        (cache.key, cache.view, cache.shown) =
+            (Some(key), Some(Err(format!("the toolpaths could not be worked out: {why}"))), cache.shown.wrapping_add(1));
+        return;
+    }
+    #[cfg(target_arch = "wasm32")]
+    work();
+    cache.pending = Some((key, answer));
+    take_answer(cache, key, super::dialogs::wait_for_answer());
+}
+
+/// Each frame: takes the view up when it comes, and while it is being worked out has the window drawn again a tenth
+/// of a second on.
+pub(crate) fn tick(app: &SolveApp, ctx: &egui::Context) {
+    let key = view_key(app);
+    let mut cache = app.manufacture_workspace.scene.lock().unwrap_or_else(|e| e.into_inner());
+    let before = cache.shown;
+    take_answer(&mut cache, key, Some(std::time::Duration::ZERO));
+    if cache.pending.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    } else if cache.shown != before {
+        ctx.request_repaint();
+    }
 }
 
 /// What of Manufacture the highlight scene depends on, beyond the design's revision.
@@ -59,6 +127,7 @@ pub(crate) fn key(app: &SolveApp) -> u64 {
     app.manufacture_workspace.active_setup.hash(&mut h);
     app.manufacture_workspace.hidden_toolpaths.hash(&mut h);
     app.manufacture_workspace.selected_operations.hash(&mut h);
+    app.manufacture_workspace.scene.lock().map_or(0, |cache| cache.shown).hash(&mut h);
     form(app).map(|(key, _)| key).hash(&mut h);
     h.finish().max(1)
 }
@@ -74,17 +143,14 @@ pub(crate) fn trouble(app: &SolveApp) -> Option<String> {
     with_view(app, |view| view.as_ref().err().cloned())
 }
 
+/// The active setup's view as it was last worked out (decision 0070 of the CAM work): worked out again beside the
+/// window when the design or the active setup changed, the one before read meanwhile.
 fn with_view<T>(app: &SolveApp, read: impl FnOnce(&Result<Option<SetupView>, String>) -> T) -> T {
-    let state = &app.manufacture_workspace;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    app.session.uid.hash(&mut h);
-    app.session.revision.hash(&mut h);
-    state.active_setup.hash(&mut h);
-    let key = h.finish();
-    let mut cache = state.scene.lock().unwrap_or_else(|e| e.into_inner());
-    if cache.key != Some(key) {
-        cache.view = Some(manufacture_view(&app.session, state.active_setup.as_deref()));
-        cache.key = Some(key);
+    let key = view_key(app);
+    let mut cache = app.manufacture_workspace.scene.lock().unwrap_or_else(|e| e.into_inner());
+    take_answer(&mut cache, key, Some(std::time::Duration::ZERO));
+    if cache.key != Some(key) && cache.pending.is_none() {
+        start(app, &mut cache, key);
     }
     match &cache.view {
         Some(view) => read(view),

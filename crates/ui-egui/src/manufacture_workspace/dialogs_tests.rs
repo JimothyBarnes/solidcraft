@@ -7163,13 +7163,13 @@ fn pocket_finds_and_works_out_beside_the_window() {
     WAIT_IN_TESTS.with(|wait| wait.set(Some(std::time::Duration::ZERO)));
     ribbon(&mut h, "cam.op.pocket");
     assert_eq!(open(&h), "pocket");
-    // The window goes on drawing frames while the work runs, and takes the answers up as they come (a minute at most).
+    // The window goes on drawing frames while the work runs, and takes the answers up as they come (half a minute at most).
     let done = |h: &mut Harness| {
         let form = pocket_form(h);
         form.pockets().len() == found && form.worked.working().is_none() && form.worked.get().is_some()
     };
     let mut frames = 0;
-    while !done(&mut h) && frames < 60_000 {
+    while !done(&mut h) && frames < 30_000 {
         h.frames(1);
         std::thread::sleep(std::time::Duration::from_millis(1));
         frames += 1;
@@ -7177,4 +7177,26 @@ fn pocket_finds_and_works_out_beside_the_window() {
     WAIT_IN_TESTS.with(|wait| wait.set(None));
     assert!(done(&mut h), "{:?} after {frames} frames", pocket_form(&mut h).worked.trouble());
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn the_viewports_toolpaths_are_worked_out_beside_the_window() {
+    // Decision 0070 of the CAM work. A facing's toolpath is 11 lines; with no wait at all, a copy of it made is drawn in a
+    // later frame (as many lines as the engine's view has pieces), the window drawing meanwhile.
+    let mut h = harness();
+    faced(&mut h);
+    assert_eq!(scene::counts(&h.app).2, 11);
+    WAIT_IN_TESTS.with(|wait| wait.set(Some(std::time::Duration::ZERO)));
+    h.app.run("cam.op.duplicate", json!({"id": "op-1"})).unwrap();
+    let view = solidcraft_engine::cmd::manufacture_view(&h.app.session, None).unwrap().unwrap();
+    let both: usize = view.operations.iter().map(|op| op.pieces.as_ref().map_or(0, Vec::len)).sum();
+    assert!(both > 11, "{both}");
+    let mut frames = 0;
+    while scene::counts(&h.app).2 != both && frames < 30_000 {
+        h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        frames += 1;
+    }
+    WAIT_IN_TESTS.with(|wait| wait.set(None));
+    assert_eq!(scene::counts(&h.app).2, both, "after {frames} frames");
 }

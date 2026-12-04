@@ -580,23 +580,23 @@ pub(super) fn plain_names(said: &str) -> String {
 
 /// How long a form waits for work it started beside the window before it shows what it had, and that it is
 /// working: what is quick is shown at once, as when it was worked out on the window's thread.
-const QUICK: std::time::Duration = std::time::Duration::from_millis(150);
+pub(super) const QUICK: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[cfg(test)]
 thread_local! {
     /// Tests wait for every answer (none of them depends on time), but the one that sets this to wait no time at all.
-    static WAIT_IN_TESTS: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+    pub(super) static WAIT_IN_TESTS: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// How long to wait for an answer before going on without it.
 #[cfg(not(test))]
-fn wait_for_answer() -> Option<std::time::Duration> {
+pub(super) fn wait_for_answer() -> Option<std::time::Duration> {
     Some(QUICK)
 }
 
 /// In tests, forever (none of them depends on time), but in one that says otherwise (and never longer than outside tests).
 #[cfg(test)]
-fn wait_for_answer() -> Option<std::time::Duration> {
+pub(super) fn wait_for_answer() -> Option<std::time::Duration> {
     WAIT_IN_TESTS.with(std::cell::Cell::get).map(|wait| wait.min(QUICK))
 }
 
@@ -3759,6 +3759,8 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
 /// The open form, if any. Called once a frame. One command's form is open at a time: a form
 /// closes when Manufacture is left, and when another command opens its own dialog or tool.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    // The viewport's toolpaths, when they are worked out beside the window: taken up when they come.
+    super::scene::tick(app, ctx);
     let Some(dialog) = app.manufacture_workspace.dialog.take() else {
         super::picking::stop(app);
         return;
