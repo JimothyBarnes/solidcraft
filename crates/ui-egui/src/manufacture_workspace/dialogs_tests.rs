@@ -2844,7 +2844,7 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     // One bottom (decision 0073): its bottom height, with no box of its own beside it. From Z, it is kept as the contour's
     // own Z to cut down to, as a contour always kept it; from anything else, as a bottom height.
     form_tab(&mut h, "heights");
-    assert!(h.widget(tr("manufacture.contour_bottom")).is_none() && h.widget(tr("manufacture.contour_bottom_replaced")).is_none());
+    assert!(h.widget("Cut down to Z").is_none() && h.widget(tr("manufacture.height_bottom")).is_some());
     contour_form(&mut h).heights.set("bottom", "z", -11.0);
     h.frames(3);
     let params = contour_form(&mut h).params();
@@ -3370,28 +3370,26 @@ fn slot_offers_the_slots_found_and_the_widest_tool_that_goes_into_them() {
     assert!(notes.contains("1.000 mm stays on each wall"), "{notes}");
     form_tab(&mut h, "geometry");
     assert!(h.widget(tr("manufacture.slot_note")).is_some() && h.widget(tr("manufacture.slot_tool_wide")).is_none());
-    // They end at different heights, so there is no one bottom to show.
+    // One bottom row, its Bottom height (decision 0073), and no box of its own.
     form_tab(&mut h, "heights");
-    assert!(h.widget(tr("manufacture.contour_bottom")).is_none() && h.widget(tr("manufacture.height_bottom")).is_some());
+    assert!(h.widget("Cut down to Z").is_none() && h.widget(tr("manufacture.height_bottom")).is_some());
     // The one through the part alone: the 12 mm tool, as wide as it, down to the part's bottom
-    // unless a bottom is typed: a millimetre under it breaks through.
+    // unless a Z is chosen for its bottom: a millimetre under it breaks through.
     slot_form(&mut h).slot = 1;
     h.frames(3);
     let form = slot_form(&mut h);
-    assert_eq!((form.tool, form.picked().len(), form.stepdown, form.bottom, form.typed_bottom), (1, 1, 6.0, -21.0, false));
+    assert_eq!((form.tool, form.picked().len(), form.stepdown, form.heights.bottom_z()), (1, 1, 6.0, None));
     assert!(form.worked.get().is_some_and(|(_, preview)| preview.notes.is_empty()));
-    assert!(h.widget(tr("manufacture.contour_bottom")).is_some());
     let last_level = |h: &mut Harness| slot_form(h).worked.get().and_then(|(_, preview)| preview.numbers["levels"][0].as_array()?.last()?.as_f64());
     assert!(last_level(&mut h).is_some_and(|z| (z + 21.0).abs() < 1e-6));
-    let form = slot_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-22.0, true);
+    slot_form(&mut h).heights.set("bottom", "z", -22.0);
     h.frames(3);
     assert_eq!((slot_form(&mut h).params()["slot"]["bottom"].as_f64(), last_level(&mut h)), (Some(-22.0), Some(-22.0)));
     // The blind one alone: the 10 mm tool again, in two levels, and its own bottom again.
     slot_form(&mut h).slot = 2;
     h.frames(3);
     let form = slot_form(&mut h);
-    assert_eq!((form.tool, form.stepdown, form.bottom, form.typed_bottom), (0, 5.0, -7.0, false));
+    assert_eq!((form.tool, form.stepdown, form.heights.bottom_z()), (0, 5.0, None));
     let levels = form.worked.get().map(|(_, preview)| preview.numbers["levels"][0].as_array().map_or(0, Vec::len));
     assert_eq!(levels, Some(2));
     assert!(h.widget(tr("manufacture.contour_levels")).is_some());
@@ -3436,17 +3434,19 @@ fn bore_goes_to_the_bottom_typed_to_break_through() {
     h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
     ribbon(&mut h, "cam.op.bore");
     h.frames(3);
-    // The form shows where the hole ends, and leaves it to the command until it is typed.
+    // The hole goes through: its bottom is left to the command, which takes the part's (Z -21), until a Z is chosen for it
+    // on the Heights tab (decision 0073: no box of its own).
     let form = bore_form(&mut h);
-    assert_eq!((form.bottom, form.typed_bottom, form.params()["contour"]["bottom"].clone()), (-21.0, false, json!(null)));
+    assert_eq!((form.heights.bottom_z(), form.params()["contour"]["bottom"].clone()), (None, json!(null)));
+    let last = |h: &mut Harness| bore_form(h).worked.get().and_then(|(_, preview)| preview.numbers["levels"].as_array()?.last()?.as_f64());
+    assert!(last(&mut h).is_some_and(|z| (z + 21.0).abs() < 1e-9), "{:?}", last(&mut h));
     form_tab(&mut h, "heights");
-    assert!(h.widget(tr("manufacture.contour_bottom")).is_some());
-    // Half a millimetre under the part: the helix goes that far, and the operation keeps it.
-    let form = bore_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-21.5, true);
+    assert!(h.widget("Cut down to Z").is_none() && h.widget(tr("manufacture.height_bottom")).is_some());
+    // Half a millimetre under the part: the helix goes that far, and the operation keeps it as its own bottom.
+    bore_form(&mut h).heights.set("bottom", "z", -21.5);
     h.frames(3);
-    let last = bore_form(&mut h).worked.get().and_then(|(_, preview)| preview.numbers["levels"].as_array()?.last()?.as_f64());
-    assert_eq!(last, Some(-21.5));
+    assert_eq!(last(&mut h), Some(-21.5));
+    assert_eq!(bore_form(&mut h).params().get("heights"), None);
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     assert_eq!(data(&mut h)["setups"][0]["operations"][0]["operation"]["contour"]["bottom"], json!(-21.5));
@@ -4150,7 +4150,7 @@ fn bore_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list
     let rows = [
         ("tool", tr("manufacture.face_spindle_speed")),
         ("geometry", tr("manufacture.hole_pick_hint")),
-        ("heights", tr("manufacture.contour_bottom")),
+        ("heights", tr("manufacture.height_bottom")),
         ("passes", tr("manufacture.contour_direction")),
     ];
     for (tab, _) in rows {
@@ -4163,13 +4163,14 @@ fn bore_has_its_rows_in_tabs_and_with_another_open_keeps_no_pick_of_another_list
     let across = std::f64::consts::FRAC_1_SQRT_2 * 3.0;
     let wall = |x: f64, y: f64| [x - across, y + across, 18.0];
     let holes = |h: &mut Harness| bore_form(h).params()["contour"]["openings"].clone();
-    // A bottom height that is not the bore's own says how deep it goes, in place of its own bottom.
+    // One bottom (decision 0073): a bottom height that is not the bore's own is kept as a bottom height, and no box or note
+    // of its own is beside it.
     form_tab(&mut h, "heights");
-    for (from, replaced) in [("model_bottom", true), ("feature", false)] {
+    for (from, kept) in [("model_bottom", true), ("feature", false)] {
         bore_form(&mut h).heights.set("bottom", from, 0.0);
         h.frames(3);
-        let shown = (h.widget(tr("manufacture.contour_bottom_replaced")).is_some(), h.widget(tr("manufacture.contour_bottom")).is_some());
-        assert_eq!(shown, (replaced, !replaced), "{from}");
+        assert_eq!(bore_form(&mut h).params().get("heights").is_some(), kept, "{from}");
+        assert!(h.widget("Cut down to Z").is_none(), "{from}");
     }
     // One of them is clicked. With another tab open a click on the next is neither the form's pick nor the app's own.
     form_tab(&mut h, "geometry");

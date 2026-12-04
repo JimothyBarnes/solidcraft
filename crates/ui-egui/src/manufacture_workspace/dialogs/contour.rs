@@ -564,11 +564,6 @@ impl ContourForm {
         }
     }
 
-    /// The Z of the lowest level it would cut, once that is worked out.
-    fn lowest(&self) -> Option<f64> {
-        self.worked.get()?.1.numbers.get("levels")?.as_array()?.last()?.as_f64()
-    }
-
     /// The levels the contour would cut, as the form says them: how many, and how deep each.
     fn levels(&self, units: &str, decimals: u8) -> Option<String> {
         let (_, preview) = self.worked.get()?;

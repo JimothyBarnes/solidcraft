@@ -165,6 +165,14 @@ impl HeightsForm {
         }
     }
 
+    /// Sets the height `key` to be from `from` with `offset`, as its rows would.
+    pub(crate) fn set(&mut self, key: &str, from: &str, offset: f64) {
+        let Some(k) = HEIGHTS.iter().position(|h| h.0 == key) else { return };
+        if let (Some(row), Some(at)) = (self.rows.get_mut(k), froms(k).iter().position(|f| f.0 == from)) {
+            (row.from, row.offset) = (at, offset);
+        }
+    }
+
     /// The bottom's Z where it is shown and from Z (the setup's zero); `None` where it is from anything else.
     pub(crate) fn bottom_z(&self) -> Option<f64> {
         let k = HEIGHTS.iter().position(|h| h.0 == "bottom")?;
@@ -370,14 +378,6 @@ fn side_view(ui: &mut egui::Ui, seen: &Seen, units: &str, decimals: u8) {
 
 #[cfg(test)]
 impl HeightsForm {
-    /// Sets the height `key` to be from `from` with `offset`, as its rows would.
-    pub(crate) fn set(&mut self, key: &str, from: &str, offset: f64) {
-        let Some(k) = HEIGHTS.iter().position(|h| h.0 == key) else { return };
-        if let (Some(row), Some(at)) = (self.rows.get_mut(k), froms(k).iter().position(|f| f.0 == from)) {
-            (row.from, row.offset) = (at, offset);
-        }
-    }
-
     /// Presses the height `key`'s button to pick its point on the model.
     pub(crate) fn pick(&mut self, key: &str) {
         self.set(key, "point", 0.0);
