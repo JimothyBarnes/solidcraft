@@ -247,15 +247,39 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
     }
     rows.ui().add_space(t.space_4);
     if let Some(pick) = pick {
+        // A click that selects one of several selected alone keeps them, for a double click on it (whose first click it is).
+        let before: Vec<String> = by_row.iter().filter(|(_, id)| super::operation_selected(app, id)).map(|(_, id)| id.clone()).collect();
+        let alone = match &pick {
+            Pick::Operation(id, How::Only) => Some(id.clone()),
+            _ => None,
+        };
+        let held = &mut app.manufacture_workspace.held_selection;
+        match alone {
+            Some(id) if before.len() > 1 && before.contains(&id) => *held = Some((uid, id, before, web_time::Instant::now())),
+            Some(id) if held.as_ref().is_some_and(|(design, again, ..)| *design == uid && *again == id) => {}
+            _ => *held = None,
+        }
         let now = selected_after(&by_row, |id| super::operation_selected(app, id), pick);
         super::select_operations(app, now);
     }
     for (id, visible) in eyes {
         super::show_toolpath(app, &id, visible);
     }
+    let double = rows.ui().ctx().options(|o| o.input_options.max_double_click_delay);
     for ask in asks {
         match ask {
-            Ask::Edit(target) => super::dialogs::edit(app, &target),
+            Ask::Edit(target) => {
+                // A double click on one of several selected operations: they are selected again, and its form changes them all.
+                if let Target::Operation(id) = &target
+                    && let Some((design, on, held, when)) = app.manufacture_workspace.held_selection.take()
+                    && design == uid
+                    && on == *id
+                    && when.elapsed().as_secs_f64() <= 2.0 * double
+                {
+                    super::select_operations(app, held);
+                }
+                super::dialogs::edit(app, &target)
+            }
             // A refusal (a tool an operation still uses) goes to the status line.
             Ask::Run(command, params) => {
                 let _ = app.run(&command, params);
