@@ -118,13 +118,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("id, name? → a copy of the operation right after it, with an id of its own (its name the operation's with (2) when none is given)"),
     CommandSpec::new("cam.simulate", "Simulate", crate::checked!("cam.simulate", simulate)).icon("cam_simulate").noundo().read_only()
         .contract(&TypedContract::<CamSimulateParams>::new()).output(output_schema_for::<CamSimulated>)
-        .params("setup: id, cell?: mm → the setup's operations cut from its stock on a grid of heights: stock_volume, removed, over_part, beside_part (mm3), operations: [{id, name, removed, gouges, rapid_hits, body_hits, skipped?}], gouges and rapid_hits: [{operation, move, at: [x, y, z], depth}] with their counts, body_hits: [{operation, move, part: shank | holder, at, depth}] where a tool's shank or holder is in material, below_stock; the part's heights are read from the bodies' exact faces; a check as fine as its cells (cell, cells, tolerance), never a proof that a program is safe to run"),
+        .params("setup: id, operations?: [id] those of the setup's to cut, from the raw stock (default every one not suppressed), cell?: mm → the setup's operations cut from its stock on a grid of heights: stock_volume, removed, over_part, beside_part (mm3), operations: [{id, name, removed, gouges, rapid_hits, body_hits, skipped?}], gouges and rapid_hits: [{operation, move, at: [x, y, z], depth}] with their counts, body_hits: [{operation, move, part: shank | holder, at, depth}] where a tool's shank or holder is in material, below_stock; the part's heights are read from the bodies' exact faces; a check as fine as its cells (cell, cells, tolerance), never a proof that a program is safe to run"),
     CommandSpec::new("cam.setup.sheet", "Setup Sheet", crate::checked!("cam.setup.sheet", setup_sheet)).icon("cam_setup_sheet").noundo().read_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamSetupSheetParams>::new()).output(output_schema_for::<crate::schema::manufacture::CamSetupSheet>)
         .params("setup: id, units?: mm | inch (default the design's), date?: text to write on it, path?: also write it to this .html file, overwrite?: replace an existing file (default false) → html: one page for the shop with the stock, the work origin, the tools (how far each sticks out, the lowest its tip goes), the operations in order with speeds, feeds and times, the setup from above, and what to check (the operations' and the simulation's notes, a tool that goes deeper than it sticks out)"),
     CommandSpec::new("cam.post", "Post Process", crate::checked!("cam.post", post)).icon("cam_post").noundo().read_only()
         .contract(&TypedContract::<CamPostParams>::new()).output(output_schema_for::<CamPosted>)
-        .params("setup: id, post: rs274 | fanuc_mill | haas_mill | the path of a post file (cam.posts.list), program_number?: default 1, program_name?, units?: mm | inch, path?: also write it to this file, overwrite?: replace an existing file (default false), optional_stop?: write the post's optional stop (M1) before every tool change but the first, where the post has one (default true), comments?: write the tools the program takes, each operation's name and each tool's name as comments (default true), properties?: {id: value} for the post's own properties (default each one's default) → text: the program, read back and compared move by move with what was written; never safe to run unproven: prove it on the machine (air cut, single block) first"),
+        .params("setup: id, operations?: [id] those of the setup's in the program (default every one not suppressed; fewer is a warning), post: rs274 | fanuc_mill | haas_mill | the path of a post file (cam.posts.list), program_number?: default 1, program_name?, units?: mm | inch, path?: also write it to this file, overwrite?: replace an existing file (default false), optional_stop?: write the post's optional stop (M1) before every tool change but the first, where the post has one (default true), comments?: write the tools the program takes, each operation's name and each tool's name as comments (default true), properties?: {id: value} for the post's own properties (default each one's default) → text: the program, read back and compared move by move with what was written; never safe to run unproven: prove it on the machine (air cut, single block) first"),
 ];
 
 /// The built-in owner of `plugins/solidcraft-cam/`.
@@ -2643,15 +2643,22 @@ impl Playback {
 /// whose toolpath can't be worked out, or whose tool a field of heights can't show, is left
 /// out, with the reason. It reads the design and changes nothing.
 pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::result::Result<Playback, String> {
+    manufacture_playback_of(s, id, cell, None)
+}
+
+/// [`manufacture_playback`] of the setup's operations `only` names (decision 0074 of the CAM work), from the raw stock:
+/// every one not suppressed where it names none.
+pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: Option<&[String]>) -> std::result::Result<Playback, String> {
     const CMD: &str = "cam.simulate";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
+    let (taken, _) = taken(setup, only)?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let blank = blank_of(s, CMD, setup, &placement, cell)?;
     let mut placed = Some(placement);
     let mut at = None;
     let mut operations = Vec::new();
-    for op in setup.operations.iter().filter(|o| !o.suppressed) {
+    for op in taken {
         let tool = d.tool(op.tool);
         let ready = work(s, CMD, &d, setup, op, at, &mut placed).map_err(said).and_then(|worked| {
             at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
@@ -2664,6 +2671,26 @@ pub fn manufacture_playback(s: &Session, id: &str, cell: Option<f64>) -> std::re
         operations.push(PlaybackOperation::new(op, ready));
     }
     Ok(Playback::new(placement, blank, operations))
+}
+
+/// The operations of `setup` a simulation or a program takes (decision 0074 of the CAM work): those `only` names, in the
+/// setup's order, or every one not suppressed where it names none; and what to say of a suppressed one it names. An id the
+/// setup does not have is refused.
+fn taken<'a>(setup: &'a Setup, only: Option<&[String]>) -> std::result::Result<(Vec<&'a Operation>, Vec<String>), String> {
+    if let Some(missing) = only.into_iter().flatten().find(|id| !setup.operations.iter().any(|op| op.id == **id)) {
+        return Err(format!("setup '{}' has no operation '{missing}'", setup.id));
+    }
+    let named = |op: &Operation| only.is_none_or(|ids| ids.contains(&op.id));
+    let left_out =
+        setup.operations.iter().filter(|op| only.is_some() && op.suppressed && named(op)).map(|op| format!("{} is suppressed: left out", op.name)).collect();
+    Ok((setup.operations.iter().filter(|op| !op.suppressed && named(op)).collect(), left_out))
+}
+
+/// What a simulation or a program of a selection says of itself (decision 0074 of the CAM work): how many of the setup's
+/// operations it has, where that is not all of them.
+fn of_a_selection(setup: &Setup, taken: usize) -> Option<String> {
+    let all = setup.operations.iter().filter(|op| !op.suppressed).count();
+    (taken < all).then(|| format!("{taken} of the setup's {all} operations, from the raw stock: the others are not cut here"))
 }
 
 /// A toolpath with its tool and how far it means to cut into the part, when a simulation can cut
@@ -2724,11 +2751,19 @@ pub fn manufacture_simulation(s: &Session, id: &str, cell: Option<f64>) -> std::
 fn simulate(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "cam.simulate";
     let p: CamSimulateParams = parse(CMD, "parameters", p)?;
-    let playback = manufacture_playback(s, &p.setup, p.cell).map_err(|e| bad(CMD, e))?;
+    let playback = manufacture_playback_of(s, &p.setup, p.cell, p.operations.as_deref()).map_err(|e| bad(CMD, e))?;
     let (done, tool) = playback.at(p.along.unwrap_or(f64::INFINITY)).map_err(|e| bad(CMD, e))?;
     let (over_part, beside_part) = done.stock.leftover();
     let id_of = |index: usize| done.operations.get(index).map_or_else(String::new, |op| op.id.clone());
-    let notes = super::cam_bodies::manufacture_bodies_note(s, &p.setup).into_iter().collect();
+    let mut notes: Vec<String> = super::cam_bodies::manufacture_bodies_note(s, &p.setup).into_iter().collect();
+    // A selection says so, and what it left out (decision 0074 of the CAM work).
+    if p.operations.is_some() {
+        let d = load(s, CMD)?;
+        if let Some(setup) = d.setups.iter().find(|x| x.id == p.setup) {
+            let (taken, left_out) = taken(setup, p.operations.as_deref()).map_err(|e| bad(CMD, e))?;
+            notes.extend(of_a_selection(setup, taken.len()).into_iter().chain(left_out));
+        }
+    }
     reply(
         CMD,
         CamSimulated {
@@ -3344,13 +3379,23 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
         Some("inch") => LengthUnit::Inch,
         Some(other) => return Err(bad(cmd, format!("units must be mm or inch, not '{other}'"))),
     };
-    // One program: the setup's operations in order, each starting where the one before ended.
+    // One program: the setup's operations in order (those named, decision 0074 of the CAM work), each starting where the one
+    // before ended.
+    let (taken, left_out) = taken(setup, p.operations.as_deref()).map_err(|e| bad(cmd, e))?;
     let mut program: Option<Toolpath> = None;
     let mut placed = None;
     let mut notes: Vec<String> = cam_origin::note(s, setup).into_iter().chain(super::cam_bodies::note(s, setup)).collect();
-    let mut only_noted: Vec<String> = Vec::new();
+    let mut only_noted: Vec<String> = left_out.clone();
+    // A program of some of the setup's operations says so every time: a warning (its words for a program).
+    if p.operations.is_some() {
+        let all = setup.operations.iter().filter(|op| !op.suppressed).count();
+        if taken.len() < all {
+            notes.push(format!("this program has {} of the setup's {all} operations", taken.len()));
+        }
+    }
+    notes.extend(left_out);
     // A post whose words for the length offset name the tool calls its number.
-    let used: Vec<u32> = setup.operations.iter().filter(|o| !o.suppressed).map(|o| o.tool).collect();
+    let used: Vec<u32> = taken.iter().map(|o| o.tool).collect();
     if post.tool_length_offset.as_deref().is_some_and(|words| words.contains("{tool}")) {
         notes.extend(offset_notes(&d, &used));
     }
@@ -3359,7 +3404,7 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let mut starts: Vec<(usize, String)> = Vec::new();
     // Each as the simulation cuts it.
     let mut cut: Vec<PlaybackOperation> = Vec::new();
-    for op in setup.operations.iter().filter(|o| !o.suppressed) {
+    for op in taken {
         let start = program.as_ref().map(|all| all.moves.iter().fold(all.start, |at, m| m.end(at)));
         let worked = work(s, cmd, &d, setup, op, start, &mut placed)?;
         let of_this = |n: String| format!("operation {} ({}): {n}", op.id, op.name);

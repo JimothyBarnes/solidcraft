@@ -997,6 +997,53 @@ impl<T> Worked<T> {
     }
 }
 
+/// Operations selected in the browser, for Simulate and Post to take (decision 0074 of the CAM work): their setup, their ids
+/// in its order, how many it has that are not suppressed, and whether the form takes them (0) or every operation (1).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Chosen {
+    pub setup: String,
+    pub ids: Vec<String>,
+    pub all: usize,
+    pub take: usize,
+}
+
+impl Chosen {
+    /// What is selected in the browser now (the browser keeps it to one setup's): none where nothing is.
+    pub(crate) fn of(app: &SolveApp) -> Option<Chosen> {
+        let data = manufacture_data(&app.session.doc).ok()?;
+        data.setups.iter().find_map(|setup| {
+            let ids: Vec<String> = setup.operations.iter().filter(|op| super::operation_selected(app, &op.id)).map(|op| op.id.clone()).collect();
+            let all = setup.operations.iter().filter(|op| !op.suppressed).count();
+            (!ids.is_empty()).then(|| Chosen { setup: setup.id.clone(), ids, all, take: 0 })
+        })
+    }
+
+    /// The ids to take while the setup shown is theirs and the selection is what is taken.
+    pub(crate) fn only(&self, setup: &str) -> Option<&[String]> {
+        (self.setup == setup && self.take == 0).then_some(self.ids.as_slice())
+    }
+
+    /// The row choosing between them and every operation, while the setup shown is theirs.
+    fn row(&mut self, ui: &mut egui::Ui, setup: &str) {
+        if self.setup != setup {
+            return;
+        }
+        let selected = solidcraft_ui_text::format("manufacture.selection_selected", &[("count", &self.ids.len().to_string())]);
+        let labels = [selected.as_str(), tr("manufacture.selection_every")];
+        helped(ui, "manufacture.help_selection", |ui| {
+            ui_kit::choice_row(ui, tr("manufacture.selection_operations"), "manufacture_selection", &mut self.take, &labels)
+        });
+    }
+
+    /// What to say of a selection taken that is not all the setup's operations.
+    fn note(&self, setup: &str) -> Option<String> {
+        let taken = self.only(setup)?.len();
+        (taken < self.all).then(|| {
+            solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", &taken.to_string()), ("all", &self.all.to_string())])
+        })
+    }
+}
+
 /// One of the design's setups for a form to offer.
 struct SetupChoice {
     id: String,
@@ -3472,6 +3519,8 @@ pub(crate) struct PostForm {
     /// The posts built in, then the post folder's.
     library: CamPostLibrary,
     pub setup: usize,
+    /// The operations selected in the browser when it opened, to post alone (decision 0074 of the CAM work).
+    pub chosen: Option<Chosen>,
     pub post: usize,
     pub units: usize,
     pub program_number: u32,
@@ -3499,6 +3548,9 @@ impl PostForm {
     /// For the setup the viewport draws, in Manufacture's units, for the Haas-style post.
     pub fn new(app: &SolveApp) -> PostForm {
         let (setups, setup) = setups(app);
+        // Operations selected in the browser: their setup, and they are what is posted unless every one is chosen.
+        let chosen = Chosen::of(app);
+        let setup = chosen.as_ref().and_then(|chosen| setups.iter().position(|s| s.id == chosen.setup)).unwrap_or(setup);
         let library = manufacture_post_library(post_folder(app).as_deref());
         let post = library.posts.iter().position(|post| post.post == "haas_mill").unwrap_or(0);
         let units = usize::from(imperial(&super::units(app)));
@@ -3506,6 +3558,7 @@ impl PostForm {
             setups,
             library,
             setup,
+            chosen,
             post,
             units,
             program_number: 1,
@@ -3544,6 +3597,10 @@ impl PostForm {
         });
         if !self.program_name.trim().is_empty() {
             params["program_name"] = json!(self.program_name.trim());
+        }
+        let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str());
+        if let Some(only) = self.chosen.as_ref().and_then(|chosen| chosen.only(setup)) {
+            params["operations"] = json!(only);
         }
         // Only what differs from the post's own defaults, and only for the post picked.
         let set: serde_json::Map<String, Value> = entry
@@ -3697,6 +3754,10 @@ impl PostForm {
                 helped(ui, "manufacture.help_post_setup", |ui| {
                     ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_post_setup", &mut self.setup, &setup_labels)
                 });
+                let setup = self.setups.get(self.setup).map_or(String::new(), |s| s.id.clone());
+                if let Some(chosen) = self.chosen.as_mut() {
+                    chosen.row(ui, &setup);
+                }
                 // Over its box, what the post says of itself.
                 let help = tr("manufacture.help_post_controller");
                 let post_row = ui_kit::with_row_label_tooltip(ui, help, |ui| {

@@ -7,13 +7,13 @@
 //! operation selected in the browser and the place marked on the model (decision 0068).
 use serde_json::json;
 use solidcraft_engine::cmd::{
-    BodyPart, Engaged, Finding, FindingKind as Kind, Playback, Simulated, ToolAt, findings_of, manufacture_bodies_note, manufacture_playback,
+    BodyPart, Engaged, Finding, FindingKind as Kind, Playback, Simulated, ToolAt, findings_of, manufacture_bodies_note, manufacture_playback_of,
 };
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_kernel::api::Vec3;
 use solidcraft_ui_text::tr;
 
-use super::{SetupChoice, Worked, imperial, minutes_seconds, refusal, setups};
+use super::{Chosen, SetupChoice, Worked, imperial, minutes_seconds, refusal, setups};
 use crate::SolveApp;
 use crate::ui_kit;
 
@@ -28,6 +28,8 @@ const LISTED: usize = 10;
 pub(crate) struct SimForm {
     setups: Vec<SetupChoice>,
     pub setup: usize,
+    /// The operations selected in the browser when it opened, to cut alone (decision 0074 of the CAM work).
+    pub chosen: Option<Chosen>,
     /// The setup picked made ready to be cut: the model read and its toolpaths worked out, once.
     /// (Boxed, as what is shown is: the window is one of several forms kept in one enum.)
     prepared: Worked<std::sync::Arc<Playback>>,
@@ -63,9 +65,13 @@ impl SimForm {
     /// For the setup the viewport draws.
     pub fn new(app: &SolveApp) -> SimForm {
         let (setups, setup) = setups(app);
+        // Operations selected in the browser: their setup, and they are what is cut unless every one is chosen.
+        let chosen = Chosen::of(app);
+        let setup = chosen.as_ref().and_then(|chosen| setups.iter().position(|s| s.id == chosen.setup)).unwrap_or(setup);
         SimForm {
             setups,
             setup,
+            chosen,
             prepared: Worked::new(),
             along: None,
             playing: false,
@@ -143,11 +149,14 @@ impl SimForm {
         self.bodies_note.refresh(app, &json!({"setup": setup}), || Ok(manufacture_bodies_note(&app.session, &setup)));
         // Made ready and cut beside the window (decision 0070 of the CAM work): the model read and the toolpaths worked
         // out once, then the stock cut as far as it is shown, from what was made ready (its number in what is asked).
+        // A selection is cut alone, from the raw stock (decision 0074 of the CAM work).
+        let only = self.chosen.as_ref().and_then(|chosen| chosen.only(&setup)).map(<[String]>::to_vec);
+        let asked = json!({"setup": setup, "only": only});
         let make = {
             let setup = setup.clone();
-            move |s: &solidcraft_engine::Session| manufacture_playback(s, &setup, None).map(std::sync::Arc::new)
+            move |s: &solidcraft_engine::Session| manufacture_playback_of(s, &setup, None, only.as_deref()).map(std::sync::Arc::new)
         };
-        if self.prepared.refresh_beside(app, &json!({"setup": setup}), make) {
+        if self.prepared.refresh_beside(app, &asked, make) {
             // Another setup, or another design: all the way again.
             (self.along, self.playing) = (None, false);
         }
@@ -239,6 +248,13 @@ impl SimForm {
                     return;
                 }
                 ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_sim_setup", &mut self.setup, &setup_labels);
+                let setup = self.setups.get(self.setup).map_or(String::new(), |s| s.id.clone());
+                if let Some(chosen) = self.chosen.as_mut() {
+                    chosen.row(ui, &setup);
+                    if let Some(note) = chosen.note(&setup) {
+                        ui_kit::status_line(ui, &note, ui_kit::StatusTone::Dim);
+                    }
+                }
                 // Being made ready or cut beside the window, once that has taken long enough to be seen.
                 if let Some(took) = working.filter(|took| *took >= super::SAY_WORKING) {
                     let said = format!("{}: {} s", tr("manufacture.working"), took.as_secs());

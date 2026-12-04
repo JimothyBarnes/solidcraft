@@ -6489,3 +6489,43 @@ fn a_pocket_beside_an_open_chain_is_the_open_pocket_found_there() {
     let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
     assert_eq!((sim["gouge_count"].as_u64(), sim["rapid_hit_count"].as_u64()), (Some(0), Some(0)), "{sim:#}");
 }
+
+/// Decision 0074: a selection of a setup's operations simulated and posted. The plate (1 mm of stock over it) with a pocket
+/// 60 x 40, 6 deep, faced and then pocketed with the 10 mm end mill. Worked out by hand: in the whole setup the pocket
+/// removes its 6 mm (the facing took the millimetre over it); alone, from the raw stock, 7, so 7/6 as much (its corners'
+/// radii the same in both). Posted alone, the program has the pocket only, and says it has 1 of the 2.
+#[test]
+fn a_selection_of_operations_is_simulated_from_the_raw_stock_and_posted_with_a_warning() {
+    let mut s = plate();
+    boxed(&mut s, [20.0, 20.0, 14.0], [60.0, 40.0, 6.0], "cut");
+    run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 2}));
+    let pocket = run(&mut s, "cam.setup.pockets", json!({"id": "setup-1"}))["pockets"][0]["at"].clone();
+    run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [pocket]}}));
+    let removed = |sim: &Value, id: &str| sim["operations"].as_array().unwrap().iter().find(|op| op["id"] == id).and_then(|op| op["removed"].as_f64());
+    let whole = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    let alone = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5, "operations": ["op-2"]}));
+    assert_eq!(alone["operations"].as_array().map(Vec::len), Some(1), "{alone}");
+    let (after_facing, from_raw) = (removed(&whole, "op-2").unwrap(), removed(&alone, "op-2").unwrap());
+    assert!((from_raw / after_facing - 7.0 / 6.0).abs() < 0.01, "{from_raw} mm3 alone, {after_facing} after the facing");
+    assert!(alone["notes"].to_string().contains("1 of the setup's 2 operations, from the raw stock"), "{}", alone["notes"]);
+    assert!(!whole["notes"].to_string().contains("of the setup's"), "{}", whole["notes"]);
+    // Posted alone: the pocket's moves, not the facing's, and the warning; the whole program has no such warning.
+    let posted = |s: &mut Session, more: Value| {
+        let mut p = json!({"setup": "setup-1", "post": "haas_mill", "units": "mm"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        run(s, "cam.post", p)
+    };
+    let (all, some) = (posted(&mut s, json!({})), posted(&mut s, json!({"operations": ["op-2"]})));
+    let names = |p: &Value| ["Face 1", "Pocket 2"].map(|name| p["text"].as_str().unwrap().contains(name));
+    assert_eq!((names(&all), names(&some)), ([true, true], [false, true]));
+    assert!(some["warnings"].to_string().contains("this program has 1 of the setup's 2 operations"), "{}", some["warnings"]);
+    assert!(!all["warnings"].to_string().contains("of the setup's"), "{}", all["warnings"]);
+    assert!(some["moves"].as_u64() < all["moves"].as_u64());
+    // One the setup does not have is refused; a suppressed one named is left out, and said.
+    let said = refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill", "operations": ["op-9"]}));
+    assert!(said.contains("no operation 'op-9'"), "{said}");
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "suppressed": true}));
+    let named = posted(&mut s, json!({"operations": ["op-1", "op-2"]}));
+    assert!(named["notes"].to_string().contains("Face 1 is suppressed: left out"), "{}", named["notes"]);
+    assert!(!named["warnings"].to_string().contains("of the setup's"), "the one there is: {}", named["warnings"]);
+}

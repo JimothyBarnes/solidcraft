@@ -2505,7 +2505,8 @@ fn the_browser_copies_reorders_and_leaves_out_operations() {
     // Their entries are there, greyed: the first's way up and the last's way down. (A click on a greyed entry runs
     // nothing in the app; this harness's click on one reaches the entry below it, so they're read, not clicked.)
     let greyed = |place: usize| -> Vec<String> {
-        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, "Duplicate");
+        let words = ["Duplicate", "Simulate", "Post Process"].map(String::from);
+        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, &words);
         menu.iter().filter(|item| !item.enabled).map(|item| item.id.clone()).collect()
     };
     assert_eq!((greyed(0), greyed(1)), (vec!["manufacture.move_up".to_string()], vec!["manufacture.move_down".to_string()]));
@@ -7581,4 +7582,47 @@ fn the_empty_browser_has_the_button_that_makes_a_setup() {
     h.frames(3);
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     assert!(h.widget(tr("manufacture.browser_empty")).is_none());
+}
+
+#[test]
+fn simulate_and_post_take_the_operations_selected_in_the_browser() {
+    // Decision 0074 of the CAM work. A face and a pocket in one setup. With the pocket selected, Simulate opens on it alone,
+    // from the raw stock, and says so; "Every operation" cuts both. Post from the face's menu (it not selected) posts the
+    // face alone, with the engine's warning that the program has 1 of the setup's 2 operations.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [found["pockets"][0]["at"].clone()]}})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    crate::manufacture_workspace::select_operations(&mut h.app, ["op-2".to_string()]);
+    h.frames(3);
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    let cut = |h: &mut Harness| -> Vec<String> {
+        simulate_form(h).worked.get().map(|(_, done)| done.0.operations.iter().map(|op| op.id.clone()).collect()).unwrap_or_default()
+    };
+    assert_eq!(simulate_form(&mut h).chosen.as_ref().map(|c| (c.ids.clone(), c.take)), Some((vec!["op-2".to_string()], 0)));
+    assert_eq!(cut(&mut h), ["op-2"]);
+    let note = solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", "1"), ("all", "2")]);
+    assert!(h.widget(&note).is_some() && h.widget(tr("manufacture.selection_operations")).is_some(), "{note}");
+    if let Some(chosen) = simulate_form(&mut h).chosen.as_mut() {
+        chosen.take = 1;
+    }
+    h.frames(4);
+    assert_eq!(cut(&mut h), ["op-1", "op-2"]);
+    assert!(h.widget(&note).is_none());
+    press(&mut h, "Close");
+    // From the face's menu: the face alone (it is selected for it), and the program says it has 1 of the 2.
+    h.frames(2);
+    row_menu(&mut h, "Face 1 (T1)", "cam.post");
+    h.frames(4);
+    assert_eq!(open(&h), "post");
+    assert!(crate::manufacture_workspace::operation_selected(&h.app, "op-1") && !crate::manufacture_workspace::operation_selected(&h.app, "op-2"));
+    assert_eq!(post_form(&mut h).params()["operations"], json!(["op-1"]));
+    let warnings = post_form(&mut h).worked.get().map(|(_, program)| program.warnings.join(" ")).unwrap_or_default();
+    assert!(warnings.contains("this program has 1 of the setup's 2 operations"), "{warnings}");
+    press(&mut h, "Cancel");
 }

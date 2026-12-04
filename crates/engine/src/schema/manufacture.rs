@@ -779,6 +779,10 @@ pub struct CamSimulateParams {
     /// as straight lines); left out, all the way. Below 0 is the start, past the end the end.
     #[serde(default)]
     pub along: Option<f64>,
+    /// The setup's operations to take, by id (decision 0074 of the CAM work): in the setup's order, whatever the order
+    /// given; left out, every one not suppressed. One the setup does not have is refused; a suppressed one is left out.
+    #[serde(default)]
+    pub operations: Option<Vec<String>>,
 }
 
 /// Where the tool is in a simulation cut part of the way.
@@ -922,6 +926,10 @@ pub struct CamSetupSheet {
 pub struct CamPostParams {
     /// The setup's id.
     pub setup: String,
+    /// The setup's operations to take, by id (decision 0074 of the CAM work): in the setup's order, whatever the order
+    /// given; left out, every one not suppressed. One the setup does not have is refused; a suppressed one is left out.
+    #[serde(default)]
+    pub operations: Option<Vec<String>>,
     /// A built-in post (`rs274`, `fanuc_mill`, `haas_mill`) or the path of a post file
     /// (`cam.posts.list` lists them).
     pub post: String,

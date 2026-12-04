@@ -1,0 +1,44 @@
+{
+    "en": {
+        "manufacture.help_selection": "Only the operations selected in the browser, or all of the setup's. A selection starts from the raw stock: what the operations before it cut is still there.",
+        "manufacture.selection_every": "Every operation",
+        "manufacture.selection_from_raw": "{count} of the setup's {all} operations, from the raw stock: the others are not cut here.",
+        "manufacture.selection_operations": "Operations",
+        "manufacture.selection_selected": "The {count} selected"
+    },
+    "ar": {
+        "manufacture.help_selection": "العمليات المحددة في المستعرض فقط، أو كل عمليات الإعداد. يبدأ التحديد من الخامة الأولية: ما قطعته العمليات التي قبله يبقى كما هو.",
+        "manufacture.selection_every": "كل العمليات",
+        "manufacture.selection_from_raw": "{count} من عمليات الإعداد البالغة {all}، من الخامة الأولية: لا تُقطع العمليات الأخرى هنا.",
+        "manufacture.selection_operations": "العمليات",
+        "manufacture.selection_selected": "المحددة ({count})"
+    },
+    "he": {
+        "manufacture.help_selection": "רק הפעולות שנבחרו בדפדפן, או כל פעולות ההגדרה. בחירה מתחילה מחומר הגלם: מה שהפעולות שלפניה חתכו עדיין שם.",
+        "manufacture.selection_every": "כל הפעולות",
+        "manufacture.selection_from_raw": "{count} מתוך {all} הפעולות של ההגדרה, מחומר הגלם: האחרות אינן נחתכות כאן.",
+        "manufacture.selection_operations": "פעולות",
+        "manufacture.selection_selected": "הנבחרות ({count})"
+    },
+    "ja": {
+        "manufacture.help_selection": "ブラウザーで選択した操作だけ、またはセットアップのすべての操作です。選択した操作は素材の初期状態から始まります。それより前の操作が削る部分は残ったままです。",
+        "manufacture.selection_every": "すべての操作",
+        "manufacture.selection_from_raw": "セットアップの {all} 件の操作のうち {count} 件、素材の初期状態から: ほかの操作はここでは削られません。",
+        "manufacture.selection_operations": "操作",
+        "manufacture.selection_selected": "選択した {count} 件"
+    },
+    "vi": {
+        "manufacture.help_selection": "Chỉ các nguyên công đã chọn trong trình duyệt, hoặc tất cả nguyên công của thiết lập. Phần đã chọn bắt đầu từ phôi thô: phần mà các nguyên công trước nó cắt vẫn còn đó.",
+        "manufacture.selection_every": "Mọi nguyên công",
+        "manufacture.selection_from_raw": "{count} trong {all} nguyên công của thiết lập, từ phôi thô: các nguyên công khác không được cắt ở đây.",
+        "manufacture.selection_operations": "Nguyên công",
+        "manufacture.selection_selected": "{count} nguyên công đã chọn"
+    },
+    "zh": {
+        "manufacture.help_selection": "仅浏览器中选中的操作，或该设置的全部操作。所选操作从原始毛坯开始：之前的操作切除的部分仍然保留。",
+        "manufacture.selection_every": "全部操作",
+        "manufacture.selection_from_raw": "该设置 {all} 个操作中的 {count} 个，从原始毛坯开始：其他操作在此不切削。",
+        "manufacture.selection_operations": "操作",
+        "manufacture.selection_selected": "所选的 {count} 个"
+    }
+}
