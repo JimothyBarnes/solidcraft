@@ -681,7 +681,7 @@ impl PocketForm {
             ui_kit::Action::Ok => self.accept(app),
             // Kept as the defaults of pocket forms; the form stays open.
             ui_kit::Action::Apply => {
-                super::defaults::save(app, "pocket", tr("cmd.cam_op_pocket"), &self.params());
+                super::defaults::save(app, "pocket", "pocket", tr("cmd.cam_op_pocket"), &self.params());
                 Some(self)
             }
             ui_kit::Action::None if !closed => Some(self),

@@ -56,6 +56,8 @@ pub(crate) struct EngraveForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: super::heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl EngraveForm {
@@ -76,7 +78,7 @@ impl EngraveForm {
         let (depth, typed_depth) = super::starting(&crate::manufacture_workspace::units(app), DEPTH, 0.2032);
         let tools = manufacture_tools(&app.session.doc, "engrave");
         let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
-        EngraveForm {
+        let mut form = EngraveForm {
             setups,
             tools,
             setup,
@@ -98,7 +100,27 @@ impl EngraveForm {
             editing: None,
             heights: super::heights::HeightsForm::new([true, true, true, false]),
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "engrave");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true, true, true, false]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        (self.depth, self.typed_depth) = number("depth").map_or((DEPTH, false), |v| (v, true));
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the engraving `id`, in the setup it is in; why not, when the design
@@ -108,15 +130,14 @@ impl EngraveForm {
         if kind != "engrave" {
             return Err(format!("operation {id} is not an engraving"));
         }
-        let number = |key: &str| base[key].as_f64();
         let mut form = EngraveForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
         form.tool = super::kept_tool(&form.tools, tool)?;
         form.sketch_name = base["sketch"].as_str().unwrap_or_default().to_string();
-        (form.depth, form.typed_depth) = number("depth").map_or((DEPTH, false), |v| (v, true));
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true, true, true, false]);
         form.editing = Some(Edited { id: json!(id), title: name, base });
         Ok(form)
@@ -262,12 +283,12 @@ impl EngraveForm {
         let tabs = [Tab::Tool, Tab::Geometry, Tab::Heights].map(|tab| (tab, form_tabs::warned(&warnings, tab)));
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_engrave");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_engrave"), "cam_engrave", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_engrave_missing"));
@@ -321,6 +342,7 @@ impl EngraveForm {
                     .into_iter()
                     .filter_map(|(name, value)| value.map(|value| (name, value)))
                     .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working());
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -338,8 +360,17 @@ impl EngraveForm {
             super::new_tool_for(app, super::Dialog::Engrave(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "engrave", tr("cmd.cam_op_engrave"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "engrave", "engrave", tr("cmd.cam_op_engrave"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

@@ -2093,6 +2093,8 @@ pub(crate) struct FaceForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: defaults::Started,
 }
 
 /// The setup an operation is in and the operation, as the design keeps them: `(setup, name, tool,
@@ -2131,7 +2133,7 @@ impl FaceForm {
         let tools = manufacture_tools(&app.session.doc, "face");
         let tool = starters(&tools).next().map_or(0, |(at, _)| at);
         let stepover = tools.get(tool).map_or(0.0, |t| made_up(app, 0.7 * t.diameter));
-        FaceForm {
+        let mut form = FaceForm {
             setups,
             tools,
             setup,
@@ -2151,7 +2153,29 @@ impl FaceForm {
             editing: None,
             heights: heights::HeightsForm::new([true; 4]),
             error: None,
+            started: defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = defaults::start(app, "face");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.pattern = PATTERNS.iter().position(|p| Some(p.0) == base["pattern"].as_str()).unwrap_or(0);
+        (self.stepover, self.typed_stepover) = number("stepover").map_or((self.stepover, false), |v| (v, true));
+        (self.stepdown, self.multiple_depths) = number("stepdown").map_or((self.stepdown, false), |v| (v, true));
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the facing `id`, in the setup it is in; why not, when the design has
@@ -2162,17 +2186,14 @@ impl FaceForm {
             return Err(format!("operation {id} is not a facing"));
         }
         let tools = manufacture_tools(&app.session.doc, "face");
-        let number = |key: &str| base[key].as_f64();
         let mut form = FaceForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
         form.tool = kept_tool(&tools, tool)?;
         form.tools = tools;
-        form.pattern = PATTERNS.iter().position(|p| Some(p.0) == base["pattern"].as_str()).unwrap_or(0);
-        (form.stepover, form.typed_stepover) = number("stepover").map_or((form.stepover, false), |v| (v, true));
-        (form.stepdown, form.multiple_depths) = number("stepdown").map_or((form.stepdown, false), |v| (v, true));
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = defaults::Started::Plain;
         form.heights = heights::HeightsForm::kept(app, id, [true; 4]);
         form.editing = Some(Edited { id: json!(id), title: name, base });
         Ok(form)
@@ -2289,12 +2310,12 @@ impl FaceForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_face");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_face"), "cam_face", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_face_missing"));
@@ -2354,6 +2375,7 @@ impl FaceForm {
                         .into_iter()
                         .filter_map(|(name, value)| value.map(|value| (name, value)))
                         .collect();
+                    forget = defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working());
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
@@ -2371,8 +2393,17 @@ impl FaceForm {
             new_tool_for(app, Dialog::Face(self), kind);
             return None;
         }
+        if forget {
+            defaults::forget(app, "face", tr("cmd.cam_op_face"));
+            self.started = defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                defaults::save(app, "face", "face", tr("cmd.cam_op_face"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }
@@ -2489,6 +2520,8 @@ pub(crate) struct DrillForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: defaults::Started,
 }
 
 impl DrillForm {
@@ -2505,7 +2538,7 @@ impl DrillForm {
     /// For the setup the viewport draws, its largest group of holes and the tool that suits them.
     pub fn new(app: &SolveApp) -> DrillForm {
         let (setups, setup) = setups(app);
-        DrillForm {
+        let mut form = DrillForm {
             setups,
             tools: manufacture_tools(&app.session.doc, "drill"),
             setup,
@@ -2541,7 +2574,28 @@ impl DrillForm {
             editing: None,
             heights: heights::HeightsForm::new([true; 4]),
             error: None,
+            started: defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = defaults::start(app, "drill");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let cycle = base["cycle"]["type"].as_str();
+        (self.cycle, self.picked_cycle) = (CYCLES.iter().position(|c| Some(c.0) == cycle).unwrap_or(0), cycle.is_some());
+        (self.peck, self.typed_peck) = base["cycle"]["peck"].as_f64().map_or((0.0, false), |v| (v, true));
+        (self.rpm, self.typed_rpm) = base["rpm"].as_f64().map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = base["feed"].as_f64().map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the drill operation `id`: its tool, cycle, depth, speed and feed, on
@@ -2555,15 +2609,14 @@ impl DrillForm {
         form.setups = vec![setup];
         form.setup = 0;
         (form.tool, form.picked_tool) = (kept_tool(&form.tools, tool)?, true);
-        (form.cycle, form.picked_cycle) = (CYCLES.iter().position(|c| Some(c.0) == base["cycle"]["type"].as_str()).unwrap_or(0), true);
-        (form.peck, form.typed_peck) = base["cycle"]["peck"].as_f64().map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults; its cycle is the one it has.
+        form.fill(&base);
+        (form.picked_cycle, form.started) = (true, defaults::Started::Plain);
         // What it has is for the tool it has.
         (form.for_tap, form.pitch_of) = (form.tap().is_some(), Some(tool));
         let pitch = base["cycle"]["pitch"].as_f64();
         (form.pitch, form.typed_pitch) = (pitch.or(form.tap()).unwrap_or(0.0), pitch.is_some() && pitch != form.tap());
         (form.depth, form.typed_depth) = (base["depth"].as_f64().unwrap_or(0.0), true);
-        (form.rpm, form.typed_rpm) = base["rpm"].as_f64().map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = base["feed"].as_f64().map_or((0.0, false), |v| (v, true));
         form.heights = heights::HeightsForm::kept(app, id, [true; 4]);
         // Its holes or points picked stay the ones it has.
         let has = |key: &str| base[key].as_array().is_some_and(|picks| !picks.is_empty());
@@ -3004,12 +3057,12 @@ impl DrillForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_drill");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_drill"), "cam_drill", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_drill_missing"));
@@ -3147,6 +3200,7 @@ impl DrillForm {
                         .into_iter()
                         .filter_map(|(name, value)| value.map(|value| (name, value)))
                         .collect();
+                    forget = defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = in_units(ui, note);
@@ -3168,8 +3222,17 @@ impl DrillForm {
             new_tool_for(app, Dialog::Drill(self), kind);
             return None;
         }
+        if forget {
+            defaults::forget(app, "drill", tr("cmd.cam_op_drill"));
+            self.started = defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                defaults::save(app, "drill", "drill", tr("cmd.cam_op_drill"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

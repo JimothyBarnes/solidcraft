@@ -58,6 +58,8 @@ pub(crate) struct BoreForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: super::heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl BoreForm {
@@ -76,7 +78,7 @@ impl BoreForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "bore");
         let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
-        BoreForm {
+        let mut form = BoreForm {
             setups,
             tools,
             setup,
@@ -98,7 +100,27 @@ impl BoreForm {
             drawn_setup: None,
             heights: super::heights::HeightsForm::new([true; 4]),
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "bore");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// What is missing before holes can be bored, if anything.
@@ -284,12 +306,12 @@ impl BoreForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&None, "cmd.cam_op_bore");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_bore"), "cam_bore", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_bore_missing"));
@@ -362,6 +384,7 @@ impl BoreForm {
                         .into_iter()
                         .filter_map(|(name, value)| value.map(|value| (name, value)))
                         .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -380,8 +403,17 @@ impl BoreForm {
             super::new_tool_for(app, super::Dialog::Bore(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "bore", tr("cmd.cam_op_bore"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "bore", "contour", tr("cmd.cam_op_bore"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

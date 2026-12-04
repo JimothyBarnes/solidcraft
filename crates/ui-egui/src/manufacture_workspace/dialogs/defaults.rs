@@ -140,10 +140,11 @@ pub(crate) fn line(ui: &mut egui::Ui, started: &Started) -> bool {
     }
 }
 
-/// Keeps a form's `params` (all of them, as its command takes them) as the defaults of forms of `kind`, called `title`
-/// (the form's own title), and says so on the status line, or why not.
-pub(crate) fn save(app: &mut SolveApp, kind: &str, title: &str, params: &Value) {
-    match keep(app, kind, Some((&params[kind], params.get("heights")))) {
+/// Keeps a form's `params` (all of them, as its command takes them; its kind's own under `part`, as `"contour"` for a
+/// bore) as the defaults of forms of `kind`, called `title` (the form's own title), and says so on the status line, or
+/// why not.
+pub(crate) fn save(app: &mut SolveApp, kind: &str, part: &str, title: &str, params: &Value) {
+    match keep(app, kind, Some((&params[part], params.get("heights")))) {
         Ok(()) => app.set_status(solidcraft_ui_text::format("manufacture.defaults_saved", &[("operation", title)]), false),
         Err(why) => app.set_status(why, true),
     }
