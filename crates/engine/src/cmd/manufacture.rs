@@ -2187,7 +2187,7 @@ fn worked_out(
 
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
-    About, BUILTIN_MACHINES, BodyPart, Drawn, GENERIC_MILL, Machine, Placement, ToolShape, Warning, machine as manufacture_machine,
+    About, BUILTIN_MACHINES, BodyPart, Drawn, Engaged, GENERIC_MILL, Machine, Placement, ToolShape, Warning, machine as manufacture_machine,
     measure as manufacture_measure, thread_size as manufacture_thread_size,
 };
 

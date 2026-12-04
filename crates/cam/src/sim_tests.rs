@@ -791,3 +791,29 @@ fn a_tools_shape_is_what_the_simulation_cuts_and_checks_with() {
         }
     }
 }
+
+#[test]
+fn the_cutters_engagement_is_measured_entry_apart() {
+    // Decision 0072 of the CAM work. A 10 mm flat end mill, 3 deep, on a grid of a quarter of a millimetre.
+    let engaged = |sim: &Simulation, operation: usize| sim.engaged.iter().find(|e| e.operation == operation).map(|e| e.degrees);
+    let mut sim = stock();
+    // A slot cut in from the side, its full width: 180°.
+    sim.cut(0, &path(p(-10.0, 30.0, -3.0), vec![feed(110.0, 30.0, -3.0)]), &flat10()).unwrap();
+    let slot = engaged(&sim, 0).unwrap();
+    assert!((slot - 180.0).abs() < 1e-9, "{slot}");
+    // Beside it, 2.5 mm over (a quarter of the diameter): the arc is acos(1 - 2.5 / 5) = 60°, to the grid's points (48 on
+    // the half, 3.75° apart) read a quarter of a cell in from the edge.
+    sim.cut(1, &path(p(-10.0, 32.5, -3.0), vec![feed(110.0, 32.5, -3.0)]), &flat10()).unwrap();
+    let side = engaged(&sim, 1).unwrap();
+    assert!((side - 60.0).abs() <= 4.0, "{side}");
+    // In air, above the stock: nothing.
+    sim.cut(2, &path(p(-10.0, 10.0, 5.0), vec![feed(110.0, 10.0, 5.0)]), &flat10()).unwrap();
+    assert_eq!(engaged(&sim, 2), None);
+    // Plunged in, then 5 mm on: all of it is entry (two radii, 10 mm), not counted.
+    sim.cut(3, &path(p(50.0, 10.0, 5.0), vec![feed(50.0, 10.0, -3.0), feed(55.0, 10.0, -3.0)]), &flat10()).unwrap();
+    assert_eq!(engaged(&sim, 3), None);
+    // On past the entry, a slot again: 180°, at the move past it.
+    sim.cut(4, &path(p(20.0, 50.0, 5.0), vec![feed(20.0, 50.0, -3.0), feed(25.0, 50.0, -3.0), feed(80.0, 50.0, -3.0)]), &flat10()).unwrap();
+    let on = sim.engaged.iter().find(|e| e.operation == 4).copied().unwrap();
+    assert!((on.degrees - 180.0).abs() < 1e-9 && on.move_index == 2, "{on:?}");
+}
