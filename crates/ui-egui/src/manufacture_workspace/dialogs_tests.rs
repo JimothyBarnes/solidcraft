@@ -7262,3 +7262,60 @@ fn a_pocket_form_saved_as_the_defaults_is_where_a_new_one_starts() {
     press(&mut h, "Cancel");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn every_operation_form_saves_its_defaults_and_starts_from_them() {
+    // Decision 0071 of the CAM work: each form, saved as its kind's defaults, is kept under its kind, and a new form of the
+    // kind says it started from them. Saving is there once the form could make its operation: the plate has a slot, a
+    // hole of 16 (for drilling, boring and thread milling) and a sketch over it to engrave.
+    let mut h = slotted_plate();
+    let dir = std::env::temp_dir().join(format!("solidcraft-ui-every-default-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("defaults.json");
+    h.app.manufacture_workspace.defaults_file = Some(file.to_string_lossy().to_string());
+    h.app.run("solid.cylinder", json!({"diameter": 16, "height": 30, "base": [30, 50, -5], "operation": "cut", "targets": ["Plate"]})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[50, 50], [80, 50], [80, 70]]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    for (kind, diameter) in [("flat_end_mill", 10.0), ("face_mill", 50.0), ("drill", 6.0), ("chamfer_mill", 10.0), ("thread_mill", 4.0)] {
+        add_tool(&mut h, kind, diameter);
+    }
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let said = format!("{} · {}", tr("manufacture.defaults_used"), tr("manufacture.defaults_forget"));
+    let mut wrong: Vec<String> = Vec::new();
+    // Each by its button, or its panel's menu where it has no button of its own.
+    let open = |h: &mut Harness, command: &str| match command {
+        "cam.op.slot" | "cam.op.engrave" => panel_menu(h, "MILLING", command),
+        "cam.op.thread" => panel_menu(h, "DRILLING", command),
+        _ => ribbon(h, command),
+    };
+    for (command, kind) in [
+        ("cam.op.face", "face"),
+        ("cam.op.contour", "contour"),
+        ("cam.op.slot", "slot"),
+        ("cam.op.chamfer", "chamfer"),
+        ("cam.op.engrave", "engrave"),
+        ("cam.op.drill", "drill"),
+        ("cam.op.bore", "bore"),
+        ("cam.op.thread", "thread"),
+    ] {
+        open(&mut h, command);
+        h.frames(3);
+        let plain = h.widget(&said).is_none();
+        press(&mut h, "Save as defaults");
+        h.frames(2);
+        let kept: Value = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        press(&mut h, "Cancel");
+        open(&mut h, command);
+        h.frames(3);
+        let from = h.widget(&said).is_some();
+        press(&mut h, "Cancel");
+        if !(plain && kept[kind]["values"].is_object() && from) {
+            wrong.push(format!("{kind}: plain {plain}, kept {}, from them {from}", kept[kind]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

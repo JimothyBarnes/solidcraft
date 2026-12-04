@@ -23,10 +23,12 @@ pub(crate) struct Kept {
     pub heights: Option<Value>,
 }
 
-/// The file: a test's own, or the one in the data folder.
+/// The file: a test's own, or the one in the data folder. Tests never read or write the user's: without a file of their
+/// own they have no defaults.
 fn file(app: &SolveApp) -> Option<std::path::PathBuf> {
     match &app.manufacture_workspace.defaults_file {
         Some(path) => Some(path.into()),
+        None if cfg!(test) => None,
         None => solidcraft_engine::recovery::data_dir().map(|dir| dir.join("cam").join(FILE)),
     }
 }
