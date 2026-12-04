@@ -120,9 +120,17 @@ impl HeightsForm {
 
     /// The `heights` parameter: `None` when every height shown is the operation's own.
     pub(crate) fn params(&self) -> Option<Value> {
+        self.params_without("")
+    }
+
+    /// The `heights` parameter without the height `left` (`"bottom"`), which the operation keeps itself.
+    pub(crate) fn params_without(&self, left: &str) -> Option<Value> {
         let mut heights = serde_json::Map::new();
         for (k, (key, _)) in HEIGHTS.iter().enumerate() {
             let (Some(row), true) = (self.rows.get(k), self.shown.get(k).copied().unwrap_or(false)) else { continue };
+            if *key == left {
+                continue;
+            }
             if row.from == 0 && row.offset == 0.0 {
                 continue;
             }
@@ -155,6 +163,20 @@ impl HeightsForm {
             "point" => row.at.is_some(),
             _ => true,
         }
+    }
+
+    /// The bottom's Z where it is shown and from Z (the setup's zero); `None` where it is from anything else.
+    pub(crate) fn bottom_z(&self) -> Option<f64> {
+        let k = HEIGHTS.iter().position(|h| h.0 == "bottom")?;
+        let row = self.rows.get(k).filter(|_| self.shown.get(k).copied().unwrap_or(false))?;
+        (word(froms(k), row.from) == "z").then_some(row.offset)
+    }
+
+    /// The bottom's offset where it is shown and from the operation's own bottom; `None` where it is from anything else.
+    pub(crate) fn own_bottom_offset(&self) -> Option<f64> {
+        let k = HEIGHTS.iter().position(|h| h.0 == "bottom")?;
+        let row = self.rows.get(k).filter(|_| self.shown.get(k).copied().unwrap_or(false))?;
+        (word(froms(k), row.from) == "feature").then_some(row.offset)
     }
 
     /// Waits for no point any longer: another of the form's tabs was opened.

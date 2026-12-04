@@ -120,6 +120,12 @@ fn contour_form(h: &mut Harness) -> &mut ContourForm {
     }
 }
 
+/// The lowest level the open contour's preview cuts at, Z in the setup's WCS: where it cuts down to (decision 0073: no box
+/// of its own says it).
+fn contour_lowest(h: &mut Harness) -> Option<f64> {
+    contour_form(h).worked.get().and_then(|(_, preview)| preview.numbers["levels"].as_array()?.last()?.as_f64())
+}
+
 fn pocket_form(h: &mut Harness) -> &mut PocketForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::Pocket(form)) => form,
@@ -1234,8 +1240,10 @@ fn drill_offers_the_holes_found_on_the_model_and_suits_the_tool_and_depth_to_the
     assert!(h.widget("3 × Ø6.00 × 20.00 mm, through").is_some());
     form_tab(&mut h, "heights");
     assert!(h.widget(&solidcraft_ui_text::format("manufacture.drill_depth_through", &[("past", "1.00 mm")])).is_some());
+    // With the Heights tab open its heights are planes too (decision 0063), two triangles and four edges each: the clearance,
+    // the retract and the lowest cut (a drill cuts nothing along, so there is no highest cut).
     let drawn = scene::counts(&h.app);
-    assert!(drawn.2 > 0 && (drawn.0, drawn.1) == (12, 15), "the drilling is drawn before it exists: {drawn:?}");
+    assert!(drawn.2 > 0 && (drawn.0, drawn.1) == (12 + 2 * 3, 15 + 4 * 3), "the drilling is drawn before it exists: {drawn:?}");
 
     // The two flat-floored holes of 8: the end mill of 8 suits them, and the depth is their 10 to
     // the tool's tip, so nothing cuts below the floor.
@@ -1288,7 +1296,8 @@ fn drill_offers_the_holes_found_on_the_model_and_suits_the_tool_and_depth_to_the
     assert_eq!(data(&mut h)["setups"][0]["operations"], json!([]));
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
-    assert_eq!(scene::counts(&h.app), drawn, "the operation's own toolpath, where the preview was");
+    // The form closed, its planes with it.
+    assert_eq!(scene::counts(&h.app), (12, 15, drawn.2), "the operation's own toolpath, where the preview was");
 
     // The program: one canned cycle over the three holes, nearest next. A 118 degree point on
     // 6 mm is 3 / tan 59 = 1.803 long, so the tip goes to -1 - 21 - 1.803; R is the setup's 5 mm
@@ -1718,7 +1727,7 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     ribbon(&mut h, "cam.op.contour");
     let rpm = 200_000.0 / (20.0 * PI);
     let form = contour_form(&mut h);
-    assert_eq!((form.bottom, form.typed_bottom, form.stepdown, form.typed_stepdown, form.leave, form.direction), (-21.0, false, 10.0, false, 0.0, 0));
+    assert_eq!((form.heights.bottom_z(), form.stepdown, form.typed_stepdown, form.leave, form.direction), (None, 10.0, false, 0.0, 0));
     // On to the wall by an arc of a tenth of the tool, and no tabs.
     assert_eq!((form.lead, form.typed_lead, form.tabs), (2.0, false, 0));
     assert!(form.rpm == 3183.0 && (form.feed - 0.2 * rpm).abs() < 1e-9, "{} rev/min, {} mm/min", form.rpm, form.feed);
@@ -1749,11 +1758,11 @@ fn contour_cuts_round_the_part_and_keeps_only_what_is_typed() {
     h.frames(3);
     h.step(&json!({"click": {"browser": "Contour 1 (T2)"}})).unwrap_or_else(|e| panic!("its row in the Browser: {e}"));
 
-    // What is typed is kept: 10 mm short of the bottom, 4 mm steps, half a millimetre left on the
-    // wall, the other way round.
+    // What is typed is kept: 10 mm short of the bottom (its bottom height from Z, kept as the contour's own Z, decision
+    // 0073), 4 mm steps, half a millimetre left on the wall, the other way round.
     ribbon(&mut h, "cam.op.contour");
     let form = contour_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-11.0, true);
+    form.heights.set("bottom", "z", -11.0);
     (form.stepdown, form.typed_stepdown) = (4.0, true);
     form.leave = 0.5;
     form.direction = 1;
@@ -1803,15 +1812,14 @@ fn contour_says_why_it_would_cut_into_the_part_and_its_form_changes_only_what_it
     let form = contour_form(&mut h);
     let why = form.worked.trouble().unwrap_or_default().to_string();
     assert!(why.contains("wider above the contour's bottom") && !why.starts_with("operation"), "{why:?}");
-    // The part's bottom is shown all the same: it is the number to change.
-    assert_eq!((form.bottom, form.typed_bottom), (-21.0, false));
+    // Its bottom is its own until a Z is chosen for it on the Heights tab (decision 0073).
+    assert_eq!(form.heights.bottom_z(), None);
     assert!(h.widget(&shown(&why)).is_some());
     assert_eq!(scene::counts(&h.app).2, 0, "no toolpath to draw");
     press(&mut h, "Create");
     assert_eq!((open(&h), data(&mut h)["setups"][0]["operations"].clone()), ("contour", json!([])));
     // Down to the cap's bottom only (Z -11), the outline is the cap's and the contour is made.
-    let form = contour_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-11.0, true);
+    contour_form(&mut h).heights.set("bottom", "z", -11.0);
     h.frames(3);
     assert!(contour_form(&mut h).worked.trouble().is_none() && scene::counts(&h.app).2 > 0);
     press(&mut h, "Create");
@@ -1836,7 +1844,7 @@ fn contour_says_why_it_would_cut_into_the_part_and_its_form_changes_only_what_it
     assert!(h.widget("Contour 2").is_some() && h.widget("OK").is_some() && h.widget("Create").is_none());
     assert!(h.widget(tr("manufacture.preview_note_edit")).is_some());
     let form = contour_form(&mut h);
-    assert_eq!((form.bottom, form.typed_bottom, form.stepdown, form.typed_stepdown, form.typed_rpm), (-11.0, true, 5.0, true, false));
+    assert_eq!((form.heights.bottom_z(), form.stepdown, form.typed_stepdown, form.typed_rpm), (Some(-11.0), 5.0, true, false));
     form.leave = 0.2;
     press(&mut h, "OK");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
@@ -2600,7 +2608,7 @@ fn bore_offers_the_holes_and_the_widest_end_mill_that_leaves_room_for_its_helix(
     assert!(h.widget(&count).is_some() && h.widget(tr("manufacture.contour_side_inside")).is_some() && h.widget("OK").is_some());
     assert!(h.widget(tr("manufacture.contour_tabs")).is_none(), "no tabs inside");
     let form = contour_form(&mut h);
-    assert_eq!((form.inside(), form.typed_bottom, form.bottom), (true, true, -9.0));
+    assert_eq!((form.inside(), form.heights.bottom_z()), (true, Some(-9.0)));
     (form.rpm, form.typed_rpm) = (3000.0, true);
     press(&mut h, "OK");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
@@ -2652,8 +2660,8 @@ fn contour_goes_round_the_inside_of_openings_found_on_the_model() {
     // The window alone: the 10 mm tool, and its bottom is the part's.
     form.opening = 1;
     h.frames(3);
-    let form = contour_form(&mut h);
-    assert_eq!((form.tool, form.bottom, form.typed_bottom), (1, -21.0, false));
+    assert_eq!((contour_form(&mut h).tool, contour_form(&mut h).heights.bottom_z()), (1, None));
+    assert!(contour_lowest(&mut h).is_some_and(|z| (z + 21.0).abs() < 1e-9), "{:?}", contour_lowest(&mut h));
     assert!(h.widget(tr("manufacture.contour_inside_note")).is_some() && h.widget(tr("manufacture.preview_note")).is_some());
     assert!(scene::counts(&h.app).2 > 0, "drawn before it exists");
     press(&mut h, "Create");
@@ -2671,7 +2679,7 @@ fn contour_goes_round_the_inside_of_openings_found_on_the_model() {
     h.frames(3);
     contour_form(&mut h).opening = 4;
     h.frames(3);
-    assert_eq!(contour_form(&mut h).bottom, -9.0);
+    assert_eq!(contour_lowest(&mut h), Some(-9.0));
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     let levels = h.app.run("cam.op.toolpath", json!({"id": "op-2"})).unwrap()["numbers"]["levels"].clone();
@@ -2800,7 +2808,7 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     let rows = [
         ("tool", "manufacture.face_spindle_speed"),
         ("geometry", "manufacture.contour_side"),
-        ("heights", "manufacture.contour_bottom"),
+        ("heights", "manufacture.height_bottom"),
         ("passes", "manufacture.face_stepdown"),
         ("linking", "manufacture.contour_lead"),
     ];
@@ -2833,12 +2841,19 @@ fn contour_has_its_rows_in_tabs_and_what_matters_under_them_all() {
     assert!(warnings.len() == 1 && warnings[0].text.contains("straight down into stock, up to 2.000 mm"), "{warnings:?}");
     press(&mut h, &shown(&warnings[0].text));
     assert!(h.widget(tr("manufacture.face_spindle_speed")).is_some() && h.widget(tr("manufacture.contour_tabs")).is_none());
-    // A bottom height is cut to in place of Cut down to Z, and that is said where its row was.
+    // One bottom (decision 0073): its bottom height, with no box of its own beside it. From Z, it is kept as the contour's
+    // own Z to cut down to, as a contour always kept it; from anything else, as a bottom height.
     form_tab(&mut h, "heights");
-    assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_none());
+    assert!(h.widget(tr("manufacture.contour_bottom")).is_none() && h.widget(tr("manufacture.contour_bottom_replaced")).is_none());
+    contour_form(&mut h).heights.set("bottom", "z", -11.0);
+    h.frames(3);
+    let params = contour_form(&mut h).params();
+    assert_eq!((params["contour"]["bottom"].clone(), params.get("heights").cloned()), (json!(-11.0), None));
+    assert_eq!(contour_lowest(&mut h), Some(-11.0));
     contour_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
     h.frames(3);
-    assert!(h.widget(tr("manufacture.contour_bottom_replaced")).is_some() && h.widget(tr("manufacture.contour_bottom")).is_none());
+    let params = contour_form(&mut h).params();
+    assert_eq!((params["contour"].get("bottom"), params["heights"]["bottom"].clone()), (None, json!({"from": "model_bottom", "offset": 0.0})));
 }
 
 #[test]
@@ -3165,18 +3180,15 @@ fn contour_says_that_nothing_holds_the_part_by_the_depth_it_cuts_to() {
     // The block's bottom is at Z -21, and it is cut down to there unless something else is said.
     assert_eq!((lowest(&mut h), loose(&h)), (-21.0, true));
     // Down to Z -5 the part stands on what is under it.
-    let form = contour_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-5.0, true);
+    contour_form(&mut h).heights.set("bottom", "z", -5.0);
     h.frames(3);
     assert_eq!((lowest(&mut h), loose(&h)), (-5.0, false));
-    // A bottom height is cut to in place of that: all the way down again, with nothing to hold it.
+    // At the model's bottom: all the way down again, with nothing to hold it.
     contour_form(&mut h).heights.set("bottom", "model_bottom", 0.0);
     h.frames(3);
     assert_eq!((lowest(&mut h), loose(&h)), (-21.0, true));
-    // And one above the part's bottom leaves it standing, whatever the other says.
-    let form = contour_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-21.0, true);
-    form.heights.set("bottom", "model_bottom", 5.0);
+    // And 5 above it leaves the part standing.
+    contour_form(&mut h).heights.set("bottom", "model_bottom", 5.0);
     h.frames(3);
     assert_eq!((lowest(&mut h), loose(&h)), (-16.0, false));
 }
@@ -3201,11 +3213,10 @@ fn contour_takes_passes_sideways_and_keeps_its_tabs_for_one() {
     // All the way down nothing holds the part, and the form says so; down to a shoulder's floor
     // the part stands where it was, and the form does not.
     assert!(h.widget(tr("manufacture.contour_loose")).is_some());
-    let form = contour_form(&mut h);
-    (form.bottom, form.typed_bottom) = (-9.0, true);
+    contour_form(&mut h).heights.set("bottom", "z", -9.0);
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_loose")).is_none());
-    contour_form(&mut h).typed_bottom = false;
+    contour_form(&mut h).heights.set("bottom", "feature", 0.0);
     h.frames(3);
     assert!(h.widget(tr("manufacture.contour_loose")).is_some());
     // Three passes: 5, 9 and 13 out from the block, four tenths of the tool apart. The stepover

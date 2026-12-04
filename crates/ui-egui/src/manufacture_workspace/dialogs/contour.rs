@@ -4,8 +4,8 @@
 //! the other operations' forms do.
 use serde_json::{Value, json};
 use solidcraft_engine::cmd::{
-    FoundOpening, OperationPreview, PickedChain, Placement, ToolChoice, manufacture_chain_at, manufacture_opening_at, manufacture_openings,
-    manufacture_preview, manufacture_setup_preview, manufacture_tools,
+    FoundOpening, OperationPreview, PickedChain, ToolChoice, manufacture_chain_at, manufacture_opening_at, manufacture_openings, manufacture_preview,
+    manufacture_tools,
 };
 use solidcraft_engine::doc::display_units::{format_length, length_number};
 use solidcraft_ui_text::tr;
@@ -122,9 +122,6 @@ pub(crate) struct ContourForm {
     /// openings picked.
     pub picked_tool: bool,
     pub direction: usize,
-    /// The Z the cut goes down to in the setup's WCS, mm: the part's bottom until it is typed.
-    pub bottom: f64,
-    pub typed_bottom: bool,
     /// mm: half the tool's diameter until it is typed.
     pub stepdown: f64,
     pub typed_stepdown: bool,
@@ -153,9 +150,6 @@ pub(crate) struct ContourForm {
     pub typed_feed: bool,
     /// The feed typed for each tooth, when that was typed last: it is held.
     pub feed_held: Option<super::HeldFeed>,
-    /// Where the setup sits on the model: the part's bottom is read from it. (Boxed: it is the
-    /// largest thing here, and the form is one of several kept in one enum.)
-    placed: Worked<Box<Placement>>,
     /// The contour these parameters would make.
     pub(super) worked: Worked<OperationPreview>,
     /// The setup of the list the viewport was last told to draw.
@@ -214,8 +208,6 @@ impl ContourForm {
             tool,
             picked_tool: false,
             direction: 0,
-            bottom: 0.0,
-            typed_bottom: false,
             stepdown,
             typed_stepdown: false,
             leave: 0.0,
@@ -234,7 +226,6 @@ impl ContourForm {
             typed_rpm: false,
             typed_feed: false,
             feed_held: None,
-            placed: Worked::new(),
             worked: Worked::new(),
             drawn_setup: None,
             editing: None,
@@ -291,11 +282,15 @@ impl ContourForm {
         form.setup = 0;
         (form.tool, form.picked_tool) = (super::kept_tool(&tools, tool)?, true);
         form.tools = tools;
-        (form.bottom, form.typed_bottom) = number("bottom").map_or((0.0, false), |v| (v, true));
         // An operation being changed starts from itself, never from the defaults.
         form.fill(&base);
         form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
+        // A contour's own Z to cut down to is shown as its bottom height from Z (decision 0073 of the CAM work), with the
+        // offset its bottom from its own had; a bottom height from anything else takes its place, as the engine has it.
+        if let (Some(z), Some(offset)) = (number("bottom"), form.heights.own_bottom_offset()) {
+            form.heights.set("bottom", "z", z + offset);
+        }
         // Its chains stay the ones it has: shown by how many points name them.
         if base["edges"].as_array().is_some_and(|edges| !edges.is_empty()) {
             form.geometry = EDGES_PICKED;
@@ -469,7 +464,10 @@ impl ContourForm {
             contour["openings"] = json!(self.picked().iter().map(|opening| opening.at).collect::<Vec<_>>());
         }
         contour["direction"] = json!(word(&DIRECTIONS, self.direction));
-        set_or_clear(&mut contour, "bottom", self.typed_bottom.then_some(self.bottom));
+        // Its bottom height from Z is the contour's own Z to cut down to, kept as it always has been (decision 0073 of the
+        // CAM work).
+        let own_z = self.heights.bottom_z();
+        set_or_clear(&mut contour, "bottom", own_z);
         set_or_clear(&mut contour, "stepdown", self.typed_stepdown.then_some(self.stepdown));
         set_or_clear(&mut contour, "leave", (self.leave > 0.0).then_some(self.leave));
         set_or_clear(&mut contour, "lead", (self.typed_lead && !self.along()).then_some(self.lead));
@@ -491,23 +489,21 @@ impl ContourForm {
         }
         set_or_clear(&mut contour, "rpm", self.typed_rpm.then_some(self.rpm));
         set_or_clear(&mut contour, "feed", super::given_feed(self.typed_feed, self.feed_held, self.feed));
-        super::with_heights(
-            &self.heights,
-            json!({
-                "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
-                "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
-                "contour": contour,
-            }),
-        )
+        let mut params = json!({
+            "setup": self.setups.get(self.setup).map_or("", |s| s.id.as_str()),
+            "tool": self.tools.get(self.tool).map_or(0, |t| t.reference),
+            "contour": contour,
+        });
+        if let Some(heights) = if own_z.is_some() { self.heights.params_without("bottom") } else { self.heights.params() } {
+            params["heights"] = heights;
+        }
+        params
     }
 
     /// Works the contour out, if its parameters or the design changed, and shows the numbers that
     /// were not typed as it gives them.
     fn refresh(&mut self, app: &SolveApp) {
-        // The part's bottom, read where the setup sits: known even when the contour can't be
-        // worked out, which is when it most needs changing.
         let setup = json!({"id": self.setups.get(self.setup).map_or("", |s| s.id.as_str())});
-        self.placed.refresh(app, &setup, || manufacture_setup_preview(&app.session, "cam.setup.edit", &setup).map(Box::new));
         // Inside, the openings are looked for, and the tool follows the ones picked until it
         // is picked by hand. A contour being changed keeps its openings: nothing is looked for.
         if self.inside() && self.editing.is_none() && self.geometry != EDGES_PICKED {
@@ -528,22 +524,6 @@ impl ContourForm {
                 if !self.picked_tool && widest.is_finite() {
                     self.tool = self.fitting_tool(widest);
                 }
-            }
-        }
-        if !self.typed_bottom {
-            // Where the cut ends unless typed: inside, where the openings picked end (a
-            // contour being changed says where it ended when it was last worked out).
-            let worked = || self.lowest();
-            let found = match (self.inside(), &self.editing) {
-                // Round chains picked: their height.
-                _ if self.geometry == EDGES_PICKED && self.editing.is_none() => self.chains.first().map(|(_, chain)| chain.z),
-                _ if self.geometry == EDGES_PICKED => worked(),
-                (true, None) => self.picked().first().map(|opening| opening.bottom),
-                (true, Some(_)) => worked(),
-                (false, _) => None,
-            };
-            if let Some(bottom) = found.or(self.placed.result.as_ref().ok().map(|placement| placement.model.min.z)) {
-                self.bottom = bottom;
             }
         }
         if !self.typed_stepdown {
@@ -840,14 +820,6 @@ impl ContourForm {
                     }
                     Tab::Heights => {
                         form_tabs::group(ui, "manufacture.group_heights");
-                        if self.heights.replaces_bottom() {
-                            said(ui, tr("manufacture.contour_bottom_replaced"));
-                        } else {
-                            self.typed_bottom |= helped(ui, "manufacture.help_contour_bottom", |ui| {
-                                ui_kit::row(ui, tr("manufacture.contour_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                            })
-                            .changed();
-                        }
                         self.heights.rows(ui, units, decimals, self.worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).as_ref());
                     }
                     Tab::Passes => {
