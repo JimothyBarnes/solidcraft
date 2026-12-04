@@ -47,6 +47,11 @@ const WALL_SLACK: f64 = 0.75;
 /// How many places along the stretch a cell is under a tool that is not flat are tried, besides
 /// its ends and the nearest.
 const PROFILE_SAMPLES: usize = 5;
+/// How far after the tool comes down (a plunge, a ramp, a helix) its travel is its entry, in tool radii: not counted in its
+/// engagement (decision 0072 of the CAM work).
+const ENTRY_RADII: f64 = 2.0;
+/// The most points along one move its engagement is read at.
+const MAX_ENGAGEMENT_STEPS: usize = 20_000;
 /// How many steps a holder's cone is checked as, each as wide as its wider end.
 const HOLDER_STEPS: usize = 4;
 /// The most pieces of a holder that are checked.
@@ -114,6 +119,15 @@ impl HeightField {
     /// The height of the cell `i` along X and `j` along Y.
     pub fn at(&self, i: usize, j: usize) -> Option<f64> {
         if i < self.nx && j < self.ny { self.heights.get(j * self.nx + i).copied() } else { None }
+    }
+
+    /// The height of the cell `(x, y)` is in; none off the field.
+    pub fn at_point(&self, x: f64, y: f64) -> Option<f64> {
+        let (u, v) = ((x - self.x) / self.dx, (y - self.y) / self.dy);
+        if !(u >= 0.0 && v >= 0.0) {
+            return None;
+        }
+        self.at(u.floor() as usize, v.floor() as usize)
     }
 
     /// The volume between the field and the height `floor`, mm³; nothing where it is below.
@@ -364,6 +378,17 @@ pub struct BodyHit {
     pub depth: f64,
 }
 
+/// The most a toolpath's cutter is in material, and where (decision 0072 of the CAM work): the arc of its circle in
+/// material on the side it is going, from 0° (in air) to 180° (a slot its full width), its entry apart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Engaged {
+    pub operation: usize,
+    pub move_index: usize,
+    /// Where the tool's tip is then, and how much of its leading half is in material, degrees.
+    pub at: Vec3,
+    pub degrees: f64,
+}
+
 /// A stretch of a piece of a move during which a point is under the tool: where it begins and
 /// ends and where the tool's axis is nearest the point, as shares of the piece, and how near
 /// that is, mm.
@@ -474,6 +499,42 @@ impl Piece {
             bounds = (bounds.0.min(p.x), bounds.1.max(p.x), bounds.2.min(p.y), bounds.3.max(p.y));
         }
         (arc.sweep.abs() > 0.0).then_some(Piece::Arc { centre, radius: arc.radius, start, sweep: arc.sweep, z, bounds })
+    }
+
+    /// Where the tool's axis is a share `t` of the way along, and the way it is going, seen from above; none for a
+    /// rapid across a box, or where it goes nowhere across.
+    fn heading(&self, t: f64) -> Option<(Vec2, Vec2)> {
+        match *self {
+            Piece::Line { a, b } => {
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let length = dx.hypot(dy);
+                (length > 1e-9).then(|| (Vec2 { x: a.x + t * dx, y: a.y + t * dy }, Vec2 { x: dx / length, y: dy / length }))
+            }
+            Piece::Across { .. } => None,
+            Piece::Arc { centre, radius, start, sweep, .. } => {
+                let (sin, cos) = (start + t * sweep).sin_cos();
+                let turning = sweep.signum();
+                Some((Vec2 { x: centre.x + radius * cos, y: centre.y + radius * sin }, Vec2 { x: -turning * sin, y: turning * cos }))
+            }
+        }
+    }
+
+    /// How far it goes seen from above, mm.
+    fn across(&self) -> f64 {
+        match *self {
+            Piece::Line { a, b } | Piece::Across { a, b } => (b.x - a.x).hypot(b.y - a.y),
+            Piece::Arc { radius, sweep, .. } => radius * sweep.abs(),
+        }
+    }
+
+    /// Whether the tool comes down along it as steeply as an entry does (a plunge, a ramp of more than one in two, a helix
+    /// going down).
+    fn coming_down(&self) -> bool {
+        match *self {
+            Piece::Line { a, b } => b.z < a.z - 1e-9 && a.z - b.z > 0.5 * self.across(),
+            Piece::Across { .. } => false,
+            Piece::Arc { z, .. } => z.1 < z.0 - 1e-9,
+        }
     }
 
     /// Whether it goes down and nowhere else.
@@ -623,6 +684,9 @@ pub struct Simulation {
     /// [`MAX_LISTED`] of them, the deepest of all with them in the same way.
     pub body_hit_count: usize,
     pub body_hits: Vec<BodyHit>,
+    /// The most each toolpath's cutter was in material, and where (decision 0072 of the CAM work): one for each toolpath
+    /// that cut, by its number.
+    pub engaged: Vec<Engaged>,
 }
 
 /// Adds `hit` to the first [`MAX_LISTED`] that are listed. Once there are that many, one that is
@@ -660,6 +724,7 @@ impl Simulation {
             top: stock.max.z,
             body_hit_count: 0,
             body_hits: Vec::new(),
+            engaged: Vec::new(),
         })
     }
 
@@ -738,8 +803,12 @@ impl Simulation {
         let motion = CycleMotion::default();
         let before = (self.removed, self.gouge_count, self.rapid_hit_count, self.body_hit_count);
         let mut plain: Vec<Move> = Vec::new();
+        // How far the tool's travel is still its entry (decision 0072 of the CAM work).
+        let mut entry = 0.0;
         for (index, (from, m)) in toolpath.walk().enumerate() {
             plain.clear();
+            // The most its cutter is in material along this move, and where.
+            let mut most: Option<(f64, Vec3)> = None;
             match *m {
                 Move::Drill { to, r, retract, cycle, feed } => cycle::expand(from, to, r, retract, cycle, feed, &motion, &mut plain),
                 other => plain.push(other),
@@ -750,10 +819,15 @@ impl Simulation {
             for step in &plain {
                 match *step {
                     Move::Rapid { to } => self.pass(&Piece::rapid(at, to), &cutter, false, &mut found),
-                    Move::Linear { to, .. } => self.pass(&Piece::Line { a: at, b: to }, &cutter, true, &mut found),
+                    Move::Linear { to, .. } => {
+                        let piece = Piece::Line { a: at, b: to };
+                        most = more_of(most, self.engagement(&piece, cutter.radius, &mut entry));
+                        self.pass(&piece, &cutter, true, &mut found);
+                    }
                     Move::Arc { to, center, plane, direction, .. } => {
                         let arc = ArcGeom::new(at, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
                         if let Some(round) = Piece::round(&arc, at, to) {
+                            most = more_of(most, self.engagement(&round, cutter.radius, &mut entry));
                             self.pass(&round, &cutter, true, &mut found);
                         } else {
                             // In the other two planes, as chords. A chord runs inside its arc,
@@ -782,6 +856,14 @@ impl Simulation {
                     _ => {}
                 }
                 at = step.end(at);
+            }
+            if let Some((degrees, at)) = most {
+                let seen = Engaged { operation, move_index: index, at, degrees };
+                match self.engaged.iter_mut().find(|e| e.operation == operation) {
+                    Some(kept) if degrees > kept.degrees => *kept = seen,
+                    Some(_) => {}
+                    None => self.engaged.push(seen),
+                }
             }
             if let Some(gouge) = found.gouge {
                 self.gouge_count += 1;
@@ -853,6 +935,50 @@ impl Simulation {
     /// One piece of a move of the tool's tip: cutting, it lowers the cells under the tool and
     /// notes the deepest cut below the part; at rapid, it notes where the tool is furthest below
     /// the material's top.
+    /// The most of the cutter's leading half in material along `piece`, before it cuts there (decision 0072 of the CAM
+    /// work), as degrees of its 180, and where; none in air. `entry` is how far the tool's travel is still its entry, and
+    /// goes down by the piece's length; a piece coming down makes it [`ENTRY_RADII`] radii again, and is not counted.
+    fn engagement(&self, piece: &Piece, radius: f64, entry: &mut f64) -> Option<(f64, Vec3)> {
+        if piece.coming_down() {
+            *entry = ENTRY_RADII * radius;
+            return None;
+        }
+        let length = piece.across();
+        if !(length > 0.0 && radius > 0.0) {
+            return None;
+        }
+        let cell = self.stock.dx.min(self.stock.dy);
+        let steps = ((length / cell).ceil() as usize).clamp(1, MAX_ENGAGEMENT_STEPS);
+        let points = ((PI * radius / cell).ceil() as usize).clamp(12, 48);
+        // A little inside the cutter's circle: a wall it cut before is at its very edge.
+        let reach = (radius - 0.5 * cell).max(0.5 * radius);
+        let skip = *entry;
+        *entry = (*entry - length).max(0.0);
+        let mut most: Option<(f64, Vec3)> = None;
+        for k in 0..=steps {
+            let t = k as f64 / steps as f64;
+            if t * length < skip {
+                continue;
+            }
+            let Some((axis, way)) = piece.heading(t) else { continue };
+            let tip = piece.height(t);
+            let side = Vec2 { x: -way.y, y: way.x };
+            let inside = (0..points)
+                .filter(|q| {
+                    let (sin, cos) = (-0.5 * PI + PI * (*q as f64 + 0.5) / points as f64).sin_cos();
+                    let x = axis.x + reach * (cos * way.x + sin * side.x);
+                    let y = axis.y + reach * (cos * way.y + sin * side.y);
+                    self.stock.at_point(x, y).is_some_and(|height| height > tip + self.tolerance)
+                })
+                .count();
+            let degrees = 180.0 * inside as f64 / points as f64;
+            if most.is_none_or(|(kept, _)| degrees > kept) {
+                most = Some((degrees, Vec3 { x: axis.x, y: axis.y, z: tip }));
+            }
+        }
+        most.filter(|(degrees, _)| *degrees > 0.0)
+    }
+
     fn pass(&mut self, piece: &Piece, cutter: &Cutter, cutting: bool, found: &mut Found) {
         self.body_pass(piece, cutter, cutting, found);
         let r = cutter.radius;
@@ -954,3 +1080,11 @@ impl Simulation {
 #[cfg(test)]
 #[path = "sim_tests.rs"]
 mod tests;
+
+/// The more engaged of two readings (decision 0072 of the CAM work).
+fn more_of(kept: Option<(f64, Vec3)>, seen: Option<(f64, Vec3)>) -> Option<(f64, Vec3)> {
+    match (kept, seen) {
+        (Some(kept), Some(seen)) => Some(if seen.0 > kept.0 { seen } else { kept }),
+        (kept, seen) => kept.or(seen),
+    }
+}
