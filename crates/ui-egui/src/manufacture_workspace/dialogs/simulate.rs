@@ -7,7 +7,7 @@
 //! operation selected in the browser and the place marked on the model (decision 0068).
 use serde_json::json;
 use solidcraft_engine::cmd::{
-    BodyPart, Finding, FindingKind as Kind, Playback, Simulated, ToolAt, findings_of, manufacture_bodies_note, manufacture_playback,
+    BodyPart, Engaged, Finding, FindingKind as Kind, Playback, Simulated, ToolAt, findings_of, manufacture_bodies_note, manufacture_playback,
 };
 use solidcraft_engine::doc::display_units::format_length;
 use solidcraft_kernel::api::Vec3;
@@ -48,6 +48,10 @@ pub(crate) struct SimForm {
     counts: [usize; 3],
     /// The finding last clicked, while it is shown: its place is marked on the model.
     pub(crate) picked: Option<usize>,
+    /// The most each operation's cutter was in material in the whole program, and where (decision 0072 of the CAM work),
+    /// and the one of them last clicked, while it is shown.
+    pub(crate) engaged: Vec<Engaged>,
+    pub(crate) picked_engaged: Option<usize>,
 }
 
 /// A volume held in mm³ as a person reads it: cubic centimetres, or cubic inches in an inch design.
@@ -71,12 +75,26 @@ impl SimForm {
             findings: Vec::new(),
             counts: [0; 3],
             picked: None,
+            engaged: Vec::new(),
+            picked_engaged: None,
         }
     }
 
     /// Where the finding clicked is, in the setup's WCS, while it is shown.
     pub(crate) fn mark(&self) -> Option<Vec3> {
-        self.picked.and_then(|i| self.findings.get(i)).map(|f| f.at)
+        let engaged = self.picked_engaged.and_then(|i| self.engaged.get(i)).map(|e| e.at);
+        self.picked.and_then(|i| self.findings.get(i)).map(|f| f.at).or(engaged)
+    }
+
+    /// Shows where operation `operation`'s cutter was most in material (the `i`th of [`SimForm::engaged`]), as a finding is
+    /// shown. Its operation's id, for the browser to select.
+    pub(crate) fn go_to_engaged(&mut self, i: usize) -> Option<String> {
+        let engaged = self.engaged.get(i)?;
+        let playback = self.prepared.get().map(|(_, playback)| playback)?;
+        let along = playback.along_to(engaged.operation, engaged.move_index)?;
+        let id = playback.operations.get(engaged.operation)?.id.clone();
+        (self.along, self.playing, self.picked, self.picked_engaged) = ((along < playback.length).then_some(along), false, None, Some(i));
+        Some(id)
     }
 
     /// Shows the finding `i`: the stock and the tool as they are at the end of its move. Its
@@ -86,7 +104,7 @@ impl SimForm {
         let playback = self.prepared.get().map(|(_, playback)| playback)?;
         let along = playback.along_to(finding.operation, finding.move_index)?;
         let id = playback.operations.get(finding.operation)?.id.clone();
-        (self.along, self.playing, self.picked) = ((along < playback.length).then_some(along), false, Some(i));
+        (self.along, self.playing, self.picked, self.picked_engaged) = ((along < playback.length).then_some(along), false, Some(i), None);
         Some(id)
     }
 
@@ -149,9 +167,17 @@ impl SimForm {
                     if found != self.findings {
                         (self.findings, self.picked) = (found, None);
                     }
+                    let mut engaged = stock.engaged.clone();
+                    engaged.sort_by_key(|e| e.operation);
+                    if engaged != self.engaged {
+                        (self.engaged, self.picked_engaged) = (engaged, None);
+                    }
                     self.counts = [stock.gouge_count, stock.rapid_hit_count, stock.body_hit_count];
                 }
-                None => (self.findings, self.counts, self.picked) = (Vec::new(), [0; 3], None),
+                None => {
+                    (self.findings, self.counts, self.picked) = (Vec::new(), [0; 3], None);
+                    (self.engaged, self.picked_engaged) = (Vec::new(), None);
+                }
             }
         }
     }
@@ -193,7 +219,7 @@ impl SimForm {
             None if shown.0.operations.iter().any(|operation| operation.skipped.is_some()) => tr("manufacture.sim_tool_done_but").to_string(),
             None => tr("manufacture.sim_tool_done").to_string(),
         });
-        let (mut shown_to, mut play, mut go) = (self.along.unwrap_or(length), None, None);
+        let (mut shown_to, mut play, mut go, mut go_engaged) = (self.along.unwrap_or(length), None, None, None);
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         // The setup picked is the one the viewport draws.
         if self.drawn_setup != Some(self.setup)
@@ -332,21 +358,45 @@ impl SimForm {
                     })
                     .collect();
                 go = finding_rows(ui, "sim_finding", &rows, self.counts, self.picked);
+                // How much of each operation's cutter was in material at most (decision 0072), a row each: a click shows it.
+                if !self.engaged.is_empty() {
+                    ui_kit::text(ui, tr("manufacture.sim_engagement"), ui_kit::Text::Note("manufacture_sim_engagement"));
+                }
+                for (i, engaged) in self.engaged.iter().enumerate() {
+                    let length = |mm: f64| format_length(mm, units, decimals);
+                    let at = format!("X {} Y {} Z {}", length(engaged.at.x), length(engaged.at.y), length(engaged.at.z));
+                    let step = solidcraft_ui_text::format("manufacture.finding_move", &[("move", &(engaged.move_index + 1).to_string())]);
+                    let degrees = format!("{:.0}", engaged.degrees);
+                    let said = solidcraft_ui_text::format(
+                        "manufacture.sim_engaged",
+                        &[("operation", name_of(engaged.operation)), ("step", &step), ("degrees", &degrees), ("at", &at)],
+                    );
+                    let tone = if self.picked_engaged == Some(i) { ui_kit::StatusTone::Warning } else { ui_kit::StatusTone::Dim };
+                    let row = ui_kit::status_line(ui, &said, tone).interact(egui::Sense::click());
+                    row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &said));
+                    if row.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    solidcraft_ui_registry::publish_target(&format!("dialog:sim_engaged:{i}"), row.rect);
+                    if row.clicked() {
+                        go_engaged = Some(i);
+                    }
+                }
                 ui_kit::text(ui, tr("manufacture.sim_legend"), ui_kit::Text::Note("manufacture_sim_legend"));
                 ui_kit::status_line(ui, tr("manufacture.sim_note"), ui_kit::StatusTone::Warning);
             });
         // The slider moved: shown there (all the way at its end), and not playing.
         if !shown_to.is_nan() && length > 0.0 {
             self.along = (shown_to < length).then_some(shown_to.max(0.0));
-            self.picked = None;
+            (self.picked, self.picked_engaged) = (None, None);
         }
         if let Some(on) = play {
             self.play(on);
-            self.picked = None;
+            (self.picked, self.picked_engaged) = (None, None);
             ctx.request_repaint();
         }
         // A finding clicked: shown, and its operation selected in the browser (its toolpath the bright one).
-        if let Some(id) = go.and_then(|i| self.go_to(i)) {
+        if let Some(id) = go.and_then(|i| self.go_to(i)).or_else(|| go_engaged.and_then(|i| self.go_to_engaged(i))) {
             crate::manufacture_workspace::select_operations(app, [id]);
             ctx.request_repaint();
         }

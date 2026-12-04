@@ -7357,3 +7357,29 @@ fn operations_selected_together_are_changed_together() {
     assert_eq!(of(1), (Some(2.5), json!([at[1]])), "its own pocket kept");
     assert_eq!(of(2), (Some(1.0), json!([at[0]])), "not selected: as it was");
 }
+
+#[test]
+fn simulate_shows_how_much_of_the_cutter_is_in_material_at_most() {
+    // Decision 0072 of the CAM work. A pocket's first ring cuts the full width of the tool: 180° of its leading half. Its row
+    // in Simulate says so, and a click shows that move, as a finding's does.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    let pocket = found["pockets"][0]["at"].clone();
+    h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [pocket]}})).unwrap();
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    let form = simulate_form(&mut h);
+    let engaged = form.engaged.first().copied().expect("the pocket's engagement");
+    assert_eq!(engaged.operation, 0);
+    assert!(engaged.degrees > 170.0, "{engaged:?}");
+    assert!(crate::scenario::rect_of("dialog:sim_engaged:0").is_some());
+    h.step(&json!({"click": {"handle": "dialog:sim_engaged:0"}})).unwrap();
+    h.frames(3);
+    let form = simulate_form(&mut h);
+    assert_eq!((form.picked_engaged, form.mark()), (Some(0), Some(engaged.at)));
+    assert_eq!(form.tool().map(|tool| tool.operation), Some(0), "the tool shown in the pocket, at the end of that move");
+    press(&mut h, "Close");
+}
