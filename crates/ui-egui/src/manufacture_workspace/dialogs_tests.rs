@@ -7383,3 +7383,23 @@ fn simulate_shows_how_much_of_the_cutter_is_in_material_at_most() {
     assert_eq!(form.tool().map(|tool| tool.operation), Some(0), "the tool shown in the pocket, at the end of that move");
     press(&mut h, "Close");
 }
+
+#[test]
+fn the_heights_tab_draws_the_heights_on_the_model() {
+    // Decision 0063 of the CAM work: while an operation's form shows its Heights tab, its clearance, its retract, and the
+    // highest and the lowest it cuts are planes over its stock, two translucent triangles each.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "face_mill", 50.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.face");
+    h.frames(3);
+    let before = scene::counts(&h.app).0;
+    h.step(&json!({"click": {"handle": "dialog:form_tab:heights"}})).unwrap();
+    h.frames(3);
+    assert_eq!(scene::counts(&h.app).0, before + 8, "four planes");
+    h.step(&json!({"click": {"handle": "dialog:form_tab:tool"}})).unwrap();
+    h.frames(3);
+    assert_eq!(scene::counts(&h.app).0, before, "none on another tab");
+    press(&mut h, "Cancel");
+}

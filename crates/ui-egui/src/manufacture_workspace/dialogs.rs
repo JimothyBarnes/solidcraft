@@ -32,6 +32,25 @@ use crate::ui_kit;
 use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
+pub(crate) use heights::Seen;
+
+/// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
+/// work). Each kind of form keeps the tab it shows.
+pub(crate) fn heights_open(app: &SolveApp) -> bool {
+    let key = match app.manufacture_workspace.dialog.as_ref() {
+        Some(Dialog::Face(_)) => FACE_TAB,
+        Some(Dialog::Drill(_)) => DRILL_TAB,
+        Some(Dialog::Pocket(_)) => "pocket",
+        Some(Dialog::Contour(_)) => "contour",
+        Some(Dialog::Slot(_)) => "slot",
+        Some(Dialog::Chamfer(_)) => "chamfer",
+        Some(Dialog::Engrave(_)) => "engrave",
+        Some(Dialog::Bore(_)) => "bore",
+        Some(Dialog::Thread(_)) => "thread",
+        _ => return false,
+    };
+    app.manufacture_workspace.form_tabs.get(key) == Some(&Tab::Heights)
+}
 
 mod bore;
 mod chamfer;

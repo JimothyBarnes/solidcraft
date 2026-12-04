@@ -36,6 +36,8 @@ const MAX_STOCK_TRIANGLES: usize = 400_000;
 const STOCK_LIFT: f64 = 0.02;
 /// How far from the part's height the stock still counts as cut to size, mm.
 const TO_SIZE: f64 = 0.02;
+/// How strongly a height's plane is filled, while an operation's Heights tab is open.
+const PLANE_FILL: f32 = 0.12;
 /// How big the mark of a finding clicked in Simulate is, pixels across.
 const MARK_SIZE: f32 = 12.0;
 /// How much fainter a toolpath is drawn while another is selected: its colours' alpha divided by this.
@@ -227,6 +229,37 @@ pub(crate) fn draw(app: &SolveApp, sc: &mut GpuScene) {
     });
     if let Some(Shown::Operation(preview)) = form {
         toolpath(sc, &preview.placement, &preview.pieces, &mut left, false);
+        if super::dialogs::heights_open(app) {
+            heights(sc, preview);
+        }
+    }
+}
+
+/// The heights an operation's form shows while its Heights tab is open (decision 0063 of the CAM work), as planes over its
+/// stock: its clearance and retract in the rapids' colour, and the highest and the lowest it cuts in the cutting moves'
+/// colour, the lowest in the interference colour where it goes below the stock.
+fn heights(sc: &mut GpuScene, preview: &solidcraft_engine::cmd::OperationPreview) {
+    let t = Tokens::get();
+    let seen = super::dialogs::Seen::of(preview);
+    let p = &preview.placement;
+    let (lo, hi) = (p.stock.min, p.stock.max);
+    let below = seen.lowest_cut.is_some_and(|z| z < seen.stock.1 - TO_SIZE);
+    let levels = [
+        Some((seen.clearance, t.joint_manipulator)),
+        Some((seen.retract, t.joint_manipulator)),
+        seen.highest_cut.map(|z| (z, t.manipulator)),
+        seen.lowest_cut.map(|z| (z, if below { t.interference } else { t.manipulator })),
+    ];
+    for (z, colour) in levels.into_iter().flatten() {
+        let corner = |i: usize| on_model(p, if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, z);
+        let fill = sc.color(c4(colour.gamma_multiply(PLANE_FILL)));
+        for i in [0, 1, 3, 0, 3, 2] {
+            sc.guide_tri(corner(i), fill);
+        }
+        let edge = sc.color(c4(colour));
+        for (a, b) in [(0, 1), (1, 3), (3, 2), (2, 0)] {
+            sc.guide_line(corner(a), corner(b), edge, 1.2);
+        }
     }
 }
 
