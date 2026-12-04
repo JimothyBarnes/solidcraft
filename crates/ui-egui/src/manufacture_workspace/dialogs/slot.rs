@@ -238,7 +238,10 @@ impl SlotForm {
         // An operation being changed keeps its slots: nothing is looked for or suited to them.
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.find(app, &json!({"id": setup}), || manufacture_slots(&app.session, &setup)) {
+            if self.found.find_beside(app, &json!({"id": setup}), {
+                let setup = setup.clone();
+                move |s| manufacture_slots(s, &setup)
+            }) {
                 // Other slots: the first choice again. A choice and the picks are places in the list.
                 (self.slot, self.suited_to) = (0, None);
             }
@@ -264,11 +267,19 @@ impl SlotForm {
         if !self.typed_stepdown {
             self.stepdown = self.tools.get(self.tool).map_or(self.stepdown, |tool| super::made_up(app, STEPDOWN_SHARE * tool.diameter));
         }
+        // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
+        // says it is working, and refuses nothing yet.
+        if self.found.working().is_some() && self.found.get().is_none() {
+            return;
+        }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.slot", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.slot", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -491,7 +502,7 @@ impl SlotForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

@@ -490,7 +490,10 @@ impl ContourForm {
         // is picked by hand. A contour being changed keeps its openings: nothing is looked for.
         if self.inside() && self.editing.is_none() && self.geometry != EDGES_PICKED {
             let id = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.find(app, &setup, || manufacture_openings(&app.session, &id)) {
+            if self.found.find_beside(app, &setup, {
+                let id = id.clone();
+                move |s| manufacture_openings(s, &id)
+            }) {
                 (self.opening, self.suited_to) = (0, None);
             }
             if self.found.get().is_some() {
@@ -536,7 +539,10 @@ impl ContourForm {
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.contour", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.contour", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -869,7 +875,7 @@ impl ContourForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

@@ -30,7 +30,7 @@ pub(crate) struct SimForm {
     pub setup: usize,
     /// The setup picked made ready to be cut: the model read and its toolpaths worked out, once.
     /// (Boxed, as what is shown is: the window is one of several forms kept in one enum.)
-    prepared: Worked<Box<Playback>>,
+    prepared: Worked<std::sync::Arc<Playback>>,
     /// How far along the setup's toolpaths the stock is shown, mm: `None` is all the way, where
     /// the window starts.
     pub along: Option<f64>,
@@ -123,17 +123,25 @@ impl SimForm {
             return;
         }
         self.bodies_note.refresh(app, &json!({"setup": setup}), || Ok(manufacture_bodies_note(&app.session, &setup)));
-        if self.prepared.refresh(app, &json!({"setup": setup}), || manufacture_playback(&app.session, &setup, None).map(Box::new)) {
+        // Made ready and cut beside the window (decision 0070 of the CAM work): the model read and the toolpaths worked
+        // out once, then the stock cut as far as it is shown, from what was made ready (its number in what is asked).
+        let make = {
+            let setup = setup.clone();
+            move |s: &solidcraft_engine::Session| manufacture_playback(s, &setup, None).map(std::sync::Arc::new)
+        };
+        if self.prepared.refresh_beside(app, &json!({"setup": setup}), make) {
             // Another setup, or another design: all the way again.
             (self.along, self.playing) = (None, false);
         }
-        let (prepared, along) = (&self.prepared, self.along);
-        self.worked.refresh(app, &json!({"setup": setup, "along": along}), || match &prepared.result {
+        let along = self.along;
+        let ready = self.prepared.get().map(|(number, _)| number);
+        let playback = self.prepared.result.clone();
+        self.worked.refresh_beside(app, &json!({"setup": setup, "along": along, "ready": ready}), move |_| match playback {
             Ok(playback) => playback.at(along.unwrap_or(f64::INFINITY)).map(Box::new),
-            Err(why) => Err(why.clone()),
+            Err(why) => Err(why),
         });
-        // All the way: what the whole program finds.
-        if self.along.is_none() {
+        // All the way: what the whole program finds (once that is what is shown, not while it is being cut).
+        if self.along.is_none() && self.worked.working().is_none() {
             match self.worked.get() {
                 Some((_, shown)) => {
                     let stock = &shown.0.stock;
@@ -169,6 +177,10 @@ impl SimForm {
     pub(super) fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<SimForm> {
         self.advance(ctx);
         self.refresh(app);
+        let working = self.prepared.working().or(self.worked.working());
+        if working.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let length = self.length();
         // Where the tool is, in words: its number, the operation it is in and the time cut in it.
         let tool_words = self.worked.get().map(|(_, shown)| match &shown.1 {
@@ -201,6 +213,11 @@ impl SimForm {
                     return;
                 }
                 ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_sim_setup", &mut self.setup, &setup_labels);
+                // Being made ready or cut beside the window, once that has taken long enough to be seen.
+                if let Some(took) = working.filter(|took| *took >= super::QUICK) {
+                    let said = format!("{}: {} s", tr("manufacture.working"), took.as_secs());
+                    ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
+                }
                 if let Some((_, Some(note))) = self.bodies_note.get() {
                     let note = super::in_units_of(units, note);
                     ui_kit::status_line(ui, &note, ui_kit::StatusTone::Warning);

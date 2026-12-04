@@ -424,14 +424,25 @@ impl ChamferForm {
     fn refresh(&mut self, app: &SolveApp) {
         (self.width, self.tip_below) = (self.width.max(0.0), self.tip_below.max(0.0));
         let asked = self.asked();
-        if self.rims.find(app, &asked, || manufacture_rims(&app.session, &asked)) {
+        if self.rims.find_beside(app, &asked, {
+            let asked = asked.clone();
+            move |s| manufacture_rims(s, &asked)
+        }) {
             self.relist(app, asked);
+        }
+        // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
+        // says it is working, and refuses nothing yet.
+        if self.rims.working().is_some() && self.rims.get().is_none() {
+            return;
         }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.chamfer", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.chamfer", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -689,7 +700,7 @@ impl ChamferForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.rims.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

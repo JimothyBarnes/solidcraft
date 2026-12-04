@@ -212,7 +212,10 @@ impl ThreadForm {
         self.typed_pitch &= self.pitch > 0.0;
         if self.editing.is_none() {
             let setup = self.setups.get(self.setup).map_or("", |s| s.id.as_str()).to_string();
-            if self.found.find(app, &json!(setup), || manufacture_holes(&app.session, &setup)) {
+            if self.found.find_beside(app, &json!(setup), {
+                let setup = setup.clone();
+                move |s| manufacture_holes(s, &setup)
+            }) {
                 // Other holes: start from their largest group again.
                 (self.group, self.suited_to) = (0, None);
             }
@@ -246,11 +249,19 @@ impl ThreadForm {
                 }
             }
         }
+        // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
+        // says it is working, and refuses nothing yet.
+        if self.found.working().is_some() && self.found.get().is_none() {
+            return;
+        }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
             let params = self.params();
-            if !self.worked.refresh(app, &params, || manufacture_preview(&app.session, "cam.op.thread", &params)) {
+            if !self.worked.refresh_beside(app, &params, {
+                let params = params.clone();
+                move |s| manufacture_preview(s, "cam.op.thread", &params)
+            }) {
                 return;
             }
             self.error = None;
@@ -459,7 +470,7 @@ impl ThreadForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
-                    form_tabs::strip(ui, &mut tab, &warnings, &facts);
+                    form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
                         said(ui, &note);

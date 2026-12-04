@@ -187,7 +187,7 @@ pub(super) fn warned(warnings: &[Warning], tab: Tab) -> bool {
 /// how many warnings there are (a click shows them, and a click on one opens its tab) and `facts`
 /// (each a name and its value: what the strategy worked out, the cutting time), then the warnings
 /// when they are shown. They are shown until hidden, and at first where there is one.
-pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], facts: &[(&str, &str)]) {
+pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], facts: &[(&str, &str)], working: Option<std::time::Duration>) {
     let t = Tokens::get();
     let key = egui::Id::unique("sc_manufacture_form_strip_hidden");
     let hidden = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
@@ -209,8 +209,15 @@ pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], fac
                 ui.data_mut(|d| d.insert_temp(key, !hidden));
             }
         }
+        // Work running beside the window (decision 0070 of the CAM work), once it has taken long enough to be seen: how
+        // long so far. The window is drawn again a tenth of a second on, to take its answer up when it comes.
+        let seconds = working.filter(|took| *took >= super::QUICK).map(|took| format!("{} s", took.as_secs()));
+        if working.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let working = seconds.as_deref().map(|seconds| (tr("manufacture.working"), seconds));
         // Each its name, then its value: two words a screen reader says apart.
-        for (name, value) in facts {
+        for (name, value) in working.iter().chain(facts) {
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.x = t.space_4;
                 ui.label(egui::RichText::new(*name).size(t.font_label).color(t.form_dim));
