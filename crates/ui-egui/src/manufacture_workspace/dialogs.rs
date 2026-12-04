@@ -2795,6 +2795,11 @@ impl DrillForm {
         if !self.typed_peck {
             self.peck = self.tools.get(self.tool).map_or(self.peck, |tool| tool.diameter);
         }
+        // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
+        // says it is working, and refuses nothing yet.
+        if self.found.working().is_some() && self.found.get().is_none() {
+            return;
+        }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm);

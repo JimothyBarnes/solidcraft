@@ -249,6 +249,11 @@ impl ThreadForm {
                 }
             }
         }
+        // Nothing is worked out of what is still being looked for the first time (decision 0070 of the CAM work): the form
+        // says it is working, and refuses nothing yet.
+        if self.found.working().is_some() && self.found.get().is_none() {
+            return;
+        }
         // Twice: a feed held for each tooth follows the speed the first gives.
         for _ in 0..2 {
             super::HeldFeed::follow(&mut self.feed_held, &mut self.feed, self.rpm * super::flutes(&self.tools, self.tool));
