@@ -711,9 +711,14 @@ pub(super) fn plain_names(said: &str) -> String {
     out
 }
 
-/// How long a form waits for work it started beside the window before it shows what it had, and that it is
-/// working: what is quick is shown at once, as when it was worked out on the window's thread.
-pub(super) const QUICK: std::time::Duration = std::time::Duration::from_millis(150);
+/// How long a form waits for work it started beside the window before it goes on showing what it had: what is quick is
+/// shown at once, as when it was worked out on the window's thread. Under the 100 ms the window may stop for at most
+/// while toolpaths are worked out (UX.md §6), with room for the frame itself.
+pub(super) const QUICK: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// How long work beside the window runs before the form says it is working, and for how long: what comes a few frames
+/// late is shown then, without a word flashing up first.
+pub(super) const SAY_WORKING: std::time::Duration = std::time::Duration::from_millis(400);
 
 #[cfg(test)]
 thread_local! {
@@ -3732,7 +3737,7 @@ impl PostForm {
                 // Being written beside the window (decision 0070 of the CAM work), once that has taken long enough to be seen.
                 if let Some(took) = self.worked.working() {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-                    if took >= QUICK {
+                    if took >= SAY_WORKING {
                         let said = format!("{}: {} s", tr("manufacture.working"), took.as_secs());
                         ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
                     }

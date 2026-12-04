@@ -240,7 +240,7 @@ impl SimForm {
                 }
                 ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_sim_setup", &mut self.setup, &setup_labels);
                 // Being made ready or cut beside the window, once that has taken long enough to be seen.
-                if let Some(took) = working.filter(|took| *took >= super::QUICK) {
+                if let Some(took) = working.filter(|took| *took >= super::SAY_WORKING) {
                     let said = format!("{}: {} s", tr("manufacture.working"), took.as_secs());
                     ui_kit::status_line(ui, &said, ui_kit::StatusTone::Dim);
                 }

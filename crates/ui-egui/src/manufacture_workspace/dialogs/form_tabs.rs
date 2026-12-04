@@ -211,7 +211,7 @@ pub(super) fn strip(ui: &mut egui::Ui, open: &mut Tab, warnings: &[Warning], fac
         }
         // Work running beside the window (decision 0070 of the CAM work), once it has taken long enough to be seen: how
         // long so far. The window is drawn again a tenth of a second on, to take its answer up when it comes.
-        let seconds = working.filter(|took| *took >= super::QUICK).map(|took| format!("{} s", took.as_secs()));
+        let seconds = working.filter(|took| *took >= super::SAY_WORKING).map(|took| format!("{} s", took.as_secs()));
         if working.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
