@@ -7444,3 +7444,40 @@ fn x_along_an_edge_keeps_its_way_and_is_never_along_z() {
     let over = model.flipped();
     assert_eq!(over.with_x([0.0, 1.0, 0.0]).map(|t| t.x), Some([0.0, 1.0, 0.0]));
 }
+
+/// Decision 0063: an operation that cuts down to several floors lists each under Bottom, from the top down. Worked out by
+/// hand for the plate with a pocket 6 deep and a round one 4 deep, both in one pocket operation: its floors are the
+/// part's top less 4 and less 6. One floor lists none (the lowest cut says it).
+#[test]
+fn the_heights_tab_lists_each_floor_where_there_are_several() {
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    let all: Vec<Value> = found["pockets"].as_array().unwrap().iter().map(|p| p["at"].clone()).collect();
+    assert_eq!(all.len(), 2, "{found}");
+    h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": all}})).unwrap();
+    h.app.manufacture_workspace.dialog = Some(Dialog::Pocket(PocketForm::edit(&h.app, "op-1").unwrap()));
+    h.frames(3);
+    form_tab(&mut h, "heights");
+    h.frames(3);
+    let seen = pocket_form(&mut h).worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).unwrap();
+    let top = seen.part.0;
+    assert_eq!(seen.floors, vec![top - 4.0, top - 6.0]);
+    let decimals = h.app.preferences.length_decimals;
+    let length = |z: f64| solidcraft_engine::doc::display_units::format_length(z, "mm", decimals);
+    let listed = format!("{}, {}", length(top - 4.0), length(top - 6.0));
+    assert!(h.widget(&listed).is_some(), "{listed}");
+    press(&mut h, "Cancel");
+    // One pocket: one floor, none listed.
+    h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [all[0].clone()]}})).unwrap();
+    h.app.manufacture_workspace.dialog = Some(Dialog::Pocket(PocketForm::edit(&h.app, "op-2").unwrap()));
+    h.frames(3);
+    form_tab(&mut h, "heights");
+    h.frames(3);
+    let seen = pocket_form(&mut h).worked.get().map(|(_, preview)| super::heights::Seen::of(preview)).unwrap();
+    assert!(seen.floors.is_empty(), "{:?}", seen.floors);
+    assert!(h.widget(tr("manufacture.height_floors").trim()).is_none());
+    press(&mut h, "Cancel");
+}

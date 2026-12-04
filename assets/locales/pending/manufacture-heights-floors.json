@@ -1,0 +1,20 @@
+{
+    "en": {
+        "manufacture.height_floors": "Floors at Z"
+    },
+    "ar": {
+        "manufacture.height_floors": "الأرضيات عند Z"
+    },
+    "he": {
+        "manufacture.height_floors": "רצפות ב-Z"
+    },
+    "ja": {
+        "manufacture.height_floors": "底面のZ"
+    },
+    "vi": {
+        "manufacture.height_floors": "Các đáy ở Z"
+    },
+    "zh": {
+        "manufacture.height_floors": "各底面的 Z"
+    }
+}

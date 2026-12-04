@@ -211,6 +211,10 @@ impl HeightsForm {
                     field
                 })
             });
+            if let Some(seen) = seen.filter(|seen| HEIGHTS.get(k).is_some_and(|h| h.0 == "bottom") && !seen.floors.is_empty()) {
+                let floors = seen.floors.iter().map(|z| format_length(*z, units, decimals)).collect::<Vec<_>>().join(", ");
+                ui_kit::value_row(ui, &format!("  {}", tr("manufacture.height_floors")), &floors);
+            }
             if word(froms(k), row.from) != "point" {
                 continue;
             }
@@ -232,10 +236,13 @@ impl HeightsForm {
     }
 }
 
+/// Floors closer than this are one floor, mm.
+const SAME_FLOOR: f64 = 1e-6;
+
 /// What an operation's preview shows of its heights (decision 0063 of the CAM work), Z in the setup's
 /// WCS: its clearance and retract, the highest and the lowest it cuts at, and the stock's and the
 /// part's top and bottom.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Seen {
     pub clearance: f64,
     pub retract: f64,
@@ -243,6 +250,9 @@ pub(crate) struct Seen {
     /// lowest of its cuts and plunges; `None` where it has none.
     pub highest_cut: Option<f64>,
     pub lowest_cut: Option<f64>,
+    /// The floors it cuts down to, from the top down, where there are two or more: each pocket's lowest level (a pocket
+    /// reports its levels pocket by pocket). Empty where there is one.
+    pub floors: Vec<f64>,
     pub stock: (f64, f64),
     pub part: (f64, f64),
 }
@@ -254,12 +264,24 @@ impl Seen {
         };
         let highest_cut = zs(|d| matches!(d, Drawn::Cut)).into_iter().reduce(f64::max);
         let lowest_cut = zs(|d| !matches!(d, Drawn::Rapid)).into_iter().reduce(f64::min);
+        let mut floors: Vec<f64> = preview.numbers["levels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|levels| levels.as_array()?.iter().filter_map(serde_json::Value::as_f64).filter(|z| z.is_finite()).reduce(f64::min))
+            .collect();
+        floors.sort_by(|a, b| b.total_cmp(a));
+        floors.dedup_by(|a, b| (*a - *b).abs() <= SAME_FLOOR);
+        if floors.len() < 2 {
+            floors.clear();
+        }
         let p = &preview.placement;
         Seen {
             clearance: preview.travel[0],
             retract: preview.travel[1],
             highest_cut,
             lowest_cut,
+            floors,
             stock: (p.stock.max.z, p.stock.min.z),
             part: (p.model.max.z, p.model.min.z),
         }
