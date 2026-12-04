@@ -136,6 +136,8 @@ pub struct State {
     pub(crate) made_tool: Option<u32>,
     /// A post folder other than SolidCraft's own, for Post Process to list and add to (a test's).
     pub(crate) post_folder: Option<String>,
+    /// A defaults file other than SolidCraft's own (a test's): the operation forms' defaults (decision 0071 of the CAM work).
+    pub(crate) defaults_file: Option<String>,
 }
 
 pub fn active(app: &SolveApp) -> bool {

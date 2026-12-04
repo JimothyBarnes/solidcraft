@@ -70,6 +70,8 @@ pub(crate) struct ThreadForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: super::heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl ThreadForm {
@@ -88,7 +90,7 @@ impl ThreadForm {
         let (setups, setup) = setups(app);
         let tools = manufacture_tools(&app.session.doc, "thread");
         let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
-        ThreadForm {
+        let mut form = ThreadForm {
             setups,
             tools,
             setup,
@@ -115,7 +117,28 @@ impl ThreadForm {
             editing: None,
             heights: super::heights::HeightsForm::new([true; 4]),
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "thread");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.passes = base["passes"].as_u64().and_then(|passes| u32::try_from(passes).ok()).unwrap_or(PASSES);
+        self.hand = HANDS.iter().position(|hand| Some(hand.0) == base["hand"].as_str()).unwrap_or(0);
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the thread mill operation `id`, in the setup it is in; why not,
@@ -133,12 +156,11 @@ impl ThreadForm {
         (form.pitch, form.typed_pitch) = number("pitch").map_or((0.0, false), |v| (v, true));
         (form.diameter, form.typed_diameter) = (number("diameter").unwrap_or(0.0), true);
         (form.depth, form.typed_depth) = (number("depth").unwrap_or(0.0), true);
-        form.passes = base["passes"].as_u64().and_then(|passes| u32::try_from(passes).ok()).unwrap_or(PASSES);
-        form.hand = HANDS.iter().position(|hand| Some(hand.0) == base["hand"].as_str()).unwrap_or(0);
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
 
@@ -289,7 +311,11 @@ impl ThreadForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "thread": params["thread"].take()})),
+            Some(edited) => super::run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "thread": params["thread"].take()}),
+            ),
             None => app.run("cam.op.thread", params),
         };
         match made {
@@ -370,12 +396,12 @@ impl ThreadForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_thread");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_thread"), "cam_thread", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_thread_missing"));
@@ -470,6 +496,7 @@ impl ThreadForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -489,8 +516,17 @@ impl ThreadForm {
             super::new_tool_for(app, super::Dialog::Thread(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "thread", tr("cmd.cam_op_thread"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "thread", "thread", tr("cmd.cam_op_thread"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

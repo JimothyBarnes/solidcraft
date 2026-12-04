@@ -146,6 +146,8 @@ pub(crate) struct ChamferForm {
     pub error: Option<String>,
     /// Its heights (decision 0037 of the CAM work).
     pub heights: super::heights::HeightsForm,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl ChamferForm {
@@ -167,7 +169,7 @@ impl ChamferForm {
         let (tip_below, typed_tip_below) = super::starting(&units, TIP_BELOW, 1.016);
         let tools = manufacture_tools(&app.session.doc, "chamfer");
         let tool = super::starters(&tools).next().map_or(0, |(at, _)| at);
-        ChamferForm {
+        let mut form = ChamferForm {
             setups,
             tools,
             setup,
@@ -200,7 +202,29 @@ impl ChamferForm {
             editing: None,
             heights: super::heights::HeightsForm::new([true, true, true, false]),
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "chamfer");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true, true, true, false]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
+        (self.width, self.typed_width) = number("width").map_or((WIDTH, false), |v| (v, true));
+        (self.tip_below, self.typed_tip_below) = number("tip_below").map_or((TIP_BELOW, false), |v| (v, true));
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the chamfer `id`, in the setup it is in; why not, when the design
@@ -210,7 +234,6 @@ impl ChamferForm {
         if kind != "chamfer" {
             return Err(format!("operation {id} is not a chamfer"));
         }
-        let number = |key: &str| base[key].as_f64();
         let mut form = ChamferForm::new(app);
         form.setups = vec![setup];
         form.setup = 0;
@@ -228,13 +251,11 @@ impl ChamferForm {
             (form.geometry, form.left_geometry) = (EDGES_PICKED, EDGES_PICKED);
         }
         form.left_at = form.edges;
-        form.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
-        (form.width, form.typed_width) = number("width").map_or((WIDTH, false), |v| (v, true));
-        (form.tip_below, form.typed_tip_below) = number("tip_below").map_or((TIP_BELOW, false), |v| (v, true));
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true, true, true, false]);
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
 
@@ -470,7 +491,11 @@ impl ChamferForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "chamfer": params["chamfer"].take()})),
+            Some(edited) => super::run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "chamfer": params["chamfer"].take()}),
+            ),
             None => app.run("cam.op.chamfer", params),
         };
         match made {
@@ -593,12 +618,12 @@ impl ChamferForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_chamfer");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_chamfer"), "cam_chamfer", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_chamfer_missing"));
@@ -700,6 +725,7 @@ impl ChamferForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.rims.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -718,8 +744,17 @@ impl ChamferForm {
             super::new_tool_for(app, super::Dialog::Chamfer(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "chamfer", tr("cmd.cam_op_chamfer"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "chamfer", "chamfer", tr("cmd.cam_op_chamfer"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

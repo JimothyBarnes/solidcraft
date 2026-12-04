@@ -174,6 +174,8 @@ pub(crate) struct ContourForm {
     pub kept_along: bool,
     /// Why the last click on the model named no chain, if it did not.
     chain_trouble: Option<String>,
+    /// Whether it started from the defaults kept for its kind's forms (decision 0071 of the CAM work).
+    pub(super) started: super::defaults::Started,
 }
 
 impl ContourForm {
@@ -198,7 +200,7 @@ impl ContourForm {
         let units = crate::manufacture_workspace::units(app);
         let (tab_width, typed_tab_width) = super::starting(&units, TAB_WIDTH, 6.35);
         let (tab_height, typed_tab_height) = super::starting(&units, TAB_HEIGHT, 2.032);
-        ContourForm {
+        let mut form = ContourForm {
             setups,
             tools,
             setup,
@@ -242,7 +244,37 @@ impl ContourForm {
             kept_along: false,
             chain_trouble: None,
             error: None,
+            started: super::defaults::Started::Plain,
+        };
+        // A new form starts from the defaults kept for its kind's forms, where there are some.
+        let (started, kept) = super::defaults::start(app, "contour");
+        if let Some(kept) = kept {
+            form.fill(&kept.values);
+            if let Some(heights) = &kept.heights {
+                form.heights = super::heights::HeightsForm::from_value(heights, [true; 4]);
+            }
         }
+        form.started = started;
+        form
+    }
+
+    /// Its own settings from `base`, an operation's parameters or the defaults of its kind's forms: what is there was typed
+    /// or chosen, and what is not follows the tool.
+    fn fill(&mut self, base: &Value) {
+        let number = |key: &str| base[key].as_f64();
+        self.side = SIDES.iter().position(|side| Some(side.0) == base["side"].as_str()).unwrap_or(0);
+        self.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
+        (self.stepdown, self.typed_stepdown) = number("stepdown").map_or((self.stepdown, false), |v| (v, true));
+        self.leave = number("leave").unwrap_or(0.0);
+        self.passes = base["passes"].as_u64().map_or(1, |passes| u32::try_from(passes).unwrap_or(MOST_PASSES)).clamp(1, MOST_PASSES);
+        (self.stepover, self.typed_stepover) = number("stepover").map_or((self.stepover, false), |v| (v, true));
+        (self.lead, self.typed_lead) = number("lead").map_or((self.lead, false), |v| (v, true));
+        let tabs = &base["tabs"];
+        self.tabs = tabs["count"].as_u64().map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX));
+        (self.tab_width, self.typed_tab_width) = tabs["width"].as_f64().map_or((TAB_WIDTH, false), |v| (v, true));
+        (self.tab_height, self.typed_tab_height) = tabs["height"].as_f64().map_or((TAB_HEIGHT, false), |v| (v, true));
+        (self.rpm, self.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
+        (self.feed, self.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
     }
 
     /// The form for changing the contour `id`, in the setup it is in; why not, when the design
@@ -259,26 +291,16 @@ impl ContourForm {
         form.setup = 0;
         (form.tool, form.picked_tool) = (super::kept_tool(&tools, tool)?, true);
         form.tools = tools;
-        form.side = SIDES.iter().position(|side| Some(side.0) == base["side"].as_str()).unwrap_or(0);
-        form.direction = DIRECTIONS.iter().position(|d| Some(d.0) == base["direction"].as_str()).unwrap_or(0);
         (form.bottom, form.typed_bottom) = number("bottom").map_or((0.0, false), |v| (v, true));
-        (form.stepdown, form.typed_stepdown) = number("stepdown").map_or((form.stepdown, false), |v| (v, true));
-        form.leave = number("leave").unwrap_or(0.0);
-        form.passes = base["passes"].as_u64().map_or(1, |passes| u32::try_from(passes).unwrap_or(MOST_PASSES)).clamp(1, MOST_PASSES);
-        (form.stepover, form.typed_stepover) = number("stepover").map_or((form.stepover, false), |v| (v, true));
-        (form.lead, form.typed_lead) = number("lead").map_or((form.lead, false), |v| (v, true));
-        let tabs = &base["tabs"];
-        form.tabs = tabs["count"].as_u64().map_or(0, |count| u32::try_from(count).unwrap_or(u32::MAX));
-        (form.tab_width, form.typed_tab_width) = tabs["width"].as_f64().map_or((TAB_WIDTH, false), |v| (v, true));
-        (form.tab_height, form.typed_tab_height) = tabs["height"].as_f64().map_or((TAB_HEIGHT, false), |v| (v, true));
-        (form.rpm, form.typed_rpm) = number("rpm").map_or((0.0, false), |v| (v, true));
-        (form.feed, form.typed_feed) = number("feed").map_or((0.0, false), |v| (v, true));
+        // An operation being changed starts from itself, never from the defaults.
+        form.fill(&base);
+        form.started = super::defaults::Started::Plain;
         form.heights = super::heights::HeightsForm::kept(app, id, [true; 4]);
         // Its chains stay the ones it has: shown by how many points name them.
         if base["edges"].as_array().is_some_and(|edges| !edges.is_empty()) {
             form.geometry = EDGES_PICKED;
         }
-        form.editing = Some(Edited { id: json!(id), title: name, base });
+        form.editing = Some(Edited { id: json!(id), title: name, base, ..super::Edited::default() });
         Ok(form)
     }
 
@@ -586,7 +608,11 @@ impl ContourForm {
         }
         let mut params = self.params();
         let made = match &self.editing {
-            Some(edited) => app.run("cam.op.edit", json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "contour": params["contour"].take()})),
+            Some(edited) => super::run_edit(
+                app,
+                edited,
+                json!({"id": edited.id, "tool": params["tool"], "heights": params.get("heights").cloned().unwrap_or_else(|| json!({})), "contour": params["contour"].take()}),
+            ),
             None => app.run("cam.op.contour", params),
         };
         match made {
@@ -694,12 +720,12 @@ impl ContourForm {
         }
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_op_contour");
-        let mut new_tool = false;
+        let (mut new_tool, mut forget) = (false, false);
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_contour"), "cam_contour", &title)
             .placed(pivot, at)
             .cards(FORM_CARDS)
             .fields()
-            .actions(ok, tr("ui.cancel"), None)
+            .actions(ok, tr("ui.cancel"), Some(tr("manufacture.save_defaults")))
             .show(ctx, ready, |ui| {
                 if let Some(missing) = missing {
                     ui_kit::text(ui, missing, ui_kit::Text::Note("manufacture_contour_missing"));
@@ -875,6 +901,7 @@ impl ContourForm {
                             .into_iter()
                             .filter_map(|(name, value)| value.map(|value| (name, value)))
                             .collect();
+                    forget = super::defaults::line(ui, &self.started);
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working().or(self.found.working()));
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);
@@ -892,8 +919,17 @@ impl ContourForm {
             super::new_tool_for(app, super::Dialog::Contour(self), kind);
             return None;
         }
+        if forget {
+            super::defaults::forget(app, "contour", tr("cmd.cam_op_contour"));
+            self.started = super::defaults::Started::Plain;
+        }
         match action {
             ui_kit::Action::Ok => self.accept(app),
+            // Kept as the defaults of its kind's forms; the form stays open.
+            ui_kit::Action::Apply => {
+                super::defaults::save(app, "contour", "contour", tr("cmd.cam_op_contour"), &self.params());
+                Some(self)
+            }
             ui_kit::Action::None if !closed => Some(self),
             _ => None,
         }

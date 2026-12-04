@@ -7200,3 +7200,157 @@ fn the_viewports_toolpaths_are_worked_out_beside_the_window() {
     WAIT_IN_TESTS.with(|wait| wait.set(None));
     assert_eq!(scene::counts(&h.app).2, both, "after {frames} frames");
 }
+
+#[test]
+fn a_pocket_form_saved_as_the_defaults_is_where_a_new_one_starts() {
+    // Decision 0071 of the CAM work. Kept: what was typed and chosen. Not kept: the pockets picked, the tool, its speed and
+    // feed. A new form starts from them; an operation edited starts from itself; forgotten, a form starts as before.
+    use super::defaults::Started;
+    let mut h = harness();
+    let dir = std::env::temp_dir().join(format!("solidcraft-ui-defaults-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("cam").join("defaults.json");
+    h.app.manufacture_workspace.defaults_file = Some(file.to_string_lossy().to_string());
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.pocket");
+    let form = pocket_form(&mut h);
+    assert_eq!(form.started, Started::Plain);
+    assert!(form.params()["pocket"].get("stepdown").is_none(), "nothing typed: the stepdown follows the tool");
+    // Typed: a stepdown of 3 mm, 0.5 mm left on the walls, the other direction, 5000 rev/min; saved.
+    (form.stepdown, form.typed_stepdown, form.leave, form.direction, form.rpm, form.typed_rpm) = (3.0, true, 0.5, 1, 5000.0, true);
+    let direction = form.params()["pocket"]["direction"].clone();
+    h.frames(2);
+    press(&mut h, "Save as defaults");
+    h.frames(2);
+    assert_eq!(open(&h), "pocket", "the form stays open");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let values = &kept["pocket"]["values"];
+    assert_eq!((values["stepdown"].as_f64(), values["leave"].as_f64(), &values["direction"]), (Some(3.0), Some(0.5), &direction));
+    for not_kept in ["pockets", "rpm", "feed", "tool", "setup"] {
+        assert!(values.get(not_kept).is_none() && kept["pocket"].get(not_kept).is_none(), "{not_kept}: {kept}");
+    }
+    press(&mut h, "Cancel");
+    // A new form starts from them, says so, and the speed follows the tool again.
+    ribbon(&mut h, "cam.op.pocket");
+    h.frames(3);
+    let form = pocket_form(&mut h);
+    assert_eq!(form.started, Started::FromDefaults);
+    assert_eq!((form.stepdown, form.typed_stepdown, form.leave, form.direction, form.typed_rpm), (3.0, true, 0.5, 1, false));
+    assert!(h.widget(&format!("{} · {}", tr("manufacture.defaults_used"), tr("manufacture.defaults_forget"))).is_some());
+    // Made with a stepdown of its own, 2 mm.
+    pocket_form(&mut h).stepdown = 2.0;
+    h.frames(2);
+    press(&mut h, "Create");
+    // Edited, an operation starts from itself, not from the defaults.
+    edit(&mut h.app, &Target::Operation("op-1".into()));
+    h.frames(3);
+    let form = pocket_form(&mut h);
+    assert_eq!((form.started.clone(), form.stepdown), (Started::Plain, 2.0));
+    press(&mut h, "Cancel");
+    // Forgotten: a new form starts as it did, and the file keeps no pocket defaults.
+    ribbon(&mut h, "cam.op.pocket");
+    h.step(&json!({"click": {"handle": "dialog:defaults_forget"}})).unwrap();
+    h.frames(2);
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(kept.get("pocket").is_none(), "{kept}");
+    press(&mut h, "Cancel");
+    ribbon(&mut h, "cam.op.pocket");
+    let form = pocket_form(&mut h);
+    assert_eq!((form.started.clone(), form.typed_stepdown), (Started::Plain, false));
+    press(&mut h, "Cancel");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn every_operation_form_saves_its_defaults_and_starts_from_them() {
+    // Decision 0071 of the CAM work: each form, saved as its kind's defaults, is kept under its kind, and a new form of the
+    // kind says it started from them. Saving is there once the form could make its operation: the plate has a slot, a
+    // hole of 16 (for drilling, boring and thread milling) and a sketch over it to engrave.
+    let mut h = slotted_plate();
+    let dir = std::env::temp_dir().join(format!("solidcraft-ui-every-default-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("defaults.json");
+    h.app.manufacture_workspace.defaults_file = Some(file.to_string_lossy().to_string());
+    h.app.run("solid.cylinder", json!({"diameter": 16, "height": 30, "base": [30, 50, -5], "operation": "cut", "targets": ["Plate"]})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "offset": 20})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[50, 50], [80, 50], [80, 70]]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    for (kind, diameter) in [("flat_end_mill", 10.0), ("face_mill", 50.0), ("drill", 6.0), ("chamfer_mill", 10.0), ("thread_mill", 4.0)] {
+        add_tool(&mut h, kind, diameter);
+    }
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let said = format!("{} · {}", tr("manufacture.defaults_used"), tr("manufacture.defaults_forget"));
+    let mut wrong: Vec<String> = Vec::new();
+    // Each by its button, or its panel's menu where it has no button of its own.
+    let open = |h: &mut Harness, command: &str| match command {
+        "cam.op.slot" | "cam.op.engrave" => panel_menu(h, "MILLING", command),
+        "cam.op.thread" => panel_menu(h, "DRILLING", command),
+        _ => ribbon(h, command),
+    };
+    for (command, kind) in [
+        ("cam.op.face", "face"),
+        ("cam.op.contour", "contour"),
+        ("cam.op.slot", "slot"),
+        ("cam.op.chamfer", "chamfer"),
+        ("cam.op.engrave", "engrave"),
+        ("cam.op.drill", "drill"),
+        ("cam.op.bore", "bore"),
+        ("cam.op.thread", "thread"),
+    ] {
+        open(&mut h, command);
+        h.frames(3);
+        let plain = h.widget(&said).is_none();
+        press(&mut h, "Save as defaults");
+        h.frames(2);
+        let kept: Value = std::fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        press(&mut h, "Cancel");
+        open(&mut h, command);
+        h.frames(3);
+        let from = h.widget(&said).is_some();
+        press(&mut h, "Cancel");
+        if !(plain && kept[kind]["values"].is_object() && from) {
+            wrong.push(format!("{kind}: plain {plain}, kept {}, from them {from}", kept[kind]));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn operations_selected_together_are_changed_together() {
+    // Decision 0071 of the CAM work. Three pockets, each with a stepdown of 1 mm; the first two selected in the browser.
+    // The first's form, opened, says it changes the other too; a stepdown of 2.5 given there goes to both, each keeping its
+    // own pocket; the third is as it was.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    let at: Vec<Value> = found["pockets"].as_array().unwrap().iter().map(|pocket| pocket["at"].clone()).collect();
+    assert!(at.len() >= 2, "{found}");
+    for pocket in [&at[0], &at[1], &at[0]] {
+        h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [pocket], "stepdown": 1}})).unwrap();
+    }
+    h.frames(3);
+    h.step(&json!({"click": {"browser": "Pocket 1 (T1)"}})).unwrap();
+    h.step(&json!({"click": {"browser": "Pocket 2 (T1)"}, "ctrl": true})).unwrap();
+    h.frames(2);
+    edit(&mut h.app, &Target::Operation("op-1".into()));
+    h.frames(3);
+    let more = solidcraft_ui_text::format("manufacture.edit_also", &[("count", "1")]);
+    assert!(h.widget(&format!("Pocket 1 {more}")).is_some(), "the title says it changes one more");
+    let form = pocket_form(&mut h);
+    (form.stepdown, form.typed_stepdown) = (2.5, true);
+    h.frames(2);
+    press(&mut h, tr_label("OK"));
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    let of = |k: usize| (ops[k]["operation"]["pocket"]["stepdown"].as_f64(), ops[k]["operation"]["pocket"]["pockets"].clone());
+    assert_eq!(of(0), (Some(2.5), json!([at[0]])));
+    assert_eq!(of(1), (Some(2.5), json!([at[1]])), "its own pocket kept");
+    assert_eq!(of(2), (Some(1.0), json!([at[0]])), "not selected: as it was");
+}
