@@ -368,7 +368,13 @@ fn an_operations_first_move_is_found_once_the_needless_changes_are_gone() {
 #[test]
 fn each_move_ends_where_its_length_brings_it() {
     let mut path = square();
-    path.moves.push(Move::Arc { to: p(10.0, 10.0, 5.0), center: p(0.0, 10.0, 5.0), plane: Plane::Xy, direction: ArcDirection::CounterClockwise, feed: 100.0 });
+    path.moves.push(Move::Arc {
+        to: p(10.0, 10.0, 5.0),
+        center: p(0.0, 10.0, 5.0),
+        plane: Plane::Xy,
+        direction: ArcDirection::CounterClockwise,
+        feed: 100.0,
+    });
     let ends = path.ends().unwrap();
     let quarter = 52.0 + 5.0 * PI;
     let expected = [0.0, 0.0, 6.0, 16.0, 26.0, 36.0, 46.0, 52.0, 52.0, quarter];
