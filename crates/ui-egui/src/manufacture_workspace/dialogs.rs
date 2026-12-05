@@ -998,7 +998,8 @@ impl<T> Worked<T> {
 }
 
 /// Operations selected in the browser, for Simulate and Post to take (decision 0074 of the CAM work): their setup, their ids
-/// in its order, how many it has that are not suppressed, and whether the form takes them (0) or every operation (1).
+/// in its order, how many it has that are not suppressed, and whether the form takes them (0) or every operation (1). Opened
+/// from the ribbon, a form takes every operation, as before, and offers them; from an operation's menu, it takes them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Chosen {
     pub setup: String,
@@ -1014,7 +1015,7 @@ impl Chosen {
         data.setups.iter().find_map(|setup| {
             let ids: Vec<String> = setup.operations.iter().filter(|op| super::operation_selected(app, &op.id)).map(|op| op.id.clone()).collect();
             let all = setup.operations.iter().filter(|op| !op.suppressed).count();
-            (!ids.is_empty()).then(|| Chosen { setup: setup.id.clone(), ids, all, take: 0 })
+            (!ids.is_empty()).then(|| Chosen { setup: setup.id.clone(), ids, all, take: 1 })
         })
     }
 
@@ -1038,9 +1039,21 @@ impl Chosen {
     /// What to say of a selection taken that is not all the setup's operations.
     fn note(&self, setup: &str) -> Option<String> {
         let taken = self.only(setup)?.len();
-        (taken < self.all).then(|| {
-            solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", &taken.to_string()), ("all", &self.all.to_string())])
-        })
+        (taken < self.all)
+            .then(|| solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", &taken.to_string()), ("all", &self.all.to_string())]))
+    }
+}
+
+/// Simulate or Post, open, takes the operations selected in the browser (opened from an operation's menu, decision 0074
+/// of the CAM work).
+pub(super) fn take_selected(app: &mut SolveApp) {
+    let chosen = match app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::Simulate(form)) => form.chosen.as_mut(),
+        Some(Dialog::Post(form)) => form.chosen.as_mut(),
+        _ => None,
+    };
+    if let Some(chosen) = chosen {
+        chosen.take = 0;
     }
 }
 

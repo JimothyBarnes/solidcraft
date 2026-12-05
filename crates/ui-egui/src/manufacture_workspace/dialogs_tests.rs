@@ -7570,9 +7570,10 @@ fn the_empty_browser_has_the_button_that_makes_a_setup() {
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     h.frames(3);
     assert!(h.widget(tr("manufacture.browser_empty")).is_some());
-    // The browser's own, under its words (the ribbon has one of the same name).
-    assert_eq!(h.widgets(tr("cmd.cam_setup_create")).len(), 2);
-    let button = h.widget_near(tr("cmd.cam_setup_create"), tr("manufacture.browser_empty")).unwrap();
+    // The browser's own, under its words: the lower of the two (the ribbon over the browser has one of the same name).
+    let both = h.widgets(tr("cmd.cam_setup_create"));
+    assert_eq!(both.len(), 2);
+    let button = both.into_iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
     let ribbon = solidcraft_ui_registry::handle_at("toolbar:cam.setup.create").unwrap();
     assert!((f64::from(ribbon.x) - button[0]).abs() + (f64::from(ribbon.y) - button[1]).abs() > 10.0, "{button:?} is the ribbon's");
     h.step(&json!({"click": button})).unwrap();
@@ -7586,9 +7587,10 @@ fn the_empty_browser_has_the_button_that_makes_a_setup() {
 
 #[test]
 fn simulate_and_post_take_the_operations_selected_in_the_browser() {
-    // Decision 0074 of the CAM work. A face and a pocket in one setup. With the pocket selected, Simulate opens on it alone,
-    // from the raw stock, and says so; "Every operation" cuts both. Post from the face's menu (it not selected) posts the
-    // face alone, with the engine's warning that the program has 1 of the setup's 2 operations.
+    // Decision 0074 of the CAM work. A face and a pocket in one setup, the pocket selected. From the ribbon, Simulate cuts
+    // every operation, as before, and offers the one selected; from the pocket's menu, it cuts the pocket alone, from the raw
+    // stock, and says so. Post from the face's menu (it not selected) posts the face alone, with the engine's warning that
+    // the program has 1 of the setup's 2 operations.
     let mut h = harness();
     pocketed_plate(&mut h);
     add_tool(&mut h, "flat_end_mill", 10.0);
@@ -7599,21 +7601,21 @@ fn simulate_and_post_take_the_operations_selected_in_the_browser() {
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     crate::manufacture_workspace::select_operations(&mut h.app, ["op-2".to_string()]);
     h.frames(3);
-    ribbon(&mut h, "cam.simulate");
-    h.frames(3);
     let cut = |h: &mut Harness| -> Vec<String> {
         simulate_form(h).worked.get().map(|(_, done)| done.0.operations.iter().map(|op| op.id.clone()).collect()).unwrap_or_default()
     };
-    assert_eq!(simulate_form(&mut h).chosen.as_ref().map(|c| (c.ids.clone(), c.take)), Some((vec!["op-2".to_string()], 0)));
-    assert_eq!(cut(&mut h), ["op-2"]);
     let note = solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", "1"), ("all", "2")]);
-    assert!(h.widget(&note).is_some() && h.widget(tr("manufacture.selection_operations")).is_some(), "{note}");
-    if let Some(chosen) = simulate_form(&mut h).chosen.as_mut() {
-        chosen.take = 1;
-    }
-    h.frames(4);
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    assert_eq!(simulate_form(&mut h).chosen.as_ref().map(|c| (c.ids.clone(), c.take)), Some((vec!["op-2".to_string()], 1)));
     assert_eq!(cut(&mut h), ["op-1", "op-2"]);
-    assert!(h.widget(&note).is_none());
+    assert!(h.widget(tr("manufacture.selection_operations")).is_some() && h.widget(&note).is_none());
+    press(&mut h, "Close");
+    h.frames(2);
+    row_menu(&mut h, "Pocket 2 (T1)", "cam.simulate");
+    h.frames(4);
+    assert_eq!(cut(&mut h), ["op-2"]);
+    assert!(h.widget(&note).is_some(), "{note}");
     press(&mut h, "Close");
     // From the face's menu: the face alone (it is selected for it), and the program says it has 1 of the 2.
     h.frames(2);

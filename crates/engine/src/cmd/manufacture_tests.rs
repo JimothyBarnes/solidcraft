@@ -6501,7 +6501,8 @@ fn a_selection_of_operations_is_simulated_from_the_raw_stock_and_posted_with_a_w
     run(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 2}));
     let pocket = run(&mut s, "cam.setup.pockets", json!({"id": "setup-1"}))["pockets"][0]["at"].clone();
     run(&mut s, "cam.op.pocket", json!({"setup": "setup-1", "tool": 2, "pocket": {"pockets": [pocket]}}));
-    let removed = |sim: &Value, id: &str| sim["operations"].as_array().unwrap().iter().find(|op| op["id"] == id).and_then(|op| op["removed"].as_f64());
+    let removed =
+        |sim: &Value, id: &str| sim["operations"].as_array().unwrap().iter().find(|op| op["id"] == id).and_then(|op| op["removed"].as_f64());
     let whole = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
     let alone = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5, "operations": ["op-2"]}));
     assert_eq!(alone["operations"].as_array().map(Vec::len), Some(1), "{alone}");
@@ -6516,7 +6517,8 @@ fn a_selection_of_operations_is_simulated_from_the_raw_stock_and_posted_with_a_w
         run(s, "cam.post", p)
     };
     let (all, some) = (posted(&mut s, json!({})), posted(&mut s, json!({"operations": ["op-2"]})));
-    let names = |p: &Value| ["Face 1", "Pocket 2"].map(|name| p["text"].as_str().unwrap().contains(name));
+    // (Its comments are in capitals.)
+    let names = |p: &Value| ["(FACE 1)", "(POCKET 2)"].map(|name| p["text"].as_str().unwrap().contains(name));
     assert_eq!((names(&all), names(&some)), ([true, true], [false, true]));
     assert!(some["warnings"].to_string().contains("this program has 1 of the setup's 2 operations"), "{}", some["warnings"]);
     assert!(!all["warnings"].to_string().contains("of the setup's"), "{}", all["warnings"]);

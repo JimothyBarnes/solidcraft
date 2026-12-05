@@ -297,6 +297,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                     super::select_operations(app, [id.to_string()]);
                 }
                 super::dialogs::start(app, &command);
+                super::dialogs::take_selected(app);
             }
             // A refusal (a tool an operation still uses) goes to the status line.
             Ask::Run(command, params) => {

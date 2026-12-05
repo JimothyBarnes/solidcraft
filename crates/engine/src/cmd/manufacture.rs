@@ -2681,8 +2681,12 @@ fn taken<'a>(setup: &'a Setup, only: Option<&[String]>) -> std::result::Result<(
         return Err(format!("setup '{}' has no operation '{missing}'", setup.id));
     }
     let named = |op: &Operation| only.is_none_or(|ids| ids.contains(&op.id));
-    let left_out =
-        setup.operations.iter().filter(|op| only.is_some() && op.suppressed && named(op)).map(|op| format!("{} is suppressed: left out", op.name)).collect();
+    let left_out = setup
+        .operations
+        .iter()
+        .filter(|op| only.is_some() && op.suppressed && named(op))
+        .map(|op| format!("{} is suppressed: left out", op.name))
+        .collect();
     Ok((setup.operations.iter().filter(|op| !op.suppressed && named(op)).collect(), left_out))
 }
 
