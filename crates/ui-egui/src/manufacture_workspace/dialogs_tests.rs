@@ -7501,3 +7501,61 @@ fn the_heights_tab_lists_each_floor_where_there_are_several() {
     assert!(h.widget(tr("manufacture.height_floors").trim()).is_none());
     press(&mut h, "Cancel");
 }
+
+/// The widths of the number boxes the last frame drew: their accessibility nodes (a number box is a spin button).
+fn number_box_widths(h: &Harness) -> Vec<f64> {
+    let Some(tree) = h.output.accesskit_update.as_ref() else { return Vec::new() };
+    tree.nodes.iter().filter(|(_, n)| n.role() == egui::accesskit::Role::SpinButton).filter_map(|(_, n)| n.bounds()).map(|b| b.width()).collect()
+}
+
+#[test]
+fn every_number_box_of_a_form_is_one_width() {
+    // The layout's follow-up (decision 0065 of the CAM work): a form's number boxes are one width, whatever they hold, on
+    // every tab, wide enough for "100.00 in/min". In inches the speed, the feed and the feed a tooth ("0.001969 in") are
+    // of different lengths, and so are the passes' lengths.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    ribbon(&mut h, "cam.op.pocket");
+    h.frames(3);
+    let mut widths = Vec::new();
+    for tab in ["tool", "passes", "heights"] {
+        form_tab(&mut h, tab);
+        h.frames(2);
+        let these = number_box_widths(&h);
+        assert!(these.len() >= 3, "{tab}: {these:?}");
+        widths.extend(these);
+    }
+    let least = f64::from(solidcraft_theme::Tokens::get().control_height * super::form_tabs::NUMBER_BOX);
+    let first = widths[0];
+    assert!(widths.iter().all(|w| (w - first).abs() <= 0.5) && first >= least - 0.5, "{widths:?}, at least {least}");
+    press(&mut h, "Cancel");
+}
+
+#[test]
+fn new_setup_and_post_have_their_rows_in_named_groups() {
+    // The layout's follow-up (decision 0065 of the CAM work): New Setup and Post Process in named groups, as an operation's
+    // form is: the machine and bodies, the stock, the work coordinates and the heights; the program, its options and the post files.
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    h.frames(2);
+    for group in ["machine_bodies", "stock", "work_coordinates", "heights"] {
+        let heading = tr(&format!("manufacture.group_{group}")).to_string();
+        assert!(h.widget(&heading).is_some(), "{heading}");
+    }
+    press(&mut h, "Create");
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    ribbon(&mut h, "cam.post");
+    h.frames(3);
+    for group in ["program", "options", "post_files"] {
+        let heading = tr(&format!("manufacture.group_{group}")).to_string();
+        assert!(h.widget(&heading).is_some(), "{heading}");
+    }
+    press(&mut h, "Cancel");
+}
