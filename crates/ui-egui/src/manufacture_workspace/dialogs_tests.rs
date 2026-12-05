@@ -7628,3 +7628,58 @@ fn simulate_and_post_take_the_operations_selected_in_the_browser() {
     assert!(warnings.contains("this program has 1 of the setup's 2 operations"), "{warnings}");
     press(&mut h, "Cancel");
 }
+
+#[test]
+fn simulate_steps_a_move_at_a_time_and_play_stops_where_something_is_found() {
+    // Decision 0075 of the CAM work. Three drills of a hole each into the block where it has no holes: each a cut into the
+    // part. Played from the start, it stops at the end of the first's move, that finding shown as a click on it shows it;
+    // played again, at the second's. With the stop off it plays to the end. A move back from the end and on again is the
+    // end; from the start, a move on and back again is the start.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let drill =
+        |holes: Value| json!({"holes": holes, "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    for x in [10, 20, 30] {
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill(json!([[x, 10]]))})).unwrap();
+    }
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    assert!(simulate_form(&mut h).stop_at_findings && h.widget(tr("manufacture.sim_stop_at_findings")).is_some());
+    let play_until_stopped = |h: &mut Harness| {
+        press(h, "Play");
+        let mut frames = 0;
+        while simulate_form(h).playing && frames < 2_000 {
+            h.frames(1);
+            frames += 1;
+        }
+        assert!(!simulate_form(h).playing, "still playing after {frames} frames");
+    };
+    for i in 0..2 {
+        play_until_stopped(&mut h);
+        let stopped = simulate_form(&mut h).along;
+        assert_eq!(simulate_form(&mut h).picked, Some(i), "stopped at {stopped:?}");
+        // Where a click on that finding shows it.
+        simulate_form(&mut h).go_to(i);
+        assert_eq!(simulate_form(&mut h).along, stopped, "finding {i}");
+    }
+    simulate_form(&mut h).stop_at_findings = false;
+    play_until_stopped(&mut h);
+    assert_eq!((simulate_form(&mut h).along, simulate_form(&mut h).picked), (None, None), "played to the end");
+    // A move back from the end, and on again.
+    press(&mut h, tr("manufacture.sim_back_a_move"));
+    let back = simulate_form(&mut h).along;
+    assert!(back.is_some_and(|along| along > 0.0 && along < simulate_form(&mut h).length()), "{back:?}");
+    press(&mut h, tr("manufacture.sim_on_a_move"));
+    assert_eq!(simulate_form(&mut h).along, None);
+    // From the start, a move on and back again.
+    simulate_form(&mut h).along = Some(0.0);
+    h.frames(2);
+    press(&mut h, tr("manufacture.sim_on_a_move"));
+    let on = simulate_form(&mut h).along;
+    assert!(on.is_some_and(|along| along > 0.0), "{on:?}");
+    press(&mut h, tr("manufacture.sim_back_a_move"));
+    assert_eq!(simulate_form(&mut h).along, Some(0.0));
+    press(&mut h, "Close");
+}

@@ -17,6 +17,9 @@ use super::{Chosen, SetupChoice, Worked, imperial, minutes_seconds, refusal, set
 use crate::SolveApp;
 use crate::ui_kit;
 
+/// Ends of moves closer than this, mm, are one place for stepping and stopping.
+const STEP_SLACK: f64 = 1e-6;
+
 /// How long playing a setup's toolpaths through takes, seconds, whatever their length.
 const PLAY_SECONDS: f64 = 20.0;
 /// The longest one frame plays for, seconds: after a frame that took longer the tool does not jump.
@@ -38,6 +41,8 @@ pub(crate) struct SimForm {
     pub along: Option<f64>,
     /// Whether it is playing: `along` goes on by itself, frame by frame, to the end.
     pub playing: bool,
+    /// Whether playing stops at the end of the first move where something is found (decision 0075 of the CAM work).
+    pub stop_at_findings: bool,
     /// The stock that far along, and where the tool is then.
     pub(super) worked: Worked<Box<(Simulated, Option<ToolAt>)>>,
     /// What to check about the bodies the setup machines, if anything.
@@ -75,6 +80,7 @@ impl SimForm {
             prepared: Worked::new(),
             along: None,
             playing: false,
+            stop_at_findings: true,
             worked: Worked::new(),
             bodies_note: Worked::new(),
             drawn_setup: None,
@@ -112,6 +118,32 @@ impl SimForm {
         let id = playback.operations.get(finding.operation)?.id.clone();
         (self.along, self.playing, self.picked, self.picked_engaged) = ((along < playback.length).then_some(along), false, Some(i), None);
         Some(id)
+    }
+
+    /// A move on or back (decision 0075 of the CAM work): the stock shown at the end of the next move of the program, or of
+    /// the one before, and not playing. Past the last, all the way.
+    pub(crate) fn step(&mut self, on: bool) {
+        let Some(playback) = self.prepared.get().map(|(_, playback)| playback.clone()) else { return };
+        let ends = playback.ends();
+        let here = self.along.unwrap_or(playback.length);
+        let to = if on {
+            ends.iter().copied().find(|end| *end > here + STEP_SLACK)
+        } else {
+            Some(ends.iter().copied().rev().find(|end| *end < here - STEP_SLACK).unwrap_or(0.0))
+        };
+        (self.along, self.playing, self.picked, self.picked_engaged) = (to.filter(|to| *to < playback.length), false, None, None);
+    }
+
+    /// The first of what was found whose move ends past `from` and at or before `to`, as far along as its move ends: where
+    /// playing stops (decision 0075 of the CAM work).
+    fn finding_between(&self, from: f64, to: f64) -> Option<(usize, f64)> {
+        let playback = self.prepared.get().map(|(_, playback)| playback)?;
+        self.findings
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| playback.along_to(f.operation, f.move_index).map(|along| (i, along)))
+            .filter(|(_, along)| *along > from + STEP_SLACK && *along <= to)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// The simulation as far as it is shown, none while it could not be run.
@@ -200,7 +232,14 @@ impl SimForm {
             return;
         }
         let frame = f64::from(ctx.input(|input| input.stable_dt)).clamp(0.0, LONGEST_FRAME);
-        let next = self.along.unwrap_or(length) + frame * length / PLAY_SECONDS;
+        let from = self.along.unwrap_or(length);
+        let next = from + frame * length / PLAY_SECONDS;
+        // Stopped where something is found, and it shown as a click on it shows it.
+        if let Some((i, at)) = self.finding_between(from, next).filter(|_| self.stop_at_findings) {
+            (self.along, self.playing, self.picked, self.picked_engaged) = ((at < length).then_some(at), false, Some(i), None);
+            ctx.request_repaint();
+            return;
+        }
         if next >= length {
             (self.along, self.playing) = (None, false);
         } else {
@@ -229,6 +268,7 @@ impl SimForm {
             None => tr("manufacture.sim_tool_done").to_string(),
         });
         let (mut shown_to, mut play, mut go, mut go_engaged) = (self.along.unwrap_or(length), None, None, None);
+        let mut step = None;
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         // The setup picked is the one the viewport draws.
         if self.drawn_setup != Some(self.setup)
@@ -290,6 +330,16 @@ impl SimForm {
                     if pressed {
                         play = Some(!self.playing);
                     }
+                    // A move back or on, and whether playing stops where something is found (decision 0075 of the CAM work).
+                    ui.horizontal_wrapped(|ui| {
+                        if ui_kit::text_button(ui, tr("manufacture.sim_back_a_move"), true).clicked() {
+                            step = Some(false);
+                        }
+                        if ui_kit::text_button(ui, tr("manufacture.sim_on_a_move"), true).clicked() {
+                            step = Some(true);
+                        }
+                        ui_kit::checkbox(ui, tr("manufacture.sim_stop_at_findings"), &mut self.stop_at_findings);
+                    });
                     if let Some(words) = &tool_words {
                         ui_kit::value_row(ui, tr("manufacture.sim_tool"), words);
                     }
@@ -409,6 +459,10 @@ impl SimForm {
         if let Some(on) = play {
             self.play(on);
             (self.picked, self.picked_engaged) = (None, None);
+            ctx.request_repaint();
+        }
+        if let Some(on) = step {
+            self.step(on);
             ctx.request_repaint();
         }
         // A finding clicked: shown, and its operation selected in the browser (its toolpath the bright one).

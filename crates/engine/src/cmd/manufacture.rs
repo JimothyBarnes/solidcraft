@@ -2578,6 +2578,20 @@ impl Playback {
         found.unwrap_or_else(|why| (vec![format!("The simulation could not be run: {}", said(why))], Vec::new()))
     }
 
+    /// Where each move of the setup's toolpaths ends along them, mm, as [`Playback::at`] takes it (decision 0075 of the CAM
+    /// work): a step at a time through the program. An operation left out has none.
+    pub fn ends(&self) -> Vec<f64> {
+        let mut before = 0.0;
+        let mut all = Vec::new();
+        for op in &self.operations {
+            if let Some(ends) = op.ready.as_ref().ok().and_then(|(toolpath, ..)| toolpath.ends().ok()) {
+                all.extend(ends.into_iter().map(|end| before + end));
+            }
+            before += op.length;
+        }
+        all
+    }
+
     /// How far along the setup's toolpaths the end of move `move_index` of operation `operation` is,
     /// mm, as [`Playback::at`] takes it: a finding's place in the program (decision 0068 of the CAM
     /// work). Its moves numbered as a simulation's findings number them (a hole is one move). `None`
