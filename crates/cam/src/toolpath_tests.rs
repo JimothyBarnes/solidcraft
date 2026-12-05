@@ -361,3 +361,23 @@ fn an_operations_first_move_is_found_once_the_needless_changes_are_gone() {
     assert_eq!(joined.without_needless_changes_marked(&[a.len(), 0]).1, [a.len() - 2, 0]);
     assert_eq!(Toolpath::default().without_needless_changes_marked(&[0, 5]).1, [0, 0]);
 }
+
+/// Decision 0075: where each move ends along the path, for stepping a move at a time. Worked out by hand for the square: a
+/// tool change and the spindle take no distance (0), the plunge 6, each side 10, the rapid up 6, the spindle's stop none;
+/// then a quarter turn of radius 10 about (0, 10) back to the square's top, 5π. The last end is the whole length.
+#[test]
+fn each_move_ends_where_its_length_brings_it() {
+    let mut path = square();
+    path.moves.push(Move::Arc {
+        to: p(10.0, 10.0, 5.0),
+        center: p(0.0, 10.0, 5.0),
+        plane: Plane::Xy,
+        direction: ArcDirection::CounterClockwise,
+        feed: 100.0,
+    });
+    let ends = path.ends().unwrap();
+    let quarter = 52.0 + 5.0 * PI;
+    let expected = [0.0, 0.0, 6.0, 16.0, 26.0, 36.0, 46.0, 52.0, 52.0, quarter];
+    assert!(ends.len() == expected.len() && ends.iter().zip(expected).all(|(a, b)| close(*a, b)), "{ends:?}");
+    assert!(close(path.length().unwrap(), quarter));
+}

@@ -50,8 +50,10 @@ fn menu(delete: &str, params: Value) -> Vec<Item> {
 }
 
 /// An operation's menu: Edit, a copy, out of the program and back in, earlier and later in its
-/// setup's order (`place` of `count`), and Delete.
-pub(super) fn operation_menu(id: &str, suppressed: bool, place: usize, count: usize, duplicate: &str) -> Vec<Item> {
+/// setup's order (`place` of `count`), simulated and posted (with the operations selected with it), and Delete. `words`:
+/// Duplicate's, Simulate's and Post Process's, in the app's language.
+pub(super) fn operation_menu(id: &str, suppressed: bool, place: usize, count: usize, words: &[String; 3]) -> Vec<Item> {
+    let [duplicate, simulate, post] = words;
     vec![
         Item::action(EDIT, "Edit", "edit"),
         Item::action("cam.op.duplicate", duplicate, "copy").with(json!({"id": id})),
@@ -59,6 +61,8 @@ pub(super) fn operation_menu(id: &str, suppressed: bool, place: usize, count: us
             .with(json!({"id": id, "suppressed": !suppressed})),
         Item::action(MOVE_UP, "Move up", "reorder").with(json!({"id": id, "to": place.saturating_sub(1)})).on(place > 0),
         Item::action(MOVE_DOWN, "Move down", "reorder").with(json!({"id": id, "to": place + 1})).on(place + 1 < count),
+        Item::action("cam.simulate", simulate, "cam_simulate").with(json!({"id": id})),
+        Item::action("cam.post", post, "cam_post").with(json!({"id": id})),
         Item::action("cam.op.delete", "Delete", "delete").with(json!({"id": id})),
     ]
 }
@@ -127,8 +131,12 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
         }
     };
     if data.setups.is_empty() {
-        // An empty browser says what to do first (UX.md section 4).
+        // An empty browser says what to do first, with the button that does it (UX.md section 4).
         crate::ui_kit::text(rows.ui(), app.tr("manufacture.browser_empty"), Text::Note("manufacture_setups"));
+        let label = app.tr("cmd.cam_setup_create").to_string();
+        if crate::ui_kit::icon_label_button(rows.ui(), &label, "cam_setup", true, false).clicked() {
+            super::dialogs::start(app, "cam.setup.create");
+        }
     }
     // The setup the viewport draws: the one whose radio is on, the first until one is picked.
     let active = data
@@ -149,7 +157,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
     let mut by_row: Vec<(u64, String)> = Vec::new();
     let mut eyes: Vec<(String, bool)> = Vec::new();
     let mut asks = Vec::new();
-    let duplicate = app.tr("manufacture.duplicate").to_string();
+    let words = ["manufacture.duplicate", "cmd.cam_simulate", "cmd.cam_post"].map(|key| app.tr(key).to_string());
     for setup in &data.setups {
         let key = format!("manufacture:browser:setup:{}", setup.id);
         let label = format!("{} (G{})", setup.name, 53 + u32::from(setup.work_offset));
@@ -188,7 +196,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                 let tool = data.tool(op.tool).ok();
                 let which = tool.filter(|tool| data.sharing(tool).next().is_some()).map(|tool| format!(" {}", tool.name)).unwrap_or_default();
                 let label = format!("{} (T{}{which})", op.name, tool.map_or(op.tool, |tool| tool.number));
-                let entries = || operation_menu(&op.id, op.suppressed, place, setup.operations.len(), &duplicate);
+                let entries = || operation_menu(&op.id, op.suppressed, place, setup.operations.len(), &words);
                 // An operation left out of the program is listed faintly.
                 let eye = drawn.contains(&op.id.as_str()).then(|| super::toolpath_visible(app, &op.id));
                 let (status, tip) = (mark.as_ref().map(|(status, _)| *status), mark.as_ref().map(|(_, tip)| tip));
@@ -279,6 +287,17 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
                     super::select_operations(app, held);
                 }
                 super::dialogs::edit(app, &target)
+            }
+            // Simulate and Post from an operation's menu: on the operations selected with it, or on it alone (decision
+            // 0074 of the CAM work).
+            Ask::Run(command, params) if matches!(command.as_str(), "cam.simulate" | "cam.post") => {
+                if let Some(id) = params["id"].as_str()
+                    && !super::operation_selected(app, id)
+                {
+                    super::select_operations(app, [id.to_string()]);
+                }
+                super::dialogs::start(app, &command);
+                super::dialogs::take_selected(app);
             }
             // A refusal (a tool an operation still uses) goes to the status line.
             Ask::Run(command, params) => {

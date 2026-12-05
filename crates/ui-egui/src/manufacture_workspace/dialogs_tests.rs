@@ -2505,7 +2505,8 @@ fn the_browser_copies_reorders_and_leaves_out_operations() {
     // Their entries are there, greyed: the first's way up and the last's way down. (A click on a greyed entry runs
     // nothing in the app; this harness's click on one reaches the entry below it, so they're read, not clicked.)
     let greyed = |place: usize| -> Vec<String> {
-        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, "Duplicate");
+        let words = ["Duplicate", "Simulate", "Post Process"].map(String::from);
+        let menu = crate::manufacture_workspace::browser::operation_menu("op-1", false, place, 2, &words);
         menu.iter().filter(|item| !item.enabled).map(|item| item.id.clone()).collect()
     };
     assert_eq!((greyed(0), greyed(1)), (vec!["manufacture.move_up".to_string()], vec!["manufacture.move_down".to_string()]));
@@ -7558,4 +7559,127 @@ fn new_setup_and_post_have_their_rows_in_named_groups() {
         assert!(h.widget(&heading).is_some(), "{heading}");
     }
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn the_empty_browser_has_the_button_that_makes_a_setup() {
+    // UX.md section 4: an empty browser says what to do first, with the button that does it. Pressed, it opens New Setup, as
+    // the ribbon's does; with a setup, it is gone.
+    let mut h = harness();
+    block(&mut h);
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(3);
+    assert!(h.widget(tr("manufacture.browser_empty")).is_some());
+    // The browser's own, under its words: the lower of the two (the ribbon over the browser has one of the same name).
+    let both = h.widgets(tr("cmd.cam_setup_create"));
+    assert_eq!(both.len(), 2);
+    let button = both.into_iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+    let ribbon = solidcraft_ui_registry::handle_at("toolbar:cam.setup.create").unwrap();
+    assert!((f64::from(ribbon.x) - button[0]).abs() + (f64::from(ribbon.y) - button[1]).abs() > 10.0, "{button:?} is the ribbon's");
+    h.step(&json!({"click": button})).unwrap();
+    h.frames(3);
+    assert_eq!(open(&h), "setup");
+    press(&mut h, "Create");
+    h.frames(3);
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert!(h.widget(tr("manufacture.browser_empty")).is_none());
+}
+
+#[test]
+fn simulate_and_post_take_the_operations_selected_in_the_browser() {
+    // Decision 0074 of the CAM work. A face and a pocket in one setup, the pocket selected. From the ribbon, Simulate cuts
+    // every operation, as before, and offers the one selected; from the pocket's menu, it cuts the pocket alone, from the raw
+    // stock, and says so. Post from the face's menu (it not selected) posts the face alone, with the engine's warning that
+    // the program has 1 of the setup's 2 operations.
+    let mut h = harness();
+    pocketed_plate(&mut h);
+    add_tool(&mut h, "flat_end_mill", 10.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
+    let found = h.app.run("cam.setup.pockets", json!({"id": "setup-1"})).unwrap();
+    h.app.run("cam.op.pocket", json!({"setup": "setup-1", "tool": 1, "pocket": {"pockets": [found["pockets"][0]["at"].clone()]}})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    crate::manufacture_workspace::select_operations(&mut h.app, ["op-2".to_string()]);
+    h.frames(3);
+    let cut = |h: &mut Harness| -> Vec<String> {
+        simulate_form(h).worked.get().map(|(_, done)| done.0.operations.iter().map(|op| op.id.clone()).collect()).unwrap_or_default()
+    };
+    let note = solidcraft_ui_text::format("manufacture.selection_from_raw", &[("count", "1"), ("all", "2")]);
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    assert_eq!(simulate_form(&mut h).chosen.as_ref().map(|c| (c.ids.clone(), c.take)), Some((vec!["op-2".to_string()], 1)));
+    assert_eq!(cut(&mut h), ["op-1", "op-2"]);
+    assert!(h.widget(tr("manufacture.selection_operations")).is_some() && h.widget(&note).is_none());
+    press(&mut h, "Close");
+    h.frames(2);
+    row_menu(&mut h, "Pocket 2 (T1)", "cam.simulate");
+    h.frames(4);
+    assert_eq!(cut(&mut h), ["op-2"]);
+    assert!(h.widget(&note).is_some(), "{note}");
+    press(&mut h, "Close");
+    // From the face's menu: the face alone (it is selected for it), and the program says it has 1 of the 2.
+    h.frames(2);
+    row_menu(&mut h, "Face 1 (T1)", "cam.post");
+    h.frames(4);
+    assert_eq!(open(&h), "post");
+    assert!(crate::manufacture_workspace::operation_selected(&h.app, "op-1") && !crate::manufacture_workspace::operation_selected(&h.app, "op-2"));
+    assert_eq!(post_form(&mut h).params()["operations"], json!(["op-1"]));
+    let warnings = post_form(&mut h).worked.get().map(|(_, program)| program.warnings.join(" ")).unwrap_or_default();
+    assert!(warnings.contains("this program has 1 of the setup's 2 operations"), "{warnings}");
+    press(&mut h, "Cancel");
+}
+
+#[test]
+fn simulate_steps_a_move_at_a_time_and_play_stops_where_something_is_found() {
+    // Decision 0075 of the CAM work. Three drills of a hole each into the block where it has no holes: each a cut into the
+    // part. Played from the start, it stops at the end of the first's move, that finding shown as a click on it shows it;
+    // played again, at the second's. With the stop off it plays to the end. A move back from the end and on again is the
+    // end; from the start, a move on and back again is the start.
+    let mut h = harness();
+    block(&mut h);
+    add_tool(&mut h, "drill", 6.0);
+    h.app.run("cam.setup.create", json!({"material": "aluminium"})).unwrap();
+    let drill =
+        |holes: Value| json!({"holes": holes, "depth": 5, "depth_to": "tip", "cycle": {"type": "drill", "dwell": 0}, "rpm": 1000, "feed": 100});
+    for x in [10, 20, 30] {
+        h.app.run("cam.op.drill", json!({"setup": "setup-1", "tool": 1, "drill": drill(json!([[x, 10]]))})).unwrap();
+    }
+    ribbon(&mut h, "cam.simulate");
+    h.frames(3);
+    assert!(simulate_form(&mut h).stop_at_findings && h.widget(tr("manufacture.sim_stop_at_findings")).is_some());
+    let play_until_stopped = |h: &mut Harness| {
+        press(h, "Play");
+        let mut frames = 0;
+        while simulate_form(h).playing && frames < 2_000 {
+            h.frames(1);
+            frames += 1;
+        }
+        assert!(!simulate_form(h).playing, "still playing after {frames} frames");
+    };
+    for i in 0..2 {
+        play_until_stopped(&mut h);
+        let stopped = simulate_form(&mut h).along;
+        assert_eq!(simulate_form(&mut h).picked, Some(i), "stopped at {stopped:?}");
+        // Where a click on that finding shows it.
+        simulate_form(&mut h).go_to(i);
+        assert_eq!(simulate_form(&mut h).along, stopped, "finding {i}");
+    }
+    simulate_form(&mut h).stop_at_findings = false;
+    play_until_stopped(&mut h);
+    assert_eq!((simulate_form(&mut h).along, simulate_form(&mut h).picked), (None, None), "played to the end");
+    // A move back from the end, and on again.
+    press(&mut h, tr("manufacture.sim_back_a_move"));
+    let back = simulate_form(&mut h).along;
+    assert!(back.is_some_and(|along| along > 0.0 && along < simulate_form(&mut h).length()), "{back:?}");
+    press(&mut h, tr("manufacture.sim_on_a_move"));
+    assert_eq!(simulate_form(&mut h).along, None);
+    // From the start, a move on and back again.
+    simulate_form(&mut h).along = Some(0.0);
+    h.frames(2);
+    press(&mut h, tr("manufacture.sim_on_a_move"));
+    let on = simulate_form(&mut h).along;
+    assert!(on.is_some_and(|along| along > 0.0), "{on:?}");
+    press(&mut h, tr("manufacture.sim_back_a_move"));
+    assert_eq!(simulate_form(&mut h).along, Some(0.0));
+    press(&mut h, "Close");
 }

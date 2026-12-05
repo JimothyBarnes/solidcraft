@@ -500,6 +500,19 @@ impl Toolpath {
         Ok(stats.feed_length + stats.rapid_length)
     }
 
+    /// Where each of its moves ends along it, mm, as [`Toolpath::length`] measures (decision 0075 of the CAM work): one
+    /// number a move, in order. A move that takes no distance (a tool change, a dwell) ends where the one before did; a
+    /// hole, where the moves it makes end.
+    pub fn ends(&self) -> Result<Vec<f64>> {
+        let (mut ends, mut done, mut at) = (Vec::with_capacity(self.moves.len()), 0.0, self.start);
+        for m in &self.moves {
+            done += Toolpath { start: at, moves: vec![*m] }.length()?;
+            ends.push(done);
+            at = m.end(at);
+        }
+        Ok(ends)
+    }
+
     /// The toolpath as far as `along` mm of the way along it (as [`Toolpath::length`] measures;
     /// below 0 is the start, past the end the whole of it): the moves made by then, the one the
     /// tool is in cut short where it is (a line at the point reached; an arc about the same

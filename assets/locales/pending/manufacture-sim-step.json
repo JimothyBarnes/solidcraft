@@ -1,0 +1,32 @@
+{
+    "en": {
+        "manufacture.sim_back_a_move": "Back a move",
+        "manufacture.sim_on_a_move": "On a move",
+        "manufacture.sim_stop_at_findings": "Stop where something is found"
+    },
+    "ar": {
+        "manufacture.sim_back_a_move": "رجوع حركة",
+        "manufacture.sim_on_a_move": "تقدّم حركة",
+        "manufacture.sim_stop_at_findings": "توقّف حيث يُعثر على شيء"
+    },
+    "he": {
+        "manufacture.sim_back_a_move": "תנועה אחורה",
+        "manufacture.sim_on_a_move": "תנועה קדימה",
+        "manufacture.sim_stop_at_findings": "עצור היכן שנמצא משהו"
+    },
+    "ja": {
+        "manufacture.sim_back_a_move": "1 動作戻る",
+        "manufacture.sim_on_a_move": "1 動作進む",
+        "manufacture.sim_stop_at_findings": "何か見つかった所で止める"
+    },
+    "vi": {
+        "manufacture.sim_back_a_move": "Lùi một chuyển động",
+        "manufacture.sim_on_a_move": "Tiến một chuyển động",
+        "manufacture.sim_stop_at_findings": "Dừng tại nơi phát hiện vấn đề"
+    },
+    "zh": {
+        "manufacture.sim_back_a_move": "后退一步",
+        "manufacture.sim_on_a_move": "前进一步",
+        "manufacture.sim_stop_at_findings": "在发现问题处停止"
+    }
+}
