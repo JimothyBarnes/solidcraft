@@ -43,6 +43,12 @@ pub struct ReadSettings {
     pub block_delete: bool,
     /// What G98 returns a drilling cycle to: the control's rule (decision 0008).
     pub g98: G98Rule,
+    /// Read as a lathe's control reads (decision 0078 of the CAM work, `research/gcode-lathe.md` §1-5, 12): X a diameter
+    /// (the toolpath's X is the radius), I a radius, arcs in G18 from the start; T turns the turret and takes its offset,
+    /// with no M6; G50 S the top speed, G96 S a constant surface speed and G97 S an rpm; G98 and G99 feed a minute and a
+    /// revolution; `G53 X…`, `G53 Z…` and `G28 U0 W0` go home. Its turning, facing and threading cycles (G70-G76, G90,
+    /// G92, G94, G32) and Y are refused by name.
+    pub lathe: bool,
 }
 
 /// What a program read back to.
@@ -67,7 +73,7 @@ pub struct ReadBack {
 
 /// Reads `program`. Errors name the 1-based line.
 pub fn read(program: &str, settings: &ReadSettings) -> Result<ReadBack> {
-    let mut m = Machine::new(settings.start, settings.g98);
+    let mut m = Machine::new(settings.start, settings.g98, settings.lathe);
     for (index, raw) in program.split('\n').enumerate() {
         let line = index + 1;
         if line > MAX_LINES {
@@ -159,7 +165,8 @@ fn parse_line(raw: &str) -> std::result::Result<Option<Block>, String> {
                             return Err(format!("column {col}: a program number must come first"));
                         }
                     }
-                    'A'..='D' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'X' | 'Y' | 'Z' => {
+                    // U and W are a lathe's (its incremental X and Z): read here, refused on a mill when the line runs.
+                    'A'..='D' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'W' | 'X' | 'Y' | 'Z' => {
                         block.words.push(Word { letter, value });
                     }
                     other => return Err(format!("column {col}: '{other}' does not start a word")),
@@ -224,6 +231,16 @@ fn g_group(code: i64) -> Option<u8> {
         40 | 100 | 280 | 300 | 530 | 920..=923 => 0,
         _ => return None,
     })
+}
+
+/// The group of a lathe's own G code (`research/gcode-lathe.md` §3, 7): G50 (the top speed) is of no group; G96 and G97
+/// are the spindle's mode; the cycles are known only to be refused by name.
+fn lathe_g_group(code: i64) -> Option<u8> {
+    match code {
+        500 | 320 | 700 | 710 | 720 | 730 | 740 | 750 | 760 => Some(0),
+        960 | 970 => Some(14),
+        _ => None,
+    }
 }
 
 /// The modal group of an M code.
@@ -311,15 +328,23 @@ struct Machine {
     retract_mode: Option<RetractMode>,
     cycle: Option<CycleState>,
     g98: G98Rule,
+    /// A lathe's control ([`ReadSettings::lathe`]): whether feeds are a revolution's (None until G98 or G99), whether S is a
+    /// surface speed (G96), the top speed (G50 S, rev/min; 0 until given), and whether X is unknown after going home.
+    lathe: bool,
+    per_rev: Option<bool>,
+    surface: bool,
+    top: f64,
+    x_unknown: bool,
 }
 
 impl Machine {
-    fn new(start: Vec3, g98: G98Rule) -> Self {
+    fn new(start: Vec3, g98: G98Rule, lathe: bool) -> Self {
         Self {
             toolpath: Toolpath { start, moves: Vec::new() },
             at: start,
             motion: Motion::Cancelled,
-            plane: Plane::Xy,
+            // A lathe's only arc plane without live tools (`research/gcode-lathe.md` §2).
+            plane: if lathe { Plane::Zx } else { Plane::Xy },
             units: LengthUnit::Millimetre,
             incremental: false,
             feed: 0.0,
@@ -334,6 +359,11 @@ impl Machine {
             retract_mode: None,
             cycle: None,
             g98,
+            lathe,
+            per_rev: None,
+            surface: false,
+            top: 0.0,
+            x_unknown: false,
         }
     }
 
@@ -351,8 +381,10 @@ impl Machine {
             match w.letter {
                 'G' => {
                     let code = as_integer(w.value * 10.0).ok_or_else(|| format!("G{} is not a G code", w.value))?;
-                    let group = g_group(code).ok_or_else(|| format!("{} is not a known G code", g_name(code)))?;
-                    let clash = gs.iter().filter(|&&g| g_group(g) == Some(group)).any(|&g| !(group == 1 && cancel_then_move(g, code)));
+                    let lathe = if self.lathe { lathe_g_group(code) } else { None };
+                    let group = lathe.or_else(|| g_group(code)).ok_or_else(|| format!("{} is not a known G code", g_name(code)))?;
+                    let of = |g: i64| if self.lathe { lathe_g_group(g).or_else(|| g_group(g)) } else { g_group(g) };
+                    let clash = gs.iter().filter(|&&g| of(g) == Some(group)).any(|&g| !(group == 1 && cancel_then_move(g, code)));
                     if group != 0 && clash {
                         return Err(format!("two G codes from modal group {group} on one line"));
                     }
@@ -369,6 +401,7 @@ impl Machine {
                         return Err(format!("more than {MAX_M_WORDS} M words on one line"));
                     }
                 }
+                'U' | 'W' if !self.lathe => return Err(format!("'{}' does not start a word", w.letter)),
                 letter => {
                     let slot =
                         other.get_mut((letter as u8).wrapping_sub(b'A') as usize).ok_or_else(|| format!("'{letter}' does not start a word"))?;
@@ -379,9 +412,18 @@ impl Machine {
                 }
             }
         }
+        // A lathe's X is a diameter: the toolpath's is the radius.
+        if self.lathe
+            && let Some(x) = other.get_mut(usize::from(b'X' - b'A'))
+        {
+            *x = x.map(|d| 0.5 * d);
+        }
         let word = |c: char| other.get((c as u8).wrapping_sub(b'A') as usize).copied().flatten();
         let has_g = |code: i64| gs.contains(&code);
         let has_m = |code: i64| ms.contains(&code);
+        if self.lathe {
+            self.lathe_checks(&gs, &ms, &word)?;
+        }
 
         // Refuse what this reader does not model, by name.
         for &g in &gs {
@@ -423,19 +465,50 @@ impl Machine {
             }
             self.feed = len(f);
         }
-        // 4. S
+        // 4. S. On a lathe G96 and G97 on the line say what it is first (a surface speed, in m/min or ft/min, or an rpm),
+        // and G50's S is the top speed, not the spindle's.
+        let was_surface = self.surface;
+        if self.lathe && has_g(960) {
+            self.surface = true;
+        } else if self.lathe && has_g(970) {
+            self.surface = false;
+        }
         let mut speed_changed = false;
         if let Some(s) = word('S') {
             if !(s >= 0.0) {
                 return Err(format!("spindle speed S{s} may not be negative"));
             }
-            speed_changed = s != self.speed;
-            self.speed = s;
+            if self.lathe && has_g(500) {
+                if !(s > 0.0) {
+                    return Err("G50 S0: the top speed must be above 0".into());
+                }
+                self.top = s;
+            } else {
+                let s = if self.surface && self.units == LengthUnit::Inch { s * 0.3048 } else { s };
+                speed_changed = s != self.speed;
+                self.speed = s;
+            }
         }
-        // 5. T
+        if self.surface != was_surface && word('S').is_none() {
+            return Err("G96 or G97 with no S: say the surface speed or the rpm on the same line".into());
+        }
+        speed_changed |= self.surface != was_surface;
+        // 5. T. A lathe's turret turns to it at once and takes its offset: T0101, T101 or T1 is tool 1.
         if let Some(t) = word('T') {
             let t = as_integer(t).filter(|t| (0..=i64::from(u32::MAX)).contains(t)).ok_or_else(|| format!("T{t} is not a tool number"))?;
             self.selected_tool = u32::try_from(t).ok();
+            if self.lathe {
+                let tool = if t >= 100 { t / 100 } else { t };
+                if tool == 0 {
+                    return Err(format!("T{t}: no tool (station 0 cancels the offset)"));
+                }
+                if self.spindle.is_some() {
+                    return Err("the turret turned with the spindle on: stop it first (M5)".into());
+                }
+                let tool = u32::try_from(tool).map_err(|_| format!("T{t} is not a tool number"))?;
+                self.selected_tool = Some(tool);
+                self.push(Move::ToolChange { tool });
+            }
         }
         // 6. M6
         if has_m(6) {
@@ -458,7 +531,8 @@ impl Machine {
                     return Err("spindle started with no speed (S)".into());
                 }
                 self.spindle = Some(direction);
-                self.push(Move::Spindle { rpm: self.speed, direction });
+                let turning = self.turning(direction)?;
+                self.push(turning);
             }
             (Some(None), _) => {
                 self.spindle = None;
@@ -468,7 +542,8 @@ impl Machine {
                 if !(self.speed > 0.0) {
                     return Err("S0 while the spindle turns: stop it with M5".into());
                 }
-                self.push(Move::Spindle { rpm: self.speed, direction });
+                let turning = self.turning(direction)?;
+                self.push(turning);
             }
             (None, _) => {}
         }
@@ -506,8 +581,22 @@ impl Machine {
         } else if has_g(910) {
             self.incremental = true;
         }
-        // 18. Retract mode of drilling cycles
-        if has_g(980) {
+        // 18. Retract mode of drilling cycles; on a lathe, the feed's mode: a minute (G98) or a revolution (G99).
+        let per_rev = if has_g(990) {
+            Some(true)
+        } else if has_g(980) {
+            Some(false)
+        } else {
+            None
+        };
+        if self.lathe {
+            if let Some(on) = per_rev
+                && self.per_rev != Some(on)
+            {
+                self.per_rev = Some(on);
+                self.push(Move::FeedPerRev { on });
+            }
+        } else if has_g(980) {
             self.retract_mode = Some(RetractMode::Initial);
         } else if has_g(990) {
             self.retract_mode = Some(RetractMode::RPlane);
@@ -516,7 +605,9 @@ impl Machine {
         // sequences use (decision 0005); and after it `G91 G28 Y0`, the table home, as Haas's
         // examples end a program (decision 0020). Anything else in machine coordinates is refused.
         let retract = has_g(280) || has_g(530);
-        if retract {
+        if retract && self.lathe {
+            self.lathe_home(&gs, &word)?;
+        } else if retract {
             let only_z = word('X').is_none() && word('Y').is_none() && word('Z').is_some();
             // With Z at machine home already, the table may be sent home too, to end a program.
             let table = has_g(280) && self.z_unknown && self.incremental && word('X').is_none() && word('Z').is_none() && word('Y') == Some(0.0);
@@ -580,6 +671,9 @@ impl Machine {
             // own, and Z stays unknown until that one.
             let target = self.target(axes, &len)?;
             self.at = Vec3 { x: target.x, y: target.y, z: self.at.z };
+            if word('X').is_some() {
+                self.x_unknown = false;
+            }
         } else if axes.iter().any(Option::is_some) {
             if self.z_unknown {
                 if word('Z').is_none() || self.incremental {
@@ -592,8 +686,11 @@ impl Machine {
                     return Err("an arc may not start right after a machine retract".into());
                 }
             }
+            if self.x_unknown && word('X').is_none() {
+                return Err("X is unknown after the turret went home: the next move must give X".into());
+            }
             let target = self.target(axes, &len)?;
-            self.z_unknown = false;
+            (self.z_unknown, self.x_unknown) = (false, false);
             match self.motion {
                 Motion::Cancelled => return Err("axis words with no motion mode (after G80)".into()),
                 Motion::Cycle => return Err("a drilling cycle with no cycle in force".into()),
@@ -621,6 +718,69 @@ impl Machine {
             self.ended = true;
         }
         Ok(())
+    }
+
+    /// What a lathe's control refuses or reads otherwise than a mill's, by name (`research/gcode-lathe.md` §7, 10, 11).
+    fn lathe_checks(&self, gs: &[i64], ms: &[i64], word: &impl Fn(char) -> Option<f64>) -> std::result::Result<(), String> {
+        for &g in gs {
+            let refused = match g {
+                700..=760 => Some("canned turning cycles (G70-G76)"),
+                320 => Some("threading (G32)"),
+                900 | 910 | 920 | 940 => Some("G90, G92 and G94: on a lathe they are turning, threading and facing cycles"),
+                810..=890 => Some("drilling cycles on a lathe"),
+                430 | 490 => Some("tool length offsets (a lathe's T word takes its offset)"),
+                170 | 190 => Some("planes other than G18 (live tools)"),
+                _ => None,
+            };
+            if let Some(what) = refused {
+                return Err(format!("{}: {what} not supported yet", g_name(g)));
+            }
+        }
+        if ms.contains(&6) {
+            return Err("M6 on a lathe: its T word turns the turret".into());
+        }
+        if word('Y').is_some() {
+            return Err("a lathe has no Y axis".into());
+        }
+        if (word('U').is_some() || word('W').is_some()) && !gs.contains(&280) {
+            return Err("incremental U and W moves not supported yet".into());
+        }
+        if gs.contains(&500) && (word('X').is_some() || word('Z').is_some() || word('U').is_some() || word('W').is_some()) {
+            return Err("G50 with an axis word shifts the coordinate system: refused (G50 S alone is the top speed)".into());
+        }
+        Ok(())
+    }
+
+    /// A lathe's turret home: `G53 X…` or `G53 Z…` (one axis, a machine position), or `G28 U0 W0` (either or both). Not a
+    /// move of the toolpath: X and Z are unknown until a move gives them.
+    fn lathe_home(&mut self, gs: &[i64], word: &impl Fn(char) -> Option<f64>) -> std::result::Result<(), String> {
+        if gs.iter().any(|&g| g_group(g) == Some(1) && g != 0) {
+            return Err("going home and a cutting move on one line".into());
+        }
+        if gs.contains(&280) {
+            let zero = |c: char| word(c).is_none_or(|v| v == 0.0);
+            if word('X').is_some() || word('Z').is_some() || !(zero('U') && zero('W')) || (word('U').is_none() && word('W').is_none()) {
+                return Err("G28 on a lathe: only `G28 U0 W0` (or U0 or W0 alone) is supported".into());
+            }
+        } else if word('X').is_some() == word('Z').is_some() {
+            return Err("G53 on a lathe: one axis a line, `G53 X…` or `G53 Z…`".into());
+        }
+        self.motion = Motion::Rapid;
+        (self.z_unknown, self.x_unknown) = (true, true);
+        self.machine_retracts += 1;
+        Ok(())
+    }
+
+    /// The spindle turning `direction` as the program has it: at a constant surface speed under the top speed (G96, which
+    /// needs a G50 before it), or at an rpm.
+    fn turning(&self, direction: SpindleDirection) -> std::result::Result<Move, String> {
+        if !self.surface {
+            return Ok(Move::Spindle { rpm: self.speed, direction });
+        }
+        if !(self.top > 0.0) {
+            return Err("G96 with no top speed: a G50 S line must come before it, or the spindle runs to the machine's limit".into());
+        }
+        Ok(Move::SurfaceSpeed { speed: self.speed, top: self.top, direction })
     }
 
     /// One hole of a drilling cycle: a line with G73, G81, G82, G83 or G84 (`code`), or a line

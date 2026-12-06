@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "id": "fanuc_lathe",
+  "name": "Fanuc-style lathe (generic)",
+  "description": "A generic Fanuc-style lathe in diameter mode (`research/gcode-lathe.md`; the parts no public Fanuc manual confirms are marked check there): % tape marks, O and a four-digit program number; the turret home with G28 U0. W0. before each tool and at the end; T and the tool's station and offset (T0101), no M6; G99 feed a revolution; G50 S the top speed on a line of its own, then G96 S the surface speed with M03; after a tool, X in first, then Z; moves written out (no canned cycles), G40 throughout; one M code a line. Check your control's parameters (diameter mode, G50's meaning, the home position) and verify every program on the machine (graphics, single block, an air cut) before cutting.",
+  "vendor": "SolidCraft",
+  "version": "1",
+  "machine_kind": "lathe",
+  "numbers": {
+    "length_mm": 3,
+    "length_inch": 4,
+    "feed_mm": 1,
+    "feed_inch": 2,
+    "speed": 0,
+    "dwell": 3,
+    "strip_trailing_zeros": true,
+    "feed_per_rev_mm": 3,
+    "feed_per_rev_inch": 4
+  },
+  "line_numbers": null,
+  "comments": {
+    "upper_case": true,
+    "max_length": 60
+  },
+  "modal": {
+    "repeat_motion": false,
+    "repeat_feed": false
+  },
+  "arcs": {
+    "planes": [
+      "zx"
+    ],
+    "helical": false,
+    "max_sweep_degrees": 180,
+    "min_radius": 0.01,
+    "linearize_tolerance": 0.001
+  },
+  "program_number_digits": 4,
+  "dwell": true,
+  "cycles": {
+    "drill": false,
+    "dwell": false,
+    "peck": false,
+    "chip_break": false,
+    "tap": false,
+    "ream": false,
+    "g98": "cycle_start",
+    "motion": {
+      "peck_clearance": 1.0,
+      "chip_break_back_off": 1.0,
+      "peck_retract": "r_plane",
+      "above_r": 0.0
+    }
+  },
+  "tool_length_offset": null,
+  "xy_before_z": true,
+  "optional_stop": "M01",
+  "properties": [],
+  "sequences": {
+    "program_start": [
+      "%",
+      "O{program_number} ({program_name})"
+    ],
+    "safe_start": [
+      "G18 G40 G80 {units_code}"
+    ],
+    "tool_change_before": [
+      "G28 U0. W0."
+    ],
+    "tool_change_after": [],
+    "operation_start": [
+      "{work_offset}"
+    ],
+    "program_end": [
+      "G28 U0. W0.",
+      "M30",
+      "%"
+    ]
+  }
+}
