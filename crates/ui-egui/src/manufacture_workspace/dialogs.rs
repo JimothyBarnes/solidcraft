@@ -34,6 +34,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
+pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
 /// work). Each kind of form keeps the tab it shows.
@@ -65,6 +66,7 @@ mod pocket;
 mod simulate;
 mod slot;
 mod thread;
+mod turning_tool;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
 pub(crate) use contour::ContourForm;
@@ -78,6 +80,8 @@ pub(crate) use thread::ThreadForm;
 /// The open form.
 pub(crate) enum Dialog {
     Tool(ToolForm),
+    /// A lathe's tool, built from its insert and holder (decision 0077 of the CAM work).
+    TurningTool(TurningToolForm),
     Library(LibraryForm),
     Import(ImportForm),
     Setup(SetupForm),
@@ -1157,6 +1161,8 @@ pub(crate) struct ToolForm {
     /// The tool being changed, when the form changes one, by its reference.
     editing: Option<Edited>,
     pub error: Option<String>,
+    /// Whether the form asks to be a lathe's tool's instead (decision 0077 of the CAM work).
+    pub to_lathe: bool,
 }
 
 impl ToolForm {
@@ -1203,6 +1209,7 @@ impl ToolForm {
             taken: Worked::new(),
             editing: None,
             error: None,
+            to_lathe: false,
         }
     }
 
@@ -1237,6 +1244,7 @@ impl ToolForm {
             chip_load: data.map_or(if inch { 0.0508 } else { 0.05 }, |c| c.chip_load),
             rpm: tool.overrides.rpm.unwrap_or(0.0),
             typed_rpm: tool.overrides.rpm.is_some(),
+            to_lathe: false,
             taken: Worked::new(),
             editing: Some(Edited { id: json!(tool.reference()), title: format!("T{number} {}", tool.name), base, ..Edited::default() }),
             error: None,
@@ -1454,7 +1462,11 @@ impl ToolForm {
     }
 
     fn fields(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
-        let (kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
+        let (mut kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
+        // After the milling kinds, a lathe's tool: the form for one (decision 0077 of the CAM work).
+        if self.editing.is_none() {
+            kinds.push(tr("manufacture.kind_turning"));
+        }
         helped(ui, "manufacture.help_tool_number", |ui| {
             ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""))
         });
@@ -1462,6 +1474,9 @@ impl ToolForm {
         helped_named(ui, tr_label("Name"), "manufacture.help_tool_name", |ui| ui_kit::text_field(ui, &mut self.name, &usual_name));
         let kind = self.kind;
         helped(ui, "manufacture.help_tool_type", |ui| ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds));
+        if self.kind >= KINDS.len() {
+            (self.kind, self.to_lathe) = (kind, true);
+        }
         if self.kind != kind && !self.typed_flutes {
             self.flutes = self.usual_flutes();
         }
@@ -4120,6 +4135,22 @@ impl Posted {
     }
 }
 
+/// Whether the setup the viewport draws is a turning one (decision 0076 of the CAM work): Add Tool then builds a lathe's tool.
+fn turning_active(app: &SolveApp) -> bool {
+    let Ok(data) = manufacture_data(&app.session.doc) else { return false };
+    let active = app.manufacture_workspace.active_setup.as_deref();
+    data.setups
+        .iter()
+        .find(|s| Some(s.id.as_str()) == active)
+        .or(data.setups.first())
+        .is_some_and(|s| serde_json::to_value(s.kind).is_ok_and(|k| k == "turning"))
+}
+
+/// Whether the design's tool `reference` is a lathe's.
+fn is_lathe_tool(app: &SolveApp, reference: u32) -> bool {
+    manufacture_data(&app.session.doc).ok().and_then(|data| data.tool(reference).ok().map(|t| t.turning.is_some())).unwrap_or(false)
+}
+
 /// Opens the form of a Manufacture command that was started (the ribbon, the command search, a
 /// shortcut): whether `id` has one. Started outside Manufacture, the form opens there; when
 /// Manufacture can't be entered now, the reason goes to the status line and nothing opens.
@@ -4166,6 +4197,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         return true;
     }
     app.manufacture_workspace.dialog = Some(match id {
+        "cam.tool.create" if turning_active(app) => Dialog::TurningTool(TurningToolForm::new(app)),
         "cam.tool.create" => Dialog::Tool(ToolForm::new(app)),
         "cam.tool.list" => Dialog::Library(LibraryForm::new()),
         "cam.library.import" => Dialog::Import(ImportForm::new()),
@@ -4209,6 +4241,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
     app.manufacture_workspace.resume = None;
     super::picking::stop(app);
     let form = match target {
+        Target::Tool(reference) if is_lathe_tool(app, *reference) => TurningToolForm::edit(app, *reference).map(Dialog::TurningTool),
         Target::Tool(reference) => ToolForm::edit(app, *reference).map(Dialog::Tool),
         Target::Setup(id) => SetupForm::edit(app, id).map(Dialog::Setup),
         Target::Operation(id) => kept_operation(app, id).and_then(|(.., kind, _)| match kind.as_str() {
@@ -4253,7 +4286,14 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (units, decimals) = (super::units(app), app.preferences.length_decimals);
     ctx.data_mut(|d| d.insert_temp(units_memory(), units.clone()));
     let kept = match dialog {
-        Dialog::Tool(form) => form.show(app, ctx, &units, decimals).map(Dialog::Tool),
+        Dialog::Tool(form) => match form.show(app, ctx, &units, decimals) {
+            Some(form) if form.to_lathe => Some(Dialog::TurningTool(TurningToolForm::new(app))),
+            other => other.map(Dialog::Tool),
+        },
+        Dialog::TurningTool(form) => match form.show(app, ctx, &units, decimals) {
+            Some(form) if form.to_milling => Some(Dialog::Tool(ToolForm::new(app))),
+            other => other.map(Dialog::TurningTool),
+        },
         Dialog::Library(form) => form.show(app, ctx, &units, decimals).map(Dialog::Library),
         Dialog::Import(form) => form.show(app, ctx, &units, decimals).map(Dialog::Import),
         Dialog::Setup(form) => form.show(app, ctx, &units, decimals).map(Dialog::Setup),

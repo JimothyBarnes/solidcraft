@@ -389,6 +389,10 @@ impl ManufactureData {
             let Some(tool) = self.tools.iter().find(|t| t.reference() == op.tool) else {
                 return Err(Error::BadValue(format!("{what}: tool {} is not one of the design's tools", op.tool)));
             };
+            // A lathe's tool is for turning operations only (decision 0077): the milling ones read a cutter's geometry.
+            if tool.kind == crate::tool::ToolKind::Turning {
+                return Err(Error::BadValue(format!("{what}: tool {} is a lathe's tool, and this is a milling operation", tool.number)));
+            }
             match &op.operation {
                 OperationKind::Manual { toolpath } => toolpath.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Drill { drill } => drill.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,

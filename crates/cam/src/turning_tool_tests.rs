@@ -86,6 +86,7 @@ fn an_outside_inserts_outline_is_behind_and_above_its_imaginary_tip() {
     // r(√2 − 1) away. Its far corner is one edge's length out along each edge: 12.896 mm.
     let tool = cnmg432(95.0);
     let r = 25.4 / 32.0;
+    assert_eq!(tool.nose_centre(), Zx { z: r, x: r });
     let outline = tool.insert_outline();
     assert!(outline.iter().all(|p| p.z >= -1e-9 && p.x >= -1e-9), "{outline:?}");
     let (min_z, min_x) = outline.iter().fold((f64::INFINITY, f64::INFINITY), |(z, x), p| (z.min(p.z), x.min(p.x)));
@@ -147,4 +148,39 @@ fn hostile_turning_tools_are_refused_not_drawn_wrong() {
     let mut tool = cnmg432(95.0);
     tool.blade = Some(Blade { width: 3.0, depth: 10.0, corner_radius: 0.2 });
     assert!(tool.validate().is_err(), "an insert and a blade");
+}
+
+#[test]
+fn an_inserts_code_is_read_back_as_it_is_said() {
+    // Each preset's code, said and read back, gives the insert it was said from (the thickness to ISO's two places).
+    for (tool, said) in [
+        (cnmg432(95.0), "CNMG 120408 / CNMG 432"),
+        (insert(InsertShape::D, 12.7, 6.35, 0.8, 93.0), "DNMG 150608 / DNMG 442"),
+        (insert(InsertShape::V, 9.525, 4.7625, 0.79375, 93.0), "VNMG 160408 / VNMG 332"),
+    ] {
+        assert_eq!(tool.iso_code().as_deref(), Some(said));
+        let i = tool.insert.unwrap();
+        for code in said.split(" / ") {
+            let read = read_insert_code(code);
+            assert_eq!((read.shape, read.clearance), (Some(i.shape), Some(0.0)), "{code}");
+            assert!(read.inscribed.is_some_and(|ic| close(ic, i.inscribed, 1e-9)), "{code}: {read:?}");
+            assert!(read.thickness.is_some_and(|t| close(t, i.thickness, 0.03)), "{code}: {read:?}");
+            assert!(read.nose_radius.is_some_and(|r| close(r, i.nose_radius, 0.01)), "{code}: {read:?}");
+        }
+    }
+    // A positive insert 5/32 in thick: CCMT 09T304, its inch form CCMT 32.51; a suffix and lower case are passed over.
+    let ccmt =
+        TurningTool { insert: Some(Insert { clearance: 7.0, ..insert(InsertShape::C, 9.525, 3.97, 0.4, 95.0).insert.unwrap() }), ..cnmg432(95.0) };
+    assert_eq!(ccmt.iso_code().as_deref(), Some("CCMT 09T304"));
+    let read = read_insert_code("ccmt 09t304-pm");
+    assert_eq!((read.shape, read.clearance, read.thickness), (Some(InsertShape::C), Some(7.0), Some(3.97)));
+    assert!(read.inscribed.is_some_and(|ic| close(ic, 9.525, 1e-9)) && read.nose_radius.is_some_and(|r| close(r, 0.4, 1e-9)));
+    let inch = read_insert_code("CCMT 32.51");
+    assert!(inch.thickness.is_some_and(|t| close(t, 3.96875, 1e-9)) && inch.nose_radius.is_some_and(|r| close(r, 0.396875, 1e-9)));
+    // Half a code, or nonsense, gives what it can and no more.
+    assert_eq!(read_insert_code("CNMG 4"), InsertCode { shape: Some(InsertShape::C), clearance: Some(0.0), ..InsertCode::default() });
+    for junk in ["", "X", "ÄÖÜ 120408", "CNMG 999999", "CNMG 0.0.0", "C🙂MG 432"] {
+        let read = read_insert_code(junk);
+        assert!(read.inscribed.is_none_or(f64::is_finite) && read.nose_radius.is_none_or(f64::is_finite), "{junk}: {read:?}");
+    }
 }

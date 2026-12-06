@@ -302,15 +302,18 @@ impl TurningTool {
     /// ("CNMG 432"). An insert tool's only.
     pub fn iso_code(&self) -> Option<String> {
         let i = self.insert.filter(|_| self.kind == TurningKind::Insert)?;
-        let clearance = [(0.0, 'N'), (3.0, 'A'), (5.0, 'B'), (7.0, 'C'), (11.0, 'P'), (15.0, 'D'), (20.0, 'E'), (25.0, 'F'), (30.0, 'G')]
-            .into_iter()
-            .min_by(|a, b| (a.0 - i.clearance).abs().total_cmp(&(b.0 - i.clearance).abs()))
-            .map_or('N', |c| c.1);
-        let head = format!("{}{}MG", i.shape.letter(), clearance);
+        let clearance = CLEARANCES.into_iter().min_by(|a, b| (a.1 - i.clearance).abs().total_cmp(&(b.1 - i.clearance).abs())).map_or('N', |c| c.0);
+        // The tolerance and the kind of hole and chip breaker are not ours to know: the usual ones, a negative insert's
+        // "MG" (double-sided, with a hole) and a positive one's "MT" (screwed on through a countersunk hole).
+        let usual = if clearance == 'N' { "MG" } else { "MT" };
+        let head = format!("{}{}{usual}", i.shape.letter(), clearance);
         let size = (i.shape.edge_length(i.inscribed) + 1e-6).floor() as u32;
-        let thick = (i.thickness + 1e-6).floor() as u32;
+        let thick = THICKNESSES
+            .iter()
+            .find(|(_, mm)| (mm - i.thickness).abs() < 0.01)
+            .map_or_else(|| format!("{:02}", (i.thickness + 1e-6).floor() as u32), |(code, _)| (*code).to_string());
         let nose = (10.0 * i.nose_radius).round() as u32;
-        let metric = format!("{head} {size:02}{thick:02}{nose:02}");
+        let metric = format!("{head} {size:02}{thick}{nose:02}");
         // The inch form: the inscribed circle in eighths, the thickness in sixteenths, the radius in 64ths, where each is one.
         let whole = |mm: f64, per_inch: f64| {
             let n = mm / 25.4 * per_inch;
@@ -376,6 +379,17 @@ impl TurningTool {
         insert_extent(self).1
     }
 
+    /// The centre of the nose's arc (a blade's corner's, a thread insert's point's), as [`TurningTool::insert_outline`] places
+    /// it: what the toolpath's compensation offsets by the nose radius.
+    pub fn nose_centre(&self) -> Zx {
+        let r = self.nose_radius();
+        let raw = match self.kind {
+            TurningKind::Thread => Zx { z: 0.0, x: r },
+            _ => Zx { z: r, x: r },
+        };
+        self.placed(vec![raw]).first().copied().unwrap_or_default()
+    }
+
     /// An outline drawn for an outside right-hand tool, turned for this one's side and hand: a left-hand tool is the mirror
     /// in Z, an inside one the mirror in X.
     fn placed(&self, mut points: Vec<Zx>) -> Vec<Zx> {
@@ -390,6 +404,65 @@ impl TurningTool {
 }
 
 /// The insert's extent along Z and across X from its imaginary tip, as drawn for an outside right-hand tool.
+/// ISO 1832's clearance angle letters, degrees.
+const CLEARANCES: [(char, f64); 9] =
+    [('N', 0.0), ('A', 3.0), ('B', 5.0), ('C', 7.0), ('P', 11.0), ('D', 15.0), ('E', 20.0), ('F', 25.0), ('G', 30.0)];
+
+/// ISO 1832's thickness symbols in the metric code, and the thickness each stands for, mm (the inch sizes they come from).
+const THICKNESSES: &[(&str, f64)] = &[
+    ("01", 1.59),
+    ("T1", 1.98),
+    ("02", 2.38),
+    ("T2", 2.78),
+    ("03", 3.18),
+    ("T3", 3.97),
+    ("04", 4.76),
+    ("05", 5.56),
+    ("06", 6.35),
+    ("07", 7.94),
+    ("09", 9.52),
+];
+
+/// What an insert's code says, read ([`read_insert_code`]): each part it gives, mm and degrees.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InsertCode {
+    pub shape: Option<InsertShape>,
+    pub clearance: Option<f64>,
+    pub inscribed: Option<f64>,
+    pub thickness: Option<f64>,
+    pub nose_radius: Option<f64>,
+}
+
+/// Reads an insert's code as it is written on its box, the inverse of [`TurningTool::iso_code`]: "CNMG 120408" (metric: the
+/// edge's length in whole mm, the thickness symbol, the nose radius in tenths), "CNMG 432" or "CCMT 32.51" (inch: the
+/// inscribed circle in eighths, the thickness in sixteenths, the radius in 64ths). What it cannot read it leaves out; a chip
+/// breaker's suffix ("-PM") is passed over.
+pub fn read_insert_code(code: &str) -> InsertCode {
+    let code: String = code.split('-').next().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_uppercase();
+    let mut read = InsertCode::default();
+    let mut chars = code.chars();
+    let Some(shape) = chars.next().and_then(InsertShape::of_letter) else { return read };
+    read.shape = Some(shape);
+    read.clearance = chars.next().and_then(|c| CLEARANCES.iter().find(|(l, _)| *l == c)).map(|(_, a)| *a);
+    let rest: String = code.chars().skip(4).collect();
+    let number = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0);
+    // The inscribed circle a standard insert has, from its edge's length cut to whole mm: the nearest eighth of an inch.
+    let eighths = |mm: f64| (mm * 8.0 / 25.4).round().max(1.0) * 25.4 / 8.0;
+    if rest.len() == 6 && rest.is_ascii() {
+        let (size, thick, nose) = (&rest[0..2], &rest[2..4], &rest[4..6]);
+        read.inscribed = number(size).map(|edge| eighths(edge / shape.edge_length(1.0)));
+        read.thickness = THICKNESSES.iter().find(|(c, _)| *c == thick).map(|(_, mm)| *mm);
+        read.nose_radius = number(nose).map(|r| r / 10.0);
+    } else if rest.chars().all(|c| c.is_ascii_digit() || c == '.') && (rest.len() == 3 || (rest.len() == 5 && rest.as_bytes().get(2) == Some(&b'.')))
+    {
+        let last = rest.len() - 1;
+        read.inscribed = number(&rest[0..1]).map(|n| n * 25.4 / 8.0);
+        read.thickness = number(&rest[1..last]).map(|n| n * 25.4 / 16.0);
+        read.nose_radius = number(&rest[last..]).map(|n| n * 25.4 / 64.0);
+    }
+    read
+}
+
 fn insert_extent(tool: &TurningTool) -> (f64, f64) {
     let raw = match tool.kind {
         TurningKind::Insert => tool.insert.map(|i| insert_outline(i, tool.holder.cutting_edge_angle)).unwrap_or_default(),

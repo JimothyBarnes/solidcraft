@@ -6573,3 +6573,43 @@ fn a_setup_on_a_lathe_turns_a_bar_with_its_origin_on_the_axis_at_the_front_face(
     );
     assert!(said.contains("its stock is a bar"), "{said}");
 }
+
+/// A CNMG 432 in a 95° right-hand holder, as `cam.tool.create` takes a lathe's tool (decision 0077): its turning part, and
+/// zeros where a cutter's geometry would be.
+fn cnmg432() -> Value {
+    json!({
+        "number": 5, "name": "CNMG 432 in a 95° holder", "kind": "turning",
+        "geometry": {"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
+                     "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0},
+        "flutes": 1, "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 5, "diameter_offset": 5, "coolant": "flood",
+        "cutting_data": [{"material": "aluminium", "surface_speed": 300.0, "chip_load": 0.25, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null},
+        "turning": {
+            "kind": "insert", "side": "outside", "hand": "right",
+            "insert": {"shape": "C", "inscribed": 12.7, "thickness": 4.7625, "nose_radius": 0.79375, "clearance": 0.0},
+            "holder": {"cutting_edge_angle": 95.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}
+        }
+    })
+}
+
+/// Decision 0077: a lathe's tool is kept with its insert and holder, is offered to no milling operation's form, and a
+/// milling operation that names it is refused; one with no turning part, or a broken one, is refused when it is made.
+#[test]
+fn a_lathes_tool_is_kept_with_its_insert_and_holder_and_kept_out_of_milling() {
+    let mut s = plate();
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    let kept = run(&mut s, "cam.data", json!({}))["data"]["tools"].as_array().unwrap().iter().find(|t| t["number"] == 5).cloned().unwrap();
+    assert_eq!((kept["kind"].clone(), kept["turning"]["insert"]["shape"].clone()), (json!("turning"), json!("C")));
+    for op in ["face", "contour", "pocket", "chamfer", "drill", "slot"] {
+        assert!(crate::cmd::manufacture_tools(&s.doc, op).iter().all(|t| t.number != 5), "{op}");
+    }
+    let said = refused(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 5}));
+    assert!(said.contains("a lathe's tool"), "{said}");
+    let mut bare = cnmg432();
+    bare.as_object_mut().unwrap().remove("turning");
+    bare["number"] = json!(6);
+    assert!(refused(&mut s, "cam.tool.create", json!({"tool": bare})).contains("turning part"));
+    let mut broken = cnmg432();
+    (broken["number"], broken["turning"]["insert"]["nose_radius"]) = (json!(7), json!(9.0));
+    assert!(refused(&mut s, "cam.tool.create", json!({"tool": broken})).contains("nose radius"));
+}

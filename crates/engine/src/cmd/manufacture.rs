@@ -2217,8 +2217,9 @@ fn worked_out(
 
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
-    About, BUILTIN_MACHINES, BodyPart, Drawn, Engaged, GENERIC_MILL, Machine, MachineKind, Placement, ToolShape, Warning,
-    machine as manufacture_machine, measure as manufacture_measure, thread_size as manufacture_thread_size,
+    About, BUILTIN_MACHINES, Blade, BodyPart, Drawn, Engaged, GENERIC_MILL, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, Machine,
+    MachineKind, Placement, ThreadProfile, ToolShape, TurningHolder, TurningKind, TurningSide, TurningTool, Warning, Zx,
+    machine as manufacture_machine, measure as manufacture_measure, read_insert_code, thread_size as manufacture_thread_size,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
@@ -2294,9 +2295,10 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
         _ => true,
     };
+    // A lathe's tools are for turning operations only (decision 0077 of the CAM work); every operation here mills.
     data.tools
         .iter()
-        .filter(|t| can(t))
+        .filter(|t| t.kind != solidcraft_cam::ToolKind::Turning && can(t))
         .map(|t| ToolChoice {
             reference: t.reference(),
             number: t.number,
