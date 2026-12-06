@@ -222,8 +222,8 @@ impl TurnFaceOp {
         if tool.coolant != Coolant::Off {
             moves.push(Move::Coolant { mode: Coolant::Off });
         }
+        // Feeds stay a revolution's: a lathe's next operation feeds so too, and says so if not.
         moves.push(Move::SpindleStop);
-        moves.push(Move::FeedPerRev { on: false });
         let toolpath = Toolpath { start: start.unwrap_or(at(x_out, z_clear)), moves };
         toolpath.validate()?;
         Ok(TurnFaced { toolpath, passes, surface_speed, top_speed, feed_per_rev, warnings, notes })
