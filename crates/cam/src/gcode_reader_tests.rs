@@ -417,3 +417,59 @@ fn an_optional_stop_reads_as_nothing_and_a_program_stop_as_a_note() {
     let stop = read("G0 X1\nM0\nG0 X2", &ReadSettings::default()).unwrap();
     assert_eq!((stop.toolpath.moves.len(), stop.notes.clone()), (2, vec!["line 2: program stop (M0) ignored for read-back".to_string()]));
 }
+
+fn lathe(program: &str) -> std::result::Result<ReadBack, String> {
+    read(program, &ReadSettings { start: Vec3 { x: 50.0, y: 0.0, z: 100.0 }, lathe: true, ..ReadSettings::default() }).map_err(|e| e.to_string())
+}
+
+#[test]
+fn a_lathes_program_reads_in_diameters_with_its_spindle_and_feeds() {
+    // Decision 0078: X a diameter, I a radius in G18; T0101 the turret; G99 and G96 under G50; the turret home not a move.
+    let r =
+        lathe("G18 G40 G80 G21\nG54\nG28 U0. W0.\nT0101\nG99\nG50 S2500\nG96 S180 M3\nG0 X40.\nZ2.\nG1 Z-10. F0.2\nG2 X50. Z-15. I5. K0.\nM5\nM30")
+            .unwrap();
+    assert_eq!(r.machine_retracts, 1);
+    let m = &r.toolpath.moves;
+    assert_eq!(m[0], Move::ToolChange { tool: 1 });
+    assert_eq!(m[1], Move::FeedPerRev { on: true });
+    assert_eq!(m[2], Move::SurfaceSpeed { speed: 180.0, top: 2500.0, direction: SpindleDirection::Clockwise });
+    // X 40 a diameter is 20 from the axis; across first at home, then in Z: one move.
+    assert_eq!(m[3], Move::Rapid { to: Vec3 { x: 20.0, y: 0.0, z: 2.0 } });
+    assert_eq!(m[4], Move::Linear { to: Vec3 { x: 20.0, y: 0.0, z: -10.0 }, feed: 0.2 });
+    // The arc's centre 5 out from its start (a radius), in G18.
+    match m[5] {
+        Move::Arc { to, center, plane, .. } => {
+            assert_eq!((to.x, to.z, center.x, center.z, plane), (25.0, -15.0, 25.0, -10.0, Plane::Zx));
+        }
+        other => panic!("{other:?}"),
+    }
+    // In inches a surface speed is feet a minute.
+    let inch = lathe("G20\nT0202\nG50 S3000\nG96 S656 M3").unwrap();
+    assert!(inch.toolpath.moves.iter().any(|m| matches!(m, Move::SurfaceSpeed { speed, .. } if (speed - 656.0 * 0.3048).abs() < 1e-9)));
+}
+
+#[test]
+fn a_lathes_program_refuses_what_it_does_not_read_by_name() {
+    for (program, said) in [
+        ("G71 U1. R0.5", "G70-G76"),
+        ("G90 X40. Z-10. F0.2", "turning, threading and facing cycles"),
+        ("G94 X0. Z-1. F0.2", "turning, threading and facing cycles"),
+        ("G32 Z-10. F1.5", "G32"),
+        ("T0101 M6", "M6 on a lathe"),
+        ("G96 S200 M3", "G50 S line must come before it"),
+        ("G50 X100. Z100.", "shifts the coordinate system"),
+        ("G0 X10. Y5.", "no Y axis"),
+        ("G0 U-2.", "incremental U and W"),
+        ("G28 X0", "G28 U0 W0"),
+        ("G53 X0. Z0.", "one axis a line"),
+        ("G81 X0. Z-5. R1. F0.1", "drilling cycles on a lathe"),
+        ("G17", "planes other than G18"),
+        ("G43 H1", "tool length offsets"),
+    ] {
+        let got = lathe(&format!("G21\n{program}")).unwrap_err();
+        assert!(got.contains(said), "{program}: {got}");
+    }
+    // After the turret goes home, the next move gives X.
+    let got = lathe("G21\nG53 X0.\nG53 Z0.\nG0 Z5.").unwrap_err();
+    assert!(got.contains("X is unknown"), "{got}");
+}

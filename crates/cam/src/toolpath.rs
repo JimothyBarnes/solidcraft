@@ -17,6 +17,8 @@ pub const MAX_MOVES: usize = 10_000_000;
 pub const MAX_FEED: f64 = 1_000_000.0;
 /// The highest spindle speed accepted, in rev/min.
 pub const MAX_SPINDLE_RPM: f64 = 200_000.0;
+/// The highest constant surface speed accepted, m/min (decision 0078 of the CAM work).
+pub const MAX_SURFACE_SPEED: f64 = 10_000.0;
 /// The longest dwell accepted, in seconds.
 pub const MAX_DWELL_SECONDS: f64 = 3_600.0;
 /// The highest tool number accepted.
@@ -122,6 +124,11 @@ pub enum Move {
     ToolChange { tool: u32 },
     /// Start or change the spindle.
     Spindle { rpm: f64, direction: SpindleDirection },
+    /// Start the spindle at a constant surface speed, as a lathe does (G96, decision 0078 of the CAM work): `speed` m/min
+    /// where the tool is, X being its distance from the spindle's axis, mm, and never above `top` rev/min (G50).
+    SurfaceSpeed { speed: f64, top: f64, direction: SpindleDirection },
+    /// The feeds of the moves after it are mm a revolution (`on`, a lathe's G99) or mm a minute (G98, as a mill's always are).
+    FeedPerRev { on: bool },
     /// Stop the spindle.
     SpindleStop,
     /// Set the coolant.
@@ -357,7 +364,7 @@ impl Toolpath {
                 Move::ToolChange { tool: number } if tool == Some(number) => {
                     // What is turned on again before the tool next moves need not have stopped.
                     let ahead = || self.moves.iter().skip(k + 1).take_while(|m| !moves_tool(m));
-                    let starts = ahead().any(|m| matches!(m, Move::Spindle { .. }));
+                    let starts = ahead().any(|m| matches!(m, Move::Spindle { .. } | Move::SurfaceSpeed { .. }));
                     let flows = ahead().any(|m| matches!(m, Move::Coolant { mode } if *mode != Coolant::Off));
                     let stopped =
                         moves.iter().rev().take_while(|(_, m)| matches!(m, Move::SpindleStop | Move::Coolant { mode: Coolant::Off })).count();
@@ -393,7 +400,7 @@ impl Toolpath {
                     spindle = Some((rpm, direction));
                     moves.push((k, *m));
                 }
-                Move::SpindleStop => {
+                Move::SpindleStop | Move::SurfaceSpeed { .. } => {
                     spindle = None;
                     moves.push((k, *m));
                 }
@@ -425,7 +432,7 @@ impl Toolpath {
             Self::check_move(from, m).map_err(|reason| Error::BadMove { index, reason })?;
             match *m {
                 Move::Spindle { rpm, direction } => spindle = Some((rpm, direction)),
-                Move::SpindleStop => spindle = None,
+                Move::SpindleStop | Move::SurfaceSpeed { .. } => spindle = None,
                 Move::Drill { cycle: DrillCycle::Tap { pitch }, feed, .. } => {
                     cycle::check_tap(pitch, feed, spindle).map_err(|reason| Error::BadMove { index, reason })?;
                 }
@@ -457,7 +464,13 @@ impl Toolpath {
             Move::ToolChange { tool } => Err(format!("tool number must be 1 to {MAX_TOOL_NUMBER}, not {tool}")),
             Move::Spindle { rpm, .. } if rpm > 0.0 && rpm <= MAX_SPINDLE_RPM => Ok(()),
             Move::Spindle { rpm, .. } => Err(format!("spindle speed must be above 0 and at most {MAX_SPINDLE_RPM} rpm, not {rpm}")),
-            Move::SpindleStop | Move::Coolant { .. } => Ok(()),
+            Move::SurfaceSpeed { speed, .. } if !(speed > 0.0 && speed <= MAX_SURFACE_SPEED) => {
+                Err(format!("surface speed must be above 0 and at most {MAX_SURFACE_SPEED} m/min, not {speed}"))
+            }
+            Move::SurfaceSpeed { top, .. } if !(top > 0.0 && top <= MAX_SPINDLE_RPM) => {
+                Err(format!("the top spindle speed must be above 0 and at most {MAX_SPINDLE_RPM} rpm, not {top}"))
+            }
+            Move::SpindleStop | Move::Coolant { .. } | Move::SurfaceSpeed { .. } | Move::FeedPerRev { .. } => Ok(()),
             Move::Drill { to, r, retract, cycle, feed } => {
                 check_point(to)?;
                 check_feed(feed)?;
@@ -623,6 +636,8 @@ impl Toolpath {
                 Move::Dwell { .. }
                 | Move::ToolChange { .. }
                 | Move::Spindle { .. }
+                | Move::SurfaceSpeed { .. }
+                | Move::FeedPerRev { .. }
                 | Move::SpindleStop
                 | Move::Coolant { .. }
                 | Move::Drill { .. } => {}
@@ -634,6 +649,8 @@ impl Toolpath {
     fn stats_of_plain_moves(&self) -> Result<Stats> {
         let mut s =
             Stats { feed_length: 0.0, rapid_length: 0.0, feed_minutes: 0.0, dwell_minutes: 0.0, tool_changes: 0, min: self.start, max: self.start };
+        // What turns a feed a revolution into one a minute: the spindle as it was last set.
+        let (mut per_rev, mut spindle) = (false, Turning::Stopped);
         for (index, (from, m)) in self.walk().enumerate() {
             match *m {
                 Move::Rapid { to } => {
@@ -643,14 +660,14 @@ impl Toolpath {
                 Move::Linear { to, feed } => {
                     let len = distance(from, to);
                     s.feed_length += len;
-                    s.feed_minutes += len / feed;
+                    s.feed_minutes += if per_rev { spindle.minutes(len, feed, from.x, to.x) } else { len / feed };
                     include(to, &mut s);
                 }
                 Move::Arc { to, center, plane, direction, feed } => {
                     let arc = ArcGeom::new(from, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
                     let len = arc.length();
                     s.feed_length += len;
-                    s.feed_minutes += len / feed;
+                    s.feed_minutes += if per_rev { spindle.minutes(len, feed, from.x, to.x) } else { len / feed };
                     for p in arc.extremes() {
                         include(p, &mut s);
                     }
@@ -658,11 +675,50 @@ impl Toolpath {
                 }
                 Move::Dwell { seconds } => s.dwell_minutes += seconds / 60.0,
                 Move::ToolChange { .. } => s.tool_changes += 1,
+                Move::Spindle { rpm, .. } => spindle = Turning::Rpm(rpm),
+                Move::SurfaceSpeed { speed, top, .. } => spindle = Turning::Surface { speed, top },
+                Move::SpindleStop => spindle = Turning::Stopped,
+                Move::FeedPerRev { on } => per_rev = on,
                 // Holes were expanded into plain moves first.
-                Move::Spindle { .. } | Move::SpindleStop | Move::Coolant { .. } | Move::Drill { .. } => {}
+                Move::Coolant { .. } | Move::Drill { .. } => {}
             }
         }
         Ok(s)
+    }
+}
+
+/// How the spindle turns, for the time a feed a revolution takes.
+#[derive(Clone, Copy)]
+enum Turning {
+    Stopped,
+    Rpm(f64),
+    Surface { speed: f64, top: f64 },
+}
+
+impl Turning {
+    /// Its speed with the tool `x` mm from the axis, rev/min: a constant surface speed's 1000 v / (2 pi x), never above its top.
+    fn rpm(self, x: f64) -> f64 {
+        match self {
+            Turning::Stopped => 0.0,
+            Turning::Rpm(rpm) => rpm,
+            Turning::Surface { speed, top } => {
+                let r = x.abs();
+                if r * 2.0 * std::f64::consts::PI * top <= 1000.0 * speed { top } else { 1000.0 * speed / (2.0 * std::f64::consts::PI * r) }
+            }
+        }
+    }
+
+    /// The minutes `len` mm takes at `feed` mm a revolution, the tool going from `x0` to `x1` mm from the axis: summed in
+    /// steps, the speed changing along it. A spindle that is not turning takes no time (the move would not be made).
+    fn minutes(self, len: f64, feed: f64, x0: f64, x1: f64) -> f64 {
+        const STEPS: usize = 32;
+        (0..STEPS)
+            .map(|k| {
+                let x = x0 + (x1 - x0) * (k as f64 + 0.5) / STEPS as f64;
+                let per_minute = feed * self.rpm(x);
+                if per_minute > 0.0 { len / STEPS as f64 / per_minute } else { 0.0 }
+            })
+            .sum()
     }
 }
 

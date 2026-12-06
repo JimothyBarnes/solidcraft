@@ -1,7 +1,7 @@
 # Post files
 
 A post tells SolidCraft's one G-code writer how to write a program for one machine's control. It is
-a JSON file. The three posts built into the app are in this folder; a machine maker's or a shop's
+a JSON file. The five posts built into the app are in this folder (three for mills, two for lathes); a machine maker's or a shop's
 own go in the **post folder**, which Post Process lists:
 
 | System | Post folder |
@@ -26,7 +26,7 @@ machine first (air cut, single block).
 
 ## A post file
 
-Start from one of the three here: copy it, change `id`, `name`, `vendor` and `version`, and change
+Start from one of the five here (a mill's or a lathe's): copy it, change `id`, `name`, `vendor` and `version`, and change
 what your control needs.
 
 | Field | What it is |
@@ -37,8 +37,9 @@ what your control needs.
 | `description` | What it writes and why (up to 2000 characters), shown when the pointer is on the post. |
 | `vendor` | Who made it (up to 100 characters). Optional. |
 | `version` | Its version, as its maker numbers them (up to 32 characters). Optional. |
-| `machine_kind` | `"mill"`. |
+| `machine_kind` | `"mill"` or `"lathe"` (below). A lathe's post writes only a turning setup's programs, a mill's only a milling setup's. |
 | `numbers` | Decimal places: `length_mm`, `length_inch` (1 to 6), `feed_mm`, `feed_inch` (0 to 4), `speed`, `dwell` (0 to 3); `strip_trailing_zeros` writes `10.` for `10.000`. Every length and feed has a decimal point. |
+| `numbers.feed_per_rev_mm`, `numbers.feed_per_rev_inch` | A lathe's feeds a revolution (G99): mm 2 to 6 places (3 if left out), inch 3 to 6 (4). |
 | `line_numbers` | `{"start": 10, "step": 10}`, or `null` for none. |
 | `comments` | `upper_case`, and `max_length` (48 to 256). Comments are always in parentheses. |
 | `modal` | `repeat_motion`, `repeat_feed`: write G0/G1/F again when unchanged. |
@@ -51,6 +52,17 @@ what your control needs.
 | `optional_stop` | `"M1"` or `"M01"`, written before every tool change but the first when Post Process asks; or leave it out. |
 | `properties` | The choices the post offers whoever posts with it (below). Optional. |
 | `sequences` | The fixed lines: `program_start`, `safe_start`, `tool_change_before`, `tool_change_after`, `operation_start`, `program_end`. Up to 50 lines each, 200 characters a line. |
+
+### A lathe's post
+A post with `machine_kind` `"lathe"` writes X as a **diameter** (the toolpath's X is the radius) and never a Y; arcs in G18
+with I a radius; at a tool change `T` and the tool's number twice, its station and its offset (`T0505`), with no M6; the
+spindle's top speed `G50 S…` on a line of its own before `G96 S… M3` (a surface speed in m/min, or ft/min in an inch
+program), `G97 S…` for an rpm; `G99` and `G98` where the feed changes to a revolution's or a minute's. It must have
+`arcs.planes` `["zx"]`, no drilling `cycles`, and no `tool_length_offset`; `xy_before_z` sends X in first after a tool change,
+then Z. Its fixed lines may send the turret home with `G53 X…` and `G53 Z…` (one axis a line) or `G28 U0 W0`. The reader
+reads its programs as a lathe's control does and refuses by name what it does not read: the canned turning cycles (G70 to
+G76), G90, G92 and G94 (a lathe's turning, threading and facing cycles), G32, M6, Y, and U or W moves. G96 with no G50 before
+it is refused too.
 
 ### Placeholders
 A fixed line may use `{program_number}`, `{program_name}`, `{units_code}` (G20 or G21),

@@ -80,6 +80,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.face", "Face", crate::checked!("cam.op.face", op_face)).icon("cam_face").doc_only()
         .contract(&TypedContract::<CamOpFaceParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a face mill, flat end mill or bull-nose end mill, face?: {top?, bottom?, stepdown?, stepover?, clear?, pattern?: zig_zag | one_way, rpm?, feed?} → id of the new operation: the stock's top down to the model's top in straight passes along X"),
+    CommandSpec::new("cam.op.turn_face", "Face (Turning)", crate::checked!("cam.op.turn_face", op_turn_face)).icon("cam_face").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnFaceParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_face?: {step?, finish_step?, leave?, past_centre?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.contour", "Contour", crate::checked!("cam.op.contour", op_contour)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<CamOpContourParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill, contour?: {top?, bottom?, stepdown?, leave?, direction?: climb | conventional, clear?, lead?: mm (the arcs on to the wall and off it; 0 for none), tabs?: {count, width?, height?}, passes?: how many passes sideways at each level, the furthest from the wall first (outside; default 1), stepover?: mm between them (default 0.4 of the tool's diameter), side?: outside | inside, openings?: [[x, y], …] (inside: a point in each opening to go round), ramp_angle?: radians (inside: default 3 degrees), rpm?, feed?} → id of the new operation: round the outside of the part at its outline (read from the model at the cut's bottom when the toolpath is worked out), the tool going down beside the stock; or, inside, round the inside of each opening's wall (a pocket's, a window's, a round hole's: read from the model where its point is, down to the floor under the point or through the part), the tool going down a ramp along the wall"),
@@ -1618,6 +1621,10 @@ fn op_face(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.face", "Face", p)
 }
 
+fn op_turn_face(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_face", "Face", p)
+}
+
 fn op_contour(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.contour", "Contour", p)
 }
@@ -1662,6 +1669,14 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => FaceOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::Face { face }))
+        }
+        "cam.op.turn_face" => {
+            let p: crate::schema::manufacture::CamOpTurnFaceParams = parse(cmd, "parameters", p)?;
+            let turn_face: solidcraft_cam::TurnFaceOp = match &p.turn_face {
+                Some(v) => parse(cmd, "turn_face", v)?,
+                None => solidcraft_cam::TurnFaceOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnFace { turn_face }))
         }
         "cam.op.contour" => {
             let p: CamOpContourParams = parse(cmd, "parameters", p)?;
@@ -1709,7 +1724,9 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
             };
             Ok((p.setup, p.name, p.tool, OperationKind::Chamfer { chamfer }))
         }
-        other => Err(bad(other, "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread or chamfer operation")),
+        other => {
+            Err(bad(other, "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning face operation"))
+        }
     }
 }
 
@@ -1885,7 +1902,8 @@ fn work(
     // Those that look at the whole tool beside what they cut (decision 0058 of the CAM work) have done so, and a
     // toolpath made by hand needs no part.
     use OperationKind::{Chamfer, Drill, Engrave, Manual};
-    if !matches!(op.operation, Manual { .. }) {
+    // A lathe's tool and bar are not a mill's cutter and block: the turning checks come with the turning simulation.
+    if !matches!(op.operation, Manual { .. }) && !op.operation.turns() {
         let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
         if !matches!(op.operation, Drill { .. } | Chamfer { .. } | Engrave { .. }) {
             worked.warnings.extend(super::cam_clear::body_warnings(s, cmd, setup, &placement, tool, &worked.toolpath));
@@ -2134,6 +2152,14 @@ fn worked_out(
             warnings.extend(super::cam_drill::thread_warnings(&found, &threaded, tool.number, thread.diameter, None));
             Ok(Worked { toolpath: done.toolpath, numbers, warnings, notes: done.notes, into_part: IntoPart::default() })
         }
+        OperationKind::TurnFace { turn_face } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            let done = turn_face.toolpath(start, tool, &placement).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev, "passes": done.passes
+            });
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
+        }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             let levels = Levels::of(op, &placement);
@@ -2293,12 +2319,14 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "contour" | "bore" => ContourOp::default().validate(tool).is_ok(),
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
+        "turn_face" => solidcraft_cam::TurnFaceOp::default().validate(tool).is_ok(),
         _ => true,
     };
-    // A lathe's tools are for turning operations only (decision 0077 of the CAM work); every operation here mills.
+    // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078).
+    let turns = operation.starts_with("turn_");
     data.tools
         .iter()
-        .filter(|t| t.kind != solidcraft_cam::ToolKind::Turning && can(t))
+        .filter(|t| (t.kind == solidcraft_cam::ToolKind::Turning) == turns && can(t))
         .map(|t| ToolChoice {
             reference: t.reference(),
             number: t.number,
@@ -2698,6 +2726,11 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
     const CMD: &str = "cam.simulate";
     let d = manufacture_data(&s.doc)?;
     let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
+    // A bar turned on a lathe is simulated as it turns, round (decision 0078 of the CAM work: P2's step 5); a block milled
+    // from it would be wrong, not a picture of what the lathe does.
+    if setup.kind == solidcraft_cam::SetupKind::Turning {
+        return Err(format!("{} turns on a lathe: Simulate does not simulate turning yet (its toolpaths are drawn, and post)", setup.name));
+    }
     let (taken, _) = taken(setup, only)?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
     let blank = blank_of(s, CMD, setup, &placement, cell)?;
@@ -3040,6 +3073,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::Slot { .. } => ("a slot operation", "slot"),
         OperationKind::Engrave { .. } => ("an engraving", "engrave"),
         OperationKind::Thread { .. } => ("a thread mill operation", "thread"),
+        OperationKind::TurnFace { .. } => ("a facing on a lathe", "turn_face"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3051,6 +3085,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.slot, "slot"),
         (&p.engrave, "engrave"),
         (&p.thread, "thread"),
+        (&p.turn_face, "turn_face"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3101,6 +3136,11 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::Thread { thread } => {
             if let Some(v) = &p.thread {
                 *thread = parse(CMD, "thread", v)?;
+            }
+        }
+        OperationKind::TurnFace { turn_face } => {
+            if let Some(v) = &p.turn_face {
+                *turn_face = parse(CMD, "turn_face", v)?;
             }
         }
     }
@@ -3425,6 +3465,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let d = load(s, cmd)?;
     let setup = d.setups.iter().find(|x| x.id == p.setup).ok_or_else(|| bad(cmd, format!("the design has no setup '{}'", p.setup)))?;
     let post = super::cam_posts::named(cmd, &p.post)?;
+    // A lathe's post for a turning setup, a mill's for a milling one (decision 0078 of the CAM work).
+    let turning = setup.kind == SetupKind::Turning;
+    if (post.machine_kind == MachineKind::Lathe) != turning {
+        let (writes_for, setup_does, wanted) = if turning { ("a mill", "turns on a lathe", "lathe") } else { ("a lathe", "mills", "mill") };
+        return Err(bad(
+            cmd,
+            format!("the {} post writes programs for {writes_for}, and setup '{}' {setup_does}: choose a {wanted}'s post", post.id, setup.name),
+        ));
+    }
     let units = match p.units.as_deref() {
         None | Some("mm") => LengthUnit::Millimetre,
         Some("inch") => LengthUnit::Inch,
@@ -3495,9 +3544,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
-    let (found, spots) = match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
-        Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
-        Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+    let (found, spots) = if turning {
+        // The revolved simulation is a later step of turning (decision 0078 of the CAM work): said every time.
+        let said = "Turning is not simulated yet: read the program, and prove it on the machine first (graphics, single block, an air cut)";
+        (vec![said.to_string()], Vec::new())
+    } else {
+        match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
+            Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
+            Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+        }
     };
     // Where each operation starts, and each thing found is, in the program as it is posted: marks of the moves
     // they are at (a thing found is at a move, and every move is kept).

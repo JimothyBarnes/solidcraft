@@ -1153,3 +1153,78 @@ fn a_post_file_with_its_new_parts_reads_back_as_it_was_written() {
     assert!(json.get("properties").is_none());
     assert_eq!(json["sequences"]["program_end"][0], plain.sequences.program_end[0].text());
 }
+
+/// A facing on a lathe as Face's toolpath has it (decision 0078): T5, feeds a revolution, 200 m/min under 3000 rev/min,
+/// flood; from X 23 (a radius) and Z 3 two passes across to past the axis, at Z 0.2 and 0.
+fn faced_on_a_lathe() -> Toolpath {
+    let nose = 25.4 / 32.0;
+    let mut moves = vec![
+        Move::ToolChange { tool: 5 },
+        Move::FeedPerRev { on: true },
+        Move::SurfaceSpeed { speed: 200.0, top: 3000.0, direction: SpindleDirection::Clockwise },
+        Move::Coolant { mode: Coolant::Flood },
+        Move::Rapid { to: p(23.0, 0.0, 3.0) },
+    ];
+    for z in [0.2, 0.0] {
+        moves.extend([
+            Move::Rapid { to: p(23.0, 0.0, z) },
+            Move::Linear { to: p(-nose, 0.0, z), feed: 0.25 },
+            Move::Rapid { to: p(-nose, 0.0, z + 2.0) },
+            Move::Rapid { to: p(23.0, 0.0, z + 2.0) },
+        ]);
+    }
+    moves.extend([Move::Rapid { to: p(23.0, 0.0, 3.0) }, Move::Coolant { mode: Coolant::Off }, Move::SpindleStop]);
+    Toolpath { start: p(23.0, 0.0, 3.0), moves }
+}
+
+#[test]
+fn a_facing_on_a_lathe_posts_in_diameters_with_its_top_speed_first_and_reads_back() {
+    // Both lathe posts: the turret home, then T0505 (station and offset, no M6), G99, the top speed on its own line before
+    // G96, M03 with it; X in first, then Z; X a diameter (46 for 23 from the axis, -1.588 for the nose past it); one M a
+    // line; no Y, no G90, G91 or G94. Each reads back to the moves it was written from (`write` checks it).
+    for (id, home) in [("haas_lathe", vec!["G53 X0.", "G53 Z0."]), ("fanuc_lathe", vec!["G28 U0. W0."])] {
+        let post = Post::builtin(id).unwrap();
+        let posted = post.write(&faced_on_a_lathe(), &ctx()).unwrap();
+        let lines: Vec<&str> = posted.text.lines().map(unnumbered).collect();
+        let at = |line: &str| lines.iter().position(|l| l.starts_with(line)).unwrap_or_else(|| panic!("{id}: no `{line}` in\n{}", posted.text));
+        let t = at("T0505");
+        assert!(home.iter().all(|h| at(h) < t), "{id}: home before the tool\n{}", posted.text);
+        assert!(t < at("G99") && at("G99") < at("G50 S3000") && at("G50 S3000") + 1 == at("G96 S200 M3"), "{id}\n{}", posted.text);
+        assert_eq!(lines[at("G0 X46.")..at("G0 X46.") + 2], ["G0 X46.", "Z3."], "{id}: X in first, then Z");
+        // -1.5875 (25.4 / 16) to three places.
+        assert!(lines.iter().any(|l| l.starts_with("G1 X-1.58") && l.ends_with("F0.25")), "{id}\n{}", posted.text);
+        for l in &lines {
+            // The words, not the comments.
+            let code = l.split('(').next().unwrap_or_default();
+            assert!(
+                !code.contains('Y') && !code.contains("M6") && !code.contains("G90") && !code.contains("G91") && !code.contains("G94"),
+                "{id}: {l}"
+            );
+            assert!(code.matches('M').count() <= 1, "{id}: one M a line: {l}");
+        }
+        assert!(max_difference(&posted.written, &posted.read_back.toolpath) < 1e-3, "{id}");
+        // In inches: 656 ft/min, 0.0098 in a revolution, X 1.8110 a diameter.
+        let inch = post.write(&faced_on_a_lathe(), &ProgramContext { units: LengthUnit::Inch, ..ctx() }).unwrap();
+        for word in ["G96 S656 M3", "F0.0098", "G0 X1.811"] {
+            assert!(inch.text.contains(word), "{id} inch: no {word}\n{}", inch.text);
+        }
+    }
+}
+
+#[test]
+fn a_lathes_post_refuses_what_a_lathe_cannot_do_and_a_mills_refuses_a_lathes_toolpath() {
+    let lathe = Post::builtin("haas_lathe").unwrap();
+    // Off the plane through the axis.
+    let mut off = faced_on_a_lathe();
+    off.moves[4] = Move::Rapid { to: p(23.0, 1.0, 3.0) };
+    assert!(lathe.write(&off, &ctx()).unwrap_err().to_string().contains("Y must be 0"));
+    // The mill's posts: a lathe's spindle and feeds are not theirs.
+    for id in ["haas_mill", "fanuc_mill", "rs274"] {
+        let said = Post::builtin(id).unwrap().write(&faced_on_a_lathe(), &ctx()).unwrap_err().to_string();
+        assert!(said.contains("turns on a lathe"), "{id}: {said}");
+    }
+    // A lathe's post with a length offset or a drilling cycle is not one.
+    let mut json: serde_json::Value = serde_json::from_str(include_str!("../posts/haas_lathe.json")).unwrap();
+    json["tool_length_offset"] = serde_json::json!("G43 H{tool}");
+    assert!(Post::from_json(&json.to_string()).is_err());
+}
