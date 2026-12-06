@@ -282,7 +282,7 @@ impl TurningToolForm {
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_tool_create");
         let ready = self.tool().is_some();
-        let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_turning_tool"), "cam_turning_tool", &title)
+        let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_turning_tool"), "cam_tool", &title)
             .placed(pivot, at)
             .cards(TURNING_CARDS)
             .fields()
