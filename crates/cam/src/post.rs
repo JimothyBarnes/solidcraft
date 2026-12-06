@@ -1218,6 +1218,12 @@ impl<'a> Writer<'a> {
                 self.spindle_speed = s.parse().ok();
                 self.written.push(*m);
             }
+            // A lathe's spindle and feeds (decision 0078 of the CAM work): only a lathe's post writes them.
+            Move::SurfaceSpeed { .. } | Move::FeedPerRev { .. } => {
+                return Err(Error::BadPost(
+                    "this toolpath turns on a lathe (constant surface speed, feed a revolution); this post writes programs for mills".into(),
+                ));
+            }
             Move::SpindleStop => {
                 self.emit("M5".into());
                 self.spindle_on = false;

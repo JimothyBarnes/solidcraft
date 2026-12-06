@@ -43,6 +43,7 @@ mod slot;
 mod thread;
 mod tool;
 mod toolpath;
+mod turn_face;
 mod turning_tool;
 mod units;
 mod warning;
@@ -94,6 +95,7 @@ pub use toolpath::{
     ARC_RADIUS_TOLERANCE, ARC_RADIUS_TOLERANCE_INCH, ArcDirection, Coolant, Drawn, MAX_DWELL_SECONDS, MAX_FEED, MAX_MOVES, MAX_SPINDLE_RPM,
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
+pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
 pub use turning_tool::{
     Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,
     read_insert_code, thinned,

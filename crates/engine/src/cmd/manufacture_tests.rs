@@ -527,7 +527,7 @@ fn a_form_previews_an_operation_before_it_is_made() {
         (
             "cam.post",
             json!({"setup": "setup-1", "post": "rs274"}),
-            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread or chamfer operation",
+            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning face operation",
         ),
     ] {
         let said = why(&s, command, params.clone());
@@ -6612,4 +6612,35 @@ fn a_lathes_tool_is_kept_with_its_insert_and_holder_and_kept_out_of_milling() {
     let mut broken = cnmg432();
     (broken["number"], broken["turning"]["insert"]["nose_radius"]) = (json!(7), json!(9.0));
     assert!(refused(&mut s, "cam.tool.create", json!({"tool": broken})).contains("nose radius"));
+}
+
+/// Decision 0078: Face on a lathe. A shaft Ø 40 on the ST-10, the bar 1 mm over on the face; T5 a CNMG in a 95° holder.
+/// `cam.op.turn_face` makes the operation; its toolpath is the rough at Z 0.2 and the finish at Z 0, each from X 23 to the
+/// nose radius past the axis, at 300 m/min under 3000 rev/min. Only lathe tools are offered to it, and a milling operation
+/// on the turning setup, or Face on a lathe on a milling one, is refused.
+#[test]
+fn face_on_a_lathe_faces_the_bar_down_to_the_part_in_passes_across_the_axis() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    let offered: Vec<u32> = crate::cmd::manufacture_tools(&s.doc, "turn_face").iter().map(|t| t.number).collect();
+    assert_eq!(offered, vec![5]);
+    run(&mut s, "cam.op.turn_face", json!({"setup": "setup-1", "tool": 5}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let n = &t["numbers"];
+    assert_eq!((n["surface_speed"].clone(), n["top_speed"].clone(), n["feed_per_rev"].clone()), (json!(300.0), json!(3000.0), json!(0.25)));
+    let passes: Vec<f64> = n["passes"].as_array().unwrap().iter().filter_map(Value::as_f64).collect();
+    assert!(passes.len() == 2 && (passes[0] - 0.2).abs() < 1e-9 && passes[1].abs() < 1e-9, "{passes:?}");
+    let cuts: Vec<&Value> = t["toolpath"]["moves"].as_array().unwrap().iter().filter(|m| m["kind"] == "linear").collect();
+    assert_eq!(cuts.len(), 2);
+    for cut in cuts {
+        assert!((cut["to"][0].as_f64().unwrap() + 25.4 / 32.0).abs() < 1e-9, "{cut}");
+    }
+    // A milling operation on the turning setup, and Face on a lathe on a milling setup.
+    let said = refused(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 5}));
+    assert!(said.contains("lathe's tool") || said.contains("turning setup"), "{said}");
+    run(&mut s, "cam.setup.create", json!({}));
+    let said = refused(&mut s, "cam.op.turn_face", json!({"setup": "setup-2", "tool": 5}));
+    assert!(said.contains("turning setup on a lathe"), "{said}");
 }

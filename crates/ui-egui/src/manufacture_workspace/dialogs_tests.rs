@@ -78,6 +78,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::Import(_)) => "import",
         Some(Dialog::Setup(_)) => "setup",
         Some(Dialog::TurningTool(_)) => "turning_tool",
+        Some(Dialog::TurnFace(_)) => "turn_face",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
         Some(Dialog::Pocket(_)) => "pocket",
@@ -104,6 +105,13 @@ fn turning_tool_form(h: &mut Harness) -> &mut TurningToolForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurningTool(form)) => form,
         _ => panic!("Add Tool for a lathe is not open"),
+    }
+}
+
+fn turn_face_form(h: &mut Harness) -> &mut TurnFaceForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurnFace(form)) => form,
+        _ => panic!("Face on a lathe is not open"),
     }
 }
 
@@ -7772,4 +7780,42 @@ fn add_tool_on_a_lathe_builds_an_insert_in_its_holder_and_draws_it() {
     h.frames(2);
     assert_eq!(open(&h), "turning_tool");
     press(&mut h, "Cancel");
+}
+
+#[test]
+fn face_on_a_turning_setup_faces_the_bar_with_a_lathe_tool_made_from_its_form() {
+    // Decision 0078 of the CAM work. A shaft Ø 40 on the ST-10. Face on its turning setup is Face on a lathe: with no lathe
+    // tool it says so, and New Tool opens the lathe's Add Tool, whose tool comes back picked. The facing is worked out as it
+    // is set: two passes (the rough and the finish), the speed and feed from the tool's preset (200 m/min, 0.25 mm a
+    // revolution) under 3000 rev/min, a nose radius past the axis. Create makes it, drawn in the browser with Face's icon.
+    // Contour there is for a milling setup, and says so.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.op.face");
+    assert_eq!(open(&h), "turn_face");
+    assert!(h.widget(tr("manufacture.no_tool_for_turn_face")).is_some());
+    press(&mut h, tr("manufacture.new_tool"));
+    assert_eq!(open(&h), "turning_tool");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "turn_face", "{:?}", h.app.status);
+    h.frames(3);
+    let form = turn_face_form(&mut h);
+    assert!(form.missing().is_none());
+    assert_eq!((form.top_speed, form.surface_speed, form.feed_per_rev), (3000.0, 200.0, 0.25));
+    assert!((form.past_centre - 25.4 / 32.0).abs() < 1e-9, "{}", form.past_centre);
+    assert!(h.widget("2").is_some(), "two passes");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let op = data(&mut h)["setups"][0]["operations"][0].clone();
+    assert_eq!((op["operation"]["kind"].clone(), op["tool"].clone()), (json!("turn_face"), json!(1)));
+    let made = h.app.run("cam.op.toolpath", json!({"id": "op-1"})).unwrap();
+    assert_eq!(made["numbers"]["passes"].as_array().map(Vec::len), Some(2));
+    // A milling operation on the turning setup: said, no form.
+    ribbon(&mut h, "cam.op.contour");
+    assert_eq!(open(&h), "none");
+    assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains(tr("manufacture.turning_setup_no_milling"))), "{:?}", h.app.status);
 }
