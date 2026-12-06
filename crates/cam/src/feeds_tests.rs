@@ -27,6 +27,7 @@ fn own_speed() -> Tool {
         coolant: Coolant::Off,
         cutting_data: vec![],
         overrides: Overrides { rpm: Some(5000.0), feed: None },
+        turning: None,
     }
 }
 

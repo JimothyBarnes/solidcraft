@@ -141,6 +141,7 @@ fn a_tool_is_as_wide_as_the_widest_of_its_cutter_shank_and_holder_up_to_there() 
         coolant: Coolant::Flood,
         cutting_data: vec![CuttingData { material: "aluminium".into(), surface_speed: 100.0, chip_load: 0.05, plunge_factor: 0.5, ramp_factor: 0.5 }],
         overrides: Overrides::default(),
+        turning: None,
     };
     for (up, wide) in [
         (-1.0, 0.0),

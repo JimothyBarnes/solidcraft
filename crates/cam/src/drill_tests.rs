@@ -40,6 +40,7 @@ fn drill10() -> Tool {
         coolant: Coolant::Flood,
         cutting_data: vec![CuttingData { material: "aluminium".into(), surface_speed: 100.0, chip_load: 0.1, plunge_factor: 0.5, ramp_factor: 0.5 }],
         overrides: Overrides::default(),
+        turning: None,
     }
 }
 

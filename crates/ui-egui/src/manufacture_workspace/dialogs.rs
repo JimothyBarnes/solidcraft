@@ -34,6 +34,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
+pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
 /// work). Each kind of form keeps the tab it shows.
@@ -65,6 +66,7 @@ mod pocket;
 mod simulate;
 mod slot;
 mod thread;
+mod turning_tool;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
 pub(crate) use contour::ContourForm;
@@ -78,6 +80,8 @@ pub(crate) use thread::ThreadForm;
 /// The open form.
 pub(crate) enum Dialog {
     Tool(ToolForm),
+    /// A lathe's tool, built from its insert and holder (decision 0077 of the CAM work).
+    TurningTool(TurningToolForm),
     Library(LibraryForm),
     Import(ImportForm),
     Setup(SetupForm),
@@ -348,6 +352,12 @@ const ORIGINS: [(&str, [&str; 3]); 5] = [
     ("manufacture.origin_top_back_left", ["min", "max", "max"]),
     ("manufacture.origin_top_back_right", ["max", "max", "max"]),
 ];
+/// Where New Setup can put the work origin on a lathe (decision 0076 of the CAM work): on the spindle axis, at the part's
+/// finished front face or at the stock's: the label, and the box it is a point of.
+const ORIGINS_TURNING: [(&str, &str); 2] = [("manufacture.origin_part_face", "model_box"), ("manufacture.origin_stock_face", "stock_box")];
+/// A bar's stock past the part's back on a lathe, mm: room for the part-off blade and the chuck.
+const BAR_BACK: f64 = 10.0;
+
 /// The drilling cycles Drill offers: the command's word and the label.
 const CYCLES: [(&str, &str); 5] = [
     ("drill", "manufacture.cycle_drill"),
@@ -376,12 +386,21 @@ fn machine_index(id: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether the `index`th of the machines this version knows is a lathe.
+fn is_lathe(index: usize) -> bool {
+    solidcraft_engine::cmd::BUILTIN_MACHINES.get(index).is_some_and(|m| m.kind == solidcraft_engine::cmd::MachineKind::Lathe)
+}
+
 /// The machines a setup can be on, as New Setup offers them: each with its top speed.
 fn machine_labels() -> Vec<String> {
     solidcraft_engine::cmd::BUILTIN_MACHINES
         .iter()
         .map(|m| {
-            let name = if m.name.is_empty() { tr("manufacture.machine_generic_mill") } else { m.name };
+            let generic = match m.kind {
+                solidcraft_engine::cmd::MachineKind::Mill => tr("manufacture.machine_generic_mill"),
+                solidcraft_engine::cmd::MachineKind::Lathe => tr("manufacture.machine_generic_lathe"),
+            };
+            let name = if m.name.is_empty() { generic } else { m.name };
             solidcraft_ui_text::format("manufacture.setup_machine_choice", &[("name", name), ("rpm", &format!("{}", m.max_rpm.round()))])
         })
         .collect()
@@ -1142,6 +1161,8 @@ pub(crate) struct ToolForm {
     /// The tool being changed, when the form changes one, by its reference.
     editing: Option<Edited>,
     pub error: Option<String>,
+    /// Whether the form asks to be a lathe's tool's instead (decision 0077 of the CAM work).
+    pub to_lathe: bool,
 }
 
 impl ToolForm {
@@ -1188,6 +1209,7 @@ impl ToolForm {
             taken: Worked::new(),
             editing: None,
             error: None,
+            to_lathe: false,
         }
     }
 
@@ -1222,6 +1244,7 @@ impl ToolForm {
             chip_load: data.map_or(if inch { 0.0508 } else { 0.05 }, |c| c.chip_load),
             rpm: tool.overrides.rpm.unwrap_or(0.0),
             typed_rpm: tool.overrides.rpm.is_some(),
+            to_lathe: false,
             taken: Worked::new(),
             editing: Some(Edited { id: json!(tool.reference()), title: format!("T{number} {}", tool.name), base, ..Edited::default() }),
             error: None,
@@ -1439,7 +1462,11 @@ impl ToolForm {
     }
 
     fn fields(&mut self, ui: &mut egui::Ui, units: &str, decimals: u8) {
-        let (kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
+        let (mut kinds, coolants) = (labels(&KINDS), labels(&COOLANTS));
+        // After the milling kinds, a lathe's tool: the form for one (decision 0077 of the CAM work).
+        if self.editing.is_none() {
+            kinds.push(tr("manufacture.kind_turning"));
+        }
         helped(ui, "manufacture.help_tool_number", |ui| {
             ui_kit::row(ui, tr("manufacture.tool_number"), |ui| ui_kit::whole_number_field(ui, &mut self.number, 1..=99_999, ""))
         });
@@ -1447,6 +1474,9 @@ impl ToolForm {
         helped_named(ui, tr_label("Name"), "manufacture.help_tool_name", |ui| ui_kit::text_field(ui, &mut self.name, &usual_name));
         let kind = self.kind;
         helped(ui, "manufacture.help_tool_type", |ui| ui_kit::choice_row(ui, tr_label("Type"), "manufacture_tool_kind", &mut self.kind, &kinds));
+        if self.kind >= KINDS.len() {
+            (self.kind, self.to_lathe) = (kind, true);
+        }
         if self.kind != kind && !self.typed_flutes {
             self.flutes = self.usual_flutes();
         }
@@ -1730,6 +1760,9 @@ pub(crate) struct SetupForm {
     /// Which of the machines this version knows the setup is on (`solidcraft_engine::cmd::BUILTIN_MACHINES`):
     /// the generic mill first.
     pub machine: usize,
+    /// Whether the machine was a lathe when the stock's rows were last set for one (decision 0076 of the CAM work): another
+    /// kind of machine picked sets them as that kind's are at first.
+    was_lathe: bool,
     /// How high above the stock's top the tool travels between cuts and operations (clearance)
     /// and how high it lifts within one (retract), mm.
     pub clearance: f64,
@@ -1921,13 +1954,16 @@ impl SetupForm {
         let data = manufacture_data(&app.session.doc).unwrap_or_default();
         let inch = imperial(&super::units(app));
         let over = if inch { 1.016 } else { 1.0 };
+        // On the machine the design's last setup is on: a shop's setups are mostly for one.
+        let machine = data.setups.last().map_or(0, |setup| machine_index(setup.machine.as_deref()));
+        let lathe = is_lathe(machine);
         let mut form = SetupForm {
             name: String::new(),
             side: over,
             top: over,
-            bottom: 0.0,
-            // On the machine the design's last setup is on: a shop's setups are mostly for one.
-            machine: data.setups.last().map_or(0, |setup| machine_index(setup.machine.as_deref())),
+            bottom: if lathe { made_up(app, BAR_BACK) } else { 0.0 },
+            machine,
+            was_lathe: lathe,
             clearance: if inch { 25.4 } else { 25.0 },
             retract: if inch { 5.08 } else { 5.0 },
             origin: 0,
@@ -1960,18 +1996,36 @@ impl SetupForm {
         // A box round the model with the same stock on all four sides, and the origin at one of
         // the stock's top points the form offers, selected on the model or a sketch, or a point,
         // turned as the model is.
+        // On a lathe (decision 0076 of the CAM work), a bar: its stock on the radius, on the face and past the back, and the
+        // origin on the axis at one of the two front faces.
+        let lathe = base["kind"] == "turning";
         let offset = |side: &str| base["stock"]["offsets"][side].as_f64();
-        let (Some(side), Some(top), Some(bottom)) = (offset("x_min"), offset("z_max"), offset("z_min")) else { return Err(other()) };
-        let even = ["x_max", "y_min", "y_max"].iter().all(|k| offset(k).is_some_and(|v| (v - side).abs() < 1e-9));
+        let bar = |key: &str| base["stock"][key].as_f64();
+        let (side, top, bottom, even) = if lathe {
+            (bar("radial"), bar("z_max"), bar("z_min"), true)
+        } else {
+            let side = offset("x_min");
+            (
+                side,
+                offset("z_max"),
+                offset("z_min"),
+                ["x_max", "y_min", "y_max"].iter().all(|k| offset(k).is_some_and(|v| side.is_some_and(|s| (v - s).abs() < 1e-9))),
+            )
+        };
+        let (Some(side), Some(top), Some(bottom)) = (side, top, bottom) else { return Err(other()) };
         let anchor = &base["wcs"]["origin"]["anchor"];
+        let kind = base["wcs"]["origin"]["kind"].as_str().unwrap_or_default();
         let own = OwnOrigin::kept(app, &base["wcs"]["origin"]);
-        let origin = match (&own, base["wcs"]["origin"]["kind"] == "stock_box") {
-            (Some(_), _) => Some(ORIGINS.len()),
-            (None, true) => ORIGINS.iter().position(|o| json!({"x": o.1[0], "y": o.1[1], "z": o.1[2]}) == *anchor),
+        let on_axis = *anchor == json!({"x": "center", "y": "center", "z": "max"});
+        let origin = match (&own, lathe) {
+            (Some(_), false) => Some(ORIGINS.len()),
+            (Some(_), true) => Some(ORIGINS_TURNING.len()),
+            (None, false) if kind == "stock_box" => ORIGINS.iter().position(|o| json!({"x": o.1[0], "y": o.1[1], "z": o.1[2]}) == *anchor),
+            (None, true) => ORIGINS_TURNING.iter().position(|o| o.1 == kind).filter(|_| on_axis),
             (None, false) => None,
         };
         let turn = Turn::kept(&base["wcs"]["orientation"]);
-        let shown = base["stock"]["kind"] == "relative_box" && even;
+        let shown = base["stock"]["kind"] == if lathe { "relative_cylinder" } else { "relative_box" } && even;
         let (Some(origin), Some(turn)) = (origin.filter(|_| shown), turn) else { return Err(other()) };
         let mut form = SetupForm {
             name: setup.name.clone(),
@@ -1979,6 +2033,7 @@ impl SetupForm {
             top,
             bottom,
             machine: machine_index(setup.machine.as_deref()),
+            was_lathe: lathe,
             clearance: setup.safe_heights.clearance,
             retract: setup.safe_heights.retract,
             origin,
@@ -2038,15 +2093,24 @@ impl SetupForm {
     /// The `cam.setup.create` parameters, or `cam.setup.edit`'s for the setup being changed. The
     /// bodies are not given while the setup lists none, so it goes on listing none.
     pub fn params(&self) -> Value {
+        let lathe = self.lathe();
         let [x, y, z] = ORIGINS.get(self.origin).or(ORIGINS.first()).map_or(["center", "center", "max"], |o| o.1);
+        let on_axis = json!({"x": "center", "y": "center", "z": "max"});
         let origin = match &self.own {
-            Some(own) if self.origin >= ORIGINS.len() => own.params(),
+            Some(own) if self.origin >= self.origin_count() => own.params(),
+            _ if lathe => json!({"kind": ORIGINS_TURNING.get(self.origin).map_or("model_box", |o| o.1), "anchor": on_axis}),
             _ => json!({"kind": "stock_box", "anchor": {"x": x, "y": y, "z": z}}),
         };
-        let mut params = json!({
-            "stock": {"kind": "relative_box", "offsets": {
+        // On a lathe a bar (decision 0076 of the CAM work): the stock on the radius, on the face and past the back.
+        let stock = if lathe {
+            json!({"kind": "relative_cylinder", "radial": self.side, "z_min": self.bottom, "z_max": self.top})
+        } else {
+            json!({"kind": "relative_box", "offsets": {
                 "x_min": self.side, "x_max": self.side, "y_min": self.side, "y_max": self.side, "z_min": self.bottom, "z_max": self.top
-            }},
+            }})
+        };
+        let mut params = json!({
+            "stock": stock,
             "wcs": {"origin": origin, "orientation": self.turn.params()},
             "work_offset": self.work_offset.min(5) + 1,
             "safe_heights": {"clearance": self.clearance, "retract": self.retract},
@@ -2117,7 +2181,7 @@ impl SetupForm {
         let Some(picked) = super::picking::clicked_origin(app, ctx) else { return };
         match manufacture_click_origin(&app.session, &picked) {
             Ok(selected) => {
-                (self.own, self.origin) = (Some(OwnOrigin::Selected(selected)), ORIGINS.len());
+                (self.own, self.origin) = (Some(OwnOrigin::Selected(selected)), self.origin_count());
                 (self.selecting, self.not_taken) = (false, None);
             }
             Err(why) => self.not_taken = Some(why),
@@ -2184,26 +2248,58 @@ impl SetupForm {
     /// What to check about how the origin selected is found now, if anything.
     fn origin_note(&self, app: &SolveApp) -> Option<String> {
         match &self.own {
-            Some(OwnOrigin::Selected(selected)) if self.origin >= ORIGINS.len() => manufacture_origin_note(&app.session, &selected.reference),
+            Some(OwnOrigin::Selected(selected)) if self.origin >= self.origin_count() => manufacture_origin_note(&app.session, &selected.reference),
             _ => None,
         }
     }
 
     /// The stock's size along X, Y and Z, in the units shown.
     fn stock_size(&self, units: &str, decimals: u8) -> Option<String> {
-        let size = self.placed.get()?.1.stock.size();
+        let placed = self.placed.get()?.1;
+        let size = placed.stock.size();
         let (per, unit) = unit_scale(units);
         let places = usize::from(decimals.min(8));
+        // A bar: its diameter and its length.
+        if placed.round {
+            return Some(format!("Ø {:.places$} × {:.places$} {unit}", size.x * per, size.z * per));
+        }
         Some(format!("{:.places$} × {:.places$} × {:.places$} {unit}", size.x * per, size.y * per, size.z * per))
+    }
+
+    /// Whether the machine picked is a lathe (decision 0076 of the CAM work).
+    pub(crate) fn lathe(&self) -> bool {
+        is_lathe(self.machine)
+    }
+
+    /// How many of the stock's points New Setup offers for the origin on the machine picked.
+    fn origin_count(&self) -> usize {
+        if self.lathe() { ORIGINS_TURNING.len() } else { ORIGINS.len() }
+    }
+
+    /// Another kind of machine picked: the stock's rows and the origin as that kind's are at first.
+    fn follow_machine(&mut self, app: &SolveApp) {
+        let lathe = self.lathe();
+        if lathe == self.was_lathe {
+            return;
+        }
+        // An origin selected on the model stays the one; one of the stock's points is the new kind's first.
+        let was = if self.was_lathe { ORIGINS_TURNING.len() } else { ORIGINS.len() };
+        let selected = self.own.is_some() && self.origin >= was;
+        self.was_lathe = lathe;
+        self.bottom = if lathe { made_up(app, BAR_BACK) } else { 0.0 };
+        self.origin = if selected { self.origin_count() } else { 0 };
     }
 
     fn show(mut self, app: &mut SolveApp, ctx: &egui::Context, units: &str, decimals: u8) -> Option<SetupForm> {
         self.select(app, ctx);
         self.select_z(app, ctx);
         self.select_x(app, ctx);
+        self.follow_machine(app);
         self.refresh(app);
+        let lathe = self.lathe();
         let own = self.own.as_ref().map(|own| own.label(units, decimals));
-        let origins: Vec<&str> = ORIGINS.iter().map(|o| tr(o.0)).chain(own.as_deref()).collect();
+        let points: Vec<&str> = if lathe { ORIGINS_TURNING.iter().map(|o| tr(o.0)).collect() } else { ORIGINS.iter().map(|o| tr(o.0)).collect() };
+        let origins: Vec<&str> = points.into_iter().chain(own.as_deref()).collect();
         let origin_note = self.origin_note(app);
         let machines = machine_labels();
         let machines: Vec<&str> = machines.iter().map(String::as_str).collect();
@@ -2243,15 +2339,23 @@ impl SetupForm {
                     }
                 }
                 form_tabs::group(ui, "manufacture.group_stock");
-                helped(ui, "manufacture.help_setup_stock_side", |ui| {
-                    ui_kit::row(ui, tr("manufacture.setup_stock_side"), |ui| ui_kit::length_field(ui, &mut self.side, units, decimals))
-                });
-                helped(ui, "manufacture.help_setup_stock_top", |ui| {
-                    ui_kit::row(ui, tr("manufacture.setup_stock_top"), |ui| ui_kit::length_field(ui, &mut self.top, units, decimals))
-                });
-                helped(ui, "manufacture.help_setup_stock_bottom", |ui| {
-                    ui_kit::row(ui, tr("manufacture.setup_stock_bottom"), |ui| ui_kit::length_field(ui, &mut self.bottom, units, decimals))
-                });
+                // On a lathe a bar (decision 0076 of the CAM work): its stock on the radius, on the face, and past the back.
+                let rows = if lathe {
+                    [
+                        ("manufacture.help_setup_bar_radial", "manufacture.setup_bar_radial"),
+                        ("manufacture.help_setup_bar_face", "manufacture.setup_bar_face"),
+                        ("manufacture.help_setup_bar_back", "manufacture.setup_bar_back"),
+                    ]
+                } else {
+                    [
+                        ("manufacture.help_setup_stock_side", "manufacture.setup_stock_side"),
+                        ("manufacture.help_setup_stock_top", "manufacture.setup_stock_top"),
+                        ("manufacture.help_setup_stock_bottom", "manufacture.setup_stock_bottom"),
+                    ]
+                };
+                for ((help, label), value) in rows.into_iter().zip([&mut self.side, &mut self.top, &mut self.bottom]) {
+                    helped(ui, help, |ui| ui_kit::row(ui, tr(label), |ui| ui_kit::length_field(ui, value, units, decimals)));
+                }
                 if let Some(size) = &size {
                     ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
                 }
@@ -2268,13 +2372,23 @@ impl SetupForm {
                 if let Some(note) = &origin_note {
                     ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
                 }
-                helped(ui, "manufacture.help_setup_orientation", |ui| ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words()));
+                // On a lathe the spindle's axis, Z along it, the way round from the chuck to the part's free end.
+                if lathe {
+                    let along =
+                        axis_name(self.turn.z).map_or(String::new(), |z| solidcraft_ui_text::format("manufacture.spindle_along", &[("z", z)]));
+                    helped(ui, "manufacture.help_setup_spindle_axis", |ui| ui_kit::value_row(ui, tr("manufacture.setup_spindle_axis"), &along));
+                } else {
+                    helped(ui, "manufacture.help_setup_orientation", |ui| {
+                        ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words())
+                    });
+                }
                 // Two rows, so the form keeps its width: turning it by steps, and taking it from the model.
                 ui.horizontal_wrapped(|ui| {
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_flip"), "turn_around", true, false).clicked() {
                         self.turn = self.turn.flipped();
                     }
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked() {
+                    // About a lathe's spindle a part is the same however it is turned: no Rotate 90°, no X edge.
+                    if !lathe && ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked() {
                         self.turn = self.turn.rotated();
                     }
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
@@ -2285,7 +2399,7 @@ impl SetupForm {
                     if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select"), "plane", true, false).clicked() {
                         (self.selecting_z, self.selecting, self.selecting_x, self.not_taken) = (!self.selecting_z, false, false, None);
                     }
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked() {
+                    if !lathe && ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked() {
                         (self.selecting_x, self.selecting, self.selecting_z, self.not_taken) = (!self.selecting_x, false, false, None);
                     }
                 });
@@ -4021,6 +4135,22 @@ impl Posted {
     }
 }
 
+/// Whether the setup the viewport draws is a turning one (decision 0076 of the CAM work): Add Tool then builds a lathe's tool.
+fn turning_active(app: &SolveApp) -> bool {
+    let Ok(data) = manufacture_data(&app.session.doc) else { return false };
+    let active = app.manufacture_workspace.active_setup.as_deref();
+    data.setups
+        .iter()
+        .find(|s| Some(s.id.as_str()) == active)
+        .or(data.setups.first())
+        .is_some_and(|s| serde_json::to_value(s.kind).is_ok_and(|k| k == "turning"))
+}
+
+/// Whether the design's tool `reference` is a lathe's.
+fn is_lathe_tool(app: &SolveApp, reference: u32) -> bool {
+    manufacture_data(&app.session.doc).ok().and_then(|data| data.tool(reference).ok().map(|t| t.turning.is_some())).unwrap_or(false)
+}
+
 /// Opens the form of a Manufacture command that was started (the ribbon, the command search, a
 /// shortcut): whether `id` has one. Started outside Manufacture, the form opens there; when
 /// Manufacture can't be entered now, the reason goes to the status line and nothing opens.
@@ -4067,6 +4197,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         return true;
     }
     app.manufacture_workspace.dialog = Some(match id {
+        "cam.tool.create" if turning_active(app) => Dialog::TurningTool(TurningToolForm::new(app)),
         "cam.tool.create" => Dialog::Tool(ToolForm::new(app)),
         "cam.tool.list" => Dialog::Library(LibraryForm::new()),
         "cam.library.import" => Dialog::Import(ImportForm::new()),
@@ -4110,6 +4241,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
     app.manufacture_workspace.resume = None;
     super::picking::stop(app);
     let form = match target {
+        Target::Tool(reference) if is_lathe_tool(app, *reference) => TurningToolForm::edit(app, *reference).map(Dialog::TurningTool),
         Target::Tool(reference) => ToolForm::edit(app, *reference).map(Dialog::Tool),
         Target::Setup(id) => SetupForm::edit(app, id).map(Dialog::Setup),
         Target::Operation(id) => kept_operation(app, id).and_then(|(.., kind, _)| match kind.as_str() {
@@ -4154,7 +4286,14 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (units, decimals) = (super::units(app), app.preferences.length_decimals);
     ctx.data_mut(|d| d.insert_temp(units_memory(), units.clone()));
     let kept = match dialog {
-        Dialog::Tool(form) => form.show(app, ctx, &units, decimals).map(Dialog::Tool),
+        Dialog::Tool(form) => match form.show(app, ctx, &units, decimals) {
+            Some(form) if form.to_lathe => Some(Dialog::TurningTool(TurningToolForm::new(app))),
+            other => other.map(Dialog::Tool),
+        },
+        Dialog::TurningTool(form) => match form.show(app, ctx, &units, decimals) {
+            Some(form) if form.to_milling => Some(Dialog::Tool(ToolForm::new(app))),
+            other => other.map(Dialog::TurningTool),
+        },
         Dialog::Library(form) => form.show(app, ctx, &units, decimals).map(Dialog::Library),
         Dialog::Import(form) => form.show(app, ctx, &units, decimals).map(Dialog::Import),
         Dialog::Setup(form) => form.show(app, ctx, &units, decimals).map(Dialog::Setup),
