@@ -7,7 +7,7 @@ use solidcraft_theme::Tokens;
 use solidcraft_ui_text::{tr, tr_label};
 
 use super::form_tabs::helped_row;
-use super::{ANY_MATERIAL, Edited, TOOL_CARDS, TOOL_PICTURE, Worked, form_tabs, refusal, surface_speed_field, window_words};
+use super::{ANY_MATERIAL, Edited, Worked, form_tabs, refusal, surface_speed_field, window_words};
 use crate::SolveApp;
 use crate::ui_kit;
 
@@ -52,6 +52,10 @@ const PRESETS: &[Preset] = &[
     Preset { kind: 2, side: 0, shape: 0, insert: [12.7, 4.7625, 0.79375, 0.0], holder: [90.0, 20.0, 20.0, 125.0, 5.0], blade: BLADE, thread: THREAD },
 ];
 const BLADE: [f64; 3] = [3.0, 20.0, 0.2];
+/// The drawing's width, and its greatest height, in form cards: a detail of the tool's head, square, beside the fields; and
+/// the window's width, with room for both.
+const TURNING_PICTURE: f32 = 0.85;
+const TURNING_CARDS: f32 = 2.5;
 const THREAD: [f64; 4] = [60.0, 0.1, 0.5, 3.0];
 
 /// The form for a lathe's tool.
@@ -169,6 +173,7 @@ impl TurningToolForm {
         [self.cutting_edge_angle, self.shank_width, self.shank_height, self.length, self.overhang] = p.holder;
         self.style = STYLES.iter().position(|s| (s.1 - self.cutting_edge_angle).abs() < 1e-9).unwrap_or(STYLES.len());
         (self.blade, self.thread) = (p.blade, p.thread);
+        self.code.clear();
     }
 
     /// The tool as the form has it, as `cam.tool.create` takes its turning part.
@@ -277,17 +282,17 @@ impl TurningToolForm {
         let ready = self.tool().is_some();
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_turning_tool"), "cam_turning_tool", &title)
             .placed(pivot, at)
-            .cards(TOOL_CARDS)
+            .cards(TURNING_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
-                // The tool drawn beside its fields, where there is room for both; under them where there is not.
+                // The tool drawn beside its fields, where there is room for both; over them where there is not, in sight.
                 let t = Tokens::get();
-                let picture = TOOL_PICTURE * t.form_card_width;
+                let picture = TURNING_PICTURE * t.form_card_width;
                 let fields = ui.available_width() - picture - t.space_12;
                 if fields < t.form_card_width {
-                    self.fields(ui, units, decimals);
                     picture_of(ui, self.tool().as_ref(), egui::vec2(ui.available_width(), picture));
+                    self.fields(ui, units, decimals);
                 } else {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = t.space_12;
@@ -298,7 +303,7 @@ impl TurningToolForm {
                             })
                             .response
                             .rect;
-                        picture_of(ui, self.tool().as_ref(), egui::vec2(picture, beside.height()));
+                        picture_of(ui, self.tool().as_ref(), egui::vec2(picture, picture.min(beside.height())));
                     });
                 }
                 if let Some((_, Some(taken))) = self.taken.get() {
@@ -381,7 +386,9 @@ impl TurningToolForm {
             _ => {
                 form_tabs::group(ui, "manufacture.group_insert");
                 // A code typed fills the fields it says.
-                let typed = ui_kit::row(ui, tr("manufacture.insert_code"), |ui| ui_kit::text_field(ui, &mut self.code, "CNMG 432"));
+                // Shown faint while nothing is typed: the insert's own code, metric.
+                let said = self.tool().and_then(|t| t.iso_code()).and_then(|c| c.split(" / ").next().map(str::to_string)).unwrap_or_default();
+                let typed = ui_kit::row(ui, tr("manufacture.insert_code"), |ui| ui_kit::text_field(ui, &mut self.code, &said));
                 if typed.1 {
                     self.read_code();
                 }
@@ -455,7 +462,8 @@ fn preset_label(i: usize) -> String {
 }
 
 /// Draws `tool` to scale in a box `size` big, as the lathe sees it (X up, Z to the right): its holder see-through, its
-/// insert solid, the line of the part's surface through its imaginary tip, and the tip marked.
+/// insert solid, the line of the part's surface through its imaginary tip, the tip and the nose's centre marked, and its
+/// angles.
 fn picture_of(ui: &mut egui::Ui, tool: Option<&TurningTool>, size: egui::Vec2) {
     let (whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     crate::scenario::publish_handle("manufacture:tool:picture", whole.center());
@@ -471,29 +479,47 @@ fn picture_of(ui: &mut egui::Ui, tool: Option<&TurningTool>, size: egui::Vec2) {
         (egui::Rect::from_min_max(whole.min + egui::vec2(0.0, strip), whole.max), egui::pos2(whole.left() + t.space_4, whole.top() + t.space_4))
     };
     let (insert, holder) = (tool.insert_outline(), tool.holder_outline());
-    let all = insert.iter().chain(&holder);
-    let (lo, hi) = all.fold((Zx { z: f64::INFINITY, x: f64::INFINITY }, Zx { z: f64::NEG_INFINITY, x: f64::NEG_INFINITY }), |(lo, hi), p| {
-        (Zx { z: lo.z.min(p.z), x: lo.x.min(p.x) }, Zx { z: hi.z.max(p.z), x: hi.x.max(p.x) })
-    });
+    // A detail of the tool's head, as a drawing would show it: the insert and the holder near it, which runs on out of the
+    // picture (its length is a number in the form), so that the insert is big enough to check.
+    let reach = insert.iter().fold(0.0_f64, |m, p| m.max(p.z.abs()).max(p.x.abs()));
+    let near = (reach + tool.holder.shank_width).max(2.5 * reach);
+    let within = |p: &Zx| Zx { z: p.z.clamp(-near, near), x: p.x.clamp(-near, near) };
+    let start = (Zx { z: 0.0, x: 0.0 }, Zx { z: 0.0, x: 0.0 });
+    let (lo, hi) = insert
+        .iter()
+        .chain(&holder)
+        .map(within)
+        .fold(start, |(lo, hi), p| (Zx { z: lo.z.min(p.z), x: lo.x.min(p.x) }, Zx { z: hi.z.max(p.z), x: hi.x.max(p.x) }));
     // Room round it, and the line of the part's surface a little beyond the tip.
-    let margin = f64::from(t.space_8);
-    let (lo, hi) = (Zx { z: lo.z.min(0.0) - 5.0, x: lo.x.min(0.0) - 3.0 }, Zx { z: hi.z.max(0.0) + 3.0, x: hi.x.max(0.0) + 3.0 });
+    let (margin, pad) = (f64::from(t.space_8), 0.12 * near);
+    let (lo, hi) = (Zx { z: lo.z - pad, x: lo.x - pad }, Zx { z: hi.z + pad, x: hi.x + pad });
     let scale = ((f64::from(rect.width()) - 2.0 * margin) / (hi.z - lo.z)).min((f64::from(rect.height()) - 2.0 * margin) / (hi.x - lo.x));
     if !(scale > 0.0 && scale.is_finite()) {
         return;
     }
     let at = |p: Zx| egui::pos2(rect.left() + (margin + (p.z - lo.z) * scale) as f32, rect.bottom() - (margin + (p.x - lo.x) * scale) as f32);
-    let painter = ui.painter_at(whole);
-    let edge = egui::Stroke::new(1.0, t.body_edge);
-    painter.add(egui::Shape::closed_line(holder.iter().map(|p| at(*p)).collect(), egui::Stroke::new(1.0, t.construction_geom)));
-    // The insert: a fan from its first point (each outline is convex), then its edge.
-    let points: Vec<egui::Pos2> = insert.iter().map(|p| at(*p)).collect();
-    if points.len() >= 3 {
-        let mesh_fill = t.manipulator.gamma_multiply(0.85);
-        for k in 1..points.len() - 1 {
-            painter.add(egui::Shape::convex_polygon(vec![points[0], points[k], points[k + 1]], mesh_fill, egui::Stroke::NONE));
+    let painter = ui.painter_at(rect);
+    // The holder see-through, as the viewport draws one; the insert solid. Each outline is convex, and points closer than a
+    // pixel are one (a small nose's pieces would make slivers whose smoothed edges spike out across the picture).
+    let outline = |points: &[Zx]| {
+        let mut drawn: Vec<egui::Pos2> = Vec::with_capacity(points.len());
+        for p in points.iter().map(|p| at(*p)) {
+            if drawn.last().is_none_or(|q| q.distance(p) >= 1.0) {
+                drawn.push(p);
+            }
         }
-        painter.add(egui::Shape::closed_line(points, edge));
+        while drawn.len() > 3 && drawn.first().zip(drawn.last()).is_some_and(|(a, b)| a.distance(*b) < 1.0) {
+            drawn.pop();
+        }
+        drawn
+    };
+    let shank = outline(&holder);
+    if shank.len() >= 3 {
+        painter.add(egui::Shape::convex_polygon(shank, t.construction_plane, egui::Stroke::new(1.0, t.construction_geom)));
+    }
+    let tip = outline(&insert);
+    if tip.len() >= 3 {
+        painter.add(egui::Shape::convex_polygon(tip, t.manipulator.gamma_multiply(0.85), egui::Stroke::new(1.0, t.body_edge)));
     }
     // The part's surface through the tip (dashed), the imaginary tip, and the nose's centre.
     let dash = egui::Stroke::new(1.0, t.form_dim);
@@ -515,7 +541,7 @@ fn picture_of(ui: &mut egui::Ui, tool: Option<&TurningTool>, size: egui::Vec2) {
         angles.push(format!("κr′ {trailing:.1}°"));
     }
     let align = if below { egui::Align2::LEFT_BOTTOM } else { egui::Align2::LEFT_TOP };
-    painter.text(words, align, angles.join("   "), font, t.text_dim);
+    ui.painter_at(whole).text(words, align, angles.join("   "), font, t.text_dim);
 }
 
 #[cfg(test)]
