@@ -6443,7 +6443,9 @@ fn post_process_without_a_post_folder_offers_the_posts_built_in() {
     faced(&mut h);
     ribbon(&mut h, "cam.post");
     let form = post_form(&mut h);
-    assert_eq!((form.post_index("fanuc_mill"), form.post_index("haas_mill"), form.post_index("rs274")), (Some(0), Some(1), Some(2)));
+    // The lathe's posts among them, by name (decision 0078 of the CAM work).
+    assert_eq!((form.post_index("fanuc_mill"), form.post_index("haas_mill"), form.post_index("rs274")), (Some(1), Some(3), Some(4)));
+    assert_eq!((form.post_index("fanuc_lathe"), form.post_index("haas_lathe")), (Some(0), Some(2)));
     assert!(h.widget(tr("manufacture.post_no_folder")).is_some());
     // Nowhere to add a post to: the button does nothing.
     press(&mut h, tr("manufacture.post_add"));

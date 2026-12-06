@@ -3685,7 +3685,9 @@ impl PostForm {
         let chosen = Chosen::of(app);
         let setup = chosen.as_ref().and_then(|chosen| setups.iter().position(|s| s.id == chosen.setup)).unwrap_or(setup);
         let library = manufacture_post_library(post_folder(app).as_deref());
-        let post = library.posts.iter().position(|post| post.post == "haas_mill").unwrap_or(0);
+        // A turning setup's program is a lathe's (decision 0078 of the CAM work).
+        let usual = if turning_active(app) { "haas_lathe" } else { "haas_mill" };
+        let post = library.posts.iter().position(|post| post.post == usual).unwrap_or(0);
         let units = usize::from(imperial(&super::units(app)));
         PostForm {
             setups,

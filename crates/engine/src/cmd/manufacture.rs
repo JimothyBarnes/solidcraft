@@ -3465,6 +3465,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     let d = load(s, cmd)?;
     let setup = d.setups.iter().find(|x| x.id == p.setup).ok_or_else(|| bad(cmd, format!("the design has no setup '{}'", p.setup)))?;
     let post = super::cam_posts::named(cmd, &p.post)?;
+    // A lathe's post for a turning setup, a mill's for a milling one (decision 0078 of the CAM work).
+    let turning = setup.kind == SetupKind::Turning;
+    if (post.machine_kind == MachineKind::Lathe) != turning {
+        let (writes_for, setup_does, wanted) = if turning { ("a mill", "turns on a lathe", "lathe") } else { ("a lathe", "mills", "mill") };
+        return Err(bad(
+            cmd,
+            format!("the {} post writes programs for {writes_for}, and setup '{}' {setup_does}: choose a {wanted}'s post", post.id, setup.name),
+        ));
+    }
     let units = match p.units.as_deref() {
         None | Some("mm") => LengthUnit::Millimetre,
         Some("inch") => LengthUnit::Inch,
@@ -3535,9 +3544,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // What the simulation finds of it, as the sheet says (decision 0059 of the CAM work).
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
-    let (found, spots) = match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
-        Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
-        Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+    let (found, spots) = if turning {
+        // The revolved simulation is a later step of turning (decision 0078 of the CAM work): said every time.
+        let said = "Turning is not simulated yet: read the program, and prove it on the machine first (graphics, single block, an air cut)";
+        (vec![said.to_string()], Vec::new())
+    } else {
+        match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
+            Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),
+            Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+        }
     };
     // Where each operation starts, and each thing found is, in the program as it is posted: marks of the moves
     // they are at (a thing found is at a move, and every move is kept).
