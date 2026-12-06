@@ -77,6 +77,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::Library(_)) => "library",
         Some(Dialog::Import(_)) => "import",
         Some(Dialog::Setup(_)) => "setup",
+        Some(Dialog::TurningTool(_)) => "turning_tool",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
         Some(Dialog::Pocket(_)) => "pocket",
@@ -96,6 +97,13 @@ fn tool_form(h: &mut Harness) -> &mut ToolForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::Tool(form)) => form,
         _ => panic!("Add Tool is not open"),
+    }
+}
+
+fn turning_tool_form(h: &mut Harness) -> &mut TurningToolForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurningTool(form)) => form,
+        _ => panic!("Add Tool for a lathe is not open"),
     }
 }
 
@@ -7682,4 +7690,86 @@ fn simulate_steps_a_move_at_a_time_and_play_stops_where_something_is_found() {
     press(&mut h, tr("manufacture.sim_back_a_move"));
     assert_eq!(simulate_form(&mut h).along, Some(0.0));
     press(&mut h, "Close");
+}
+
+#[test]
+fn new_setup_on_a_lathe_takes_a_bar_with_its_origin_on_the_axis() {
+    // Decision 0076 of the CAM work. A shaft 40 across and 50 long along the model's Z. New Setup on the ST-10 shows the bar's
+    // rows and the spindle's axis, not Rotate 90°; it would make a bar 1 mm over on the radius and on the face and 10 past
+    // the back, Ø 42 × 61 mm, the origin on the axis at the part's front face; it draws the bar round (48 pieces, each two
+    // triangles of its side and one of each end); and it makes a turning setup. Back on a mill, the vise's rows again.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    let st10 = solidcraft_engine::cmd::BUILTIN_MACHINES.iter().position(|m| m.id == "haas_st10").unwrap();
+    setup_form(&mut h).machine = st10;
+    h.frames(3);
+    assert!(setup_form(&mut h).lathe());
+    for key in ["manufacture.setup_bar_radial", "manufacture.setup_bar_face", "manufacture.setup_bar_back", "manufacture.setup_spindle_axis"] {
+        assert!(h.widget(tr(key)).is_some(), "{key}");
+    }
+    assert!(h.widget(tr("manufacture.orientation_rotate")).is_none() && h.widget(tr("manufacture.setup_stock_side")).is_none());
+    let params = setup_form(&mut h).params();
+    assert_eq!(params["stock"], json!({"kind": "relative_cylinder", "radial": 1.0, "z_min": 10.0, "z_max": 1.0}));
+    assert_eq!(params["wcs"]["origin"], json!({"kind": "model_box", "anchor": {"x": "center", "y": "center", "z": "max"}}));
+    assert!(h.widget("Ø 42.00 × 61.00 mm").is_some(), "the bar's size");
+    assert_eq!(scene::counts(&h.app).0, 48 * 4, "the bar drawn round");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert_eq!(data(&mut h)["setups"][0]["kind"], json!("turning"));
+    // A new setup on a mill again: the vise's rows.
+    ribbon(&mut h, "cam.setup.create");
+    setup_form(&mut h).machine = 0;
+    h.frames(3);
+    assert!(!setup_form(&mut h).lathe() && h.widget(tr("manufacture.setup_stock_side")).is_some());
+    assert_eq!(setup_form(&mut h).params()["stock"]["kind"], json!("relative_box"));
+    press(&mut h, "Cancel");
+}
+
+#[test]
+fn add_tool_on_a_lathe_builds_an_insert_in_its_holder_and_draws_it() {
+    // Decision 0077 of the CAM work. On a turning setup Add Tool builds a lathe's tool: a CNMG 432 in a 95° holder to start,
+    // its ISO code, trailing edge angle (180 − 95 − 80 = 5°) and tip direction (3) said under its fields, and the tool drawn
+    // beside them. A DNMG 150608 typed fills the shape, thickness and nose; Create keeps a lathe's tool, which no milling
+    // form offers. Every preset makes a tool. The Type list goes to the milling form and back.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.tool.create");
+    assert_eq!(open(&h), "turning_tool");
+    h.frames(3);
+    for key in ["manufacture.group_insert", "manufacture.insert_inscribed", "manufacture.insert_nose_radius", "manufacture.group_holder"] {
+        assert!(h.widget(tr(key)).is_some(), "{key}");
+    }
+    assert!(h.widget("CNMG 120408 / CNMG 432").is_some() && h.widget("5.0°").is_some(), "its code and trailing angle");
+    assert!(h.step(&json!({"move": {"handle": "manufacture:tool:picture"}})).is_ok(), "the tool drawn");
+    type_by_digits(&mut h, "manufacture.insert_code", "DNMG 150608", 0);
+    let form = turning_tool_form(&mut h);
+    let tool = form.tool().expect("a DNMG in a 95° holder is a tool");
+    let insert = tool.insert.unwrap();
+    assert_eq!(insert.shape, solidcraft_engine::cmd::InsertShape::D);
+    assert!((insert.thickness - 6.35).abs() < 1e-9 && (insert.nose_radius - 0.8).abs() < 1e-9 && (insert.inscribed - 12.7).abs() < 1e-9);
+    // 180 − 95 − 55: 30° behind the corner.
+    assert!(tool.trailing_edge_angle().is_some_and(|t| (t - 30.0).abs() < 1e-9));
+    h.frames(3);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let kept = data(&mut h)["tools"][0].clone();
+    assert_eq!((kept["kind"].clone(), kept["turning"]["insert"]["shape"].clone()), (json!("turning"), json!("D")));
+    assert!(solidcraft_engine::cmd::manufacture_tools(&h.app.session.doc, "face").is_empty(), "no milling operation offers it");
+    // Each preset makes a tool; the milling form from the Type list, and back.
+    ribbon(&mut h, "cam.tool.create");
+    let made = turning_tool_form(&mut h).presets_made();
+    assert!(made.iter().all(Option::is_some), "{made:?}");
+    turning_tool_form(&mut h).to_milling = true;
+    h.frames(2);
+    assert_eq!(open(&h), "tool");
+    tool_form(&mut h).to_lathe = true;
+    h.frames(2);
+    assert_eq!(open(&h), "turning_tool");
+    press(&mut h, "Cancel");
 }

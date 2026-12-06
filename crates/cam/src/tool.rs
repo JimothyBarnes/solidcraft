@@ -50,6 +50,8 @@ pub enum ToolKind {
     SlotCutter,
     Dovetail,
     Lollipop,
+    /// A lathe's tool (decision 0077 of the CAM work): what it is is in [`Tool::turning`].
+    Turning,
 }
 
 impl ToolKind {
@@ -143,8 +145,13 @@ pub struct Tool {
     pub length_offset: u32,
     pub diameter_offset: u32,
     pub coolant: Coolant,
+    /// For a turning tool the chip load is the feed per revolution, mm.
     pub cutting_data: Vec<CuttingData>,
     pub overrides: Overrides,
+    /// A lathe's tool: its insert (or blade, or thread profile) and holder (decision 0077 of the CAM work). A milling tool has
+    /// none, and its geometry and holder above are its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turning: Option<crate::turning_tool::TurningTool>,
 }
 
 /// How a tool engages the work for one operation.
@@ -202,6 +209,15 @@ impl Tool {
         if self.name.chars().count() > 200 {
             return bad("name longer than 200 characters".into());
         }
+        // A lathe's tool is its turning part; a milling tool has none (decision 0077 of the CAM work).
+        match (&self.turning, self.kind == ToolKind::Turning) {
+            (Some(turning), true) => {
+                turning.validate().or_else(|e| bad(e.to_string()))?;
+                return self.validate_data();
+            }
+            (None, false) => {}
+            _ => return bad("a turning tool has its turning part, and only it".into()),
+        }
         let g = self.geometry;
         let lengths = [g.corner_radius, g.flute_length, g.shoulder_length, g.overall_length, g.shank_diameter, g.tip_diameter, g.thread_pitch];
         if !in_range(g.diameter, MIN_DIAMETER, MAX_TOOL_SIZE) || lengths.iter().any(|&v| !in_range(v, 0.0, MAX_TOOL_SIZE)) {
@@ -249,6 +265,12 @@ impl Tool {
                 return bad("holder segments need positive, finite sizes".into());
             }
         }
+        self.validate_data()
+    }
+
+    /// Checks the cutting data and the overrides, a milling tool's or a turning one's.
+    fn validate_data(&self) -> Result<()> {
+        let bad = |m: String| Err(Error::BadValue(format!("tool {} ({}): {m}", self.number, self.name)));
         if self.cutting_data.len() > MAX_CUTTING_DATA {
             return bad(format!("at most {MAX_CUTTING_DATA} cutting data entries"));
         }

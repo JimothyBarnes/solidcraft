@@ -35,6 +35,7 @@ fn tool(kind: ToolKind, diameter: f64, corner_radius: f64, tip_degrees: f64) -> 
         coolant: Coolant::Off,
         cutting_data: vec![],
         overrides: Overrides::default(),
+        turning: None,
     }
 }
 

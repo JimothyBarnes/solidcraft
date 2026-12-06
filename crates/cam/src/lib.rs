@@ -43,6 +43,7 @@ mod slot;
 mod thread;
 mod tool;
 mod toolpath;
+mod turning_tool;
 mod units;
 mod warning;
 
@@ -64,7 +65,7 @@ pub use feeds::GENERIC_MAX_RPM;
 pub use gcode_reader::{MAX_LINE_CHARS, MAX_LINES, ReadBack, ReadSettings, read as read_gcode};
 pub use heights::{HeightFrom, HeightRef, Heights};
 pub use into_part::{Along, BrokenEdge, BrokenEdges, IntoPart, Meant};
-pub use machine::{BUILTIN_MACHINES, GENERIC_MILL, Machine, machine};
+pub use machine::{BUILTIN_MACHINES, GENERIC_LATHE, GENERIC_MILL, Machine, machine, machine_of};
 
 pub use manufacture::{
     BoxAnchor, BoxOffsets, BoxSide, MANUFACTURE_DATA_OWNER, MANUFACTURE_FORMAT, MAX_DESIGN_TOOLS, MAX_OPERATIONS, MAX_REFERENCES, MAX_SETUPS,
@@ -92,6 +93,10 @@ pub use tool::{
 pub use toolpath::{
     ARC_RADIUS_TOLERANCE, ARC_RADIUS_TOLERANCE_INCH, ArcDirection, Coolant, Drawn, MAX_DWELL_SECONDS, MAX_FEED, MAX_MOVES, MAX_SPINDLE_RPM,
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
+};
+pub use turning_tool::{
+    Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,
+    read_insert_code, thinned,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
 pub use warning::{About, Warning, rest_warning};

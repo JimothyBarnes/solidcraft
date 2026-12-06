@@ -20,6 +20,7 @@ fn block() -> Placement {
         clearance_z: 25.0,
         retract_z: 5.0,
         max_rpm: 10_000.0,
+        round: false,
     }
 }
 

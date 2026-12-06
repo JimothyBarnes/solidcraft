@@ -263,6 +263,38 @@ fn heights(sc: &mut GpuScene, preview: &solidcraft_engine::cmd::OperationPreview
     }
 }
 
+/// A lathe setup's bar (decision 0076 of the CAM work): a cylinder about the WCS Z axis through the middle of the stock's
+/// box, as wide as it, translucent (with `sides`) and its two end circles and four lines along it drawn.
+fn bar(sc: &mut GpuScene, p: &Placement, sides: bool, fill: crate::gpu::PaletteIndex, edge: crate::gpu::PaletteIndex) {
+    let (lo, hi) = (p.stock.min, p.stock.max);
+    let (cx, cy, r) = (0.5 * (lo.x + hi.x), 0.5 * (lo.y + hi.y), 0.5 * (hi.x - lo.x));
+    let at = |k: usize, z: f64| {
+        let a = std::f64::consts::TAU * k as f64 / BAR_SEGMENTS as f64;
+        on_model(p, cx + r * a.cos(), cy + r * a.sin(), z)
+    };
+    for k in 0..BAR_SEGMENTS {
+        let (a0, a1, b0, b1) = (at(k, lo.z), at(k + 1, lo.z), at(k, hi.z), at(k + 1, hi.z));
+        if sides {
+            for corner in [a0, a1, b1, a0, b1, b0] {
+                sc.guide_tri(corner, fill);
+            }
+            for (z, (c0, c1)) in [(lo.z, (a1, a0)), (hi.z, (b0, b1))] {
+                for corner in [on_model(p, cx, cy, z), c0, c1] {
+                    sc.guide_tri(corner, fill);
+                }
+            }
+        }
+        sc.guide_line(a0, a1, edge, 1.2);
+        sc.guide_line(b0, b1, edge, 1.2);
+        if k % (BAR_SEGMENTS / 4) == 0 {
+            sc.guide_line(a0, b0, edge, 1.2);
+        }
+    }
+}
+
+/// How many straight pieces a bar's circles are drawn in.
+const BAR_SEGMENTS: usize = 48;
+
 /// A WCS point in the model's coordinates.
 fn on_model(p: &Placement, x: f64, y: f64, z: f64) -> [f32; 3] {
     let at = |o: f64, a: f64, b: f64, c: f64| (o + a * x + b * y + c * z) as f32;
@@ -282,14 +314,18 @@ fn placed(sc: &mut GpuScene, p: &Placement, sides: bool) {
     let corner =
         |i: usize| on_model(p, if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z });
     let fill = sc.color(c4(t.construction_plane));
-    for side in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]].into_iter().filter(|_| sides) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            sc.guide_tri(corner(side[i]), fill);
-        }
-    }
     let edge = sc.color(c4(t.construction_geom));
-    for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-        sc.guide_line(corner(a), corner(b), edge, 1.2);
+    if p.round {
+        bar(sc, p, sides, fill, edge);
+    } else {
+        for side in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]].into_iter().filter(|_| sides) {
+            for i in [0, 1, 2, 0, 2, 3] {
+                sc.guide_tri(corner(side[i]), fill);
+            }
+        }
+        for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            sc.guide_line(corner(a), corner(b), edge, 1.2);
+        }
     }
     // The work origin: X, Y and Z arms in the one set of axis colours, and thinner where the part
     // hides them (under a part turned over, decision 0064), so the origin is never lost.

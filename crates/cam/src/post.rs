@@ -35,12 +35,8 @@ const MAX_ARC_SEGMENTS: usize = 10_000;
 /// The safety text every program opens with (our own wording; each line fits 48 characters).
 const SAFETY_LINES: [&str; 2] = ["UNVERIFIED OUTPUT FROM SOLIDCRAFT CAM", "PROVE OUT FIRST: AIR CUT, SINGLE BLOCK"];
 
-/// The kind of machine a post writes for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MachineKind {
-    Mill,
-}
+/// The kind of machine a post writes for: the machines' own (decision 0076 of the CAM work).
+pub use crate::machine::MachineKind;
 
 /// Decimal places per kind of number.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -515,6 +511,11 @@ impl Post {
         let bad = |m: String| Err(Error::BadPost(format!("{}: {m}", self.id)));
         if self.format != POST_FORMAT {
             return bad(format!("format {} (this build reads {POST_FORMAT})", self.format));
+        }
+        // Lathe posts come with the turning operations (decision 0076 of the CAM work): until then a post for a lathe is
+        // not read as one for a mill.
+        if self.machine_kind != MachineKind::Mill {
+            return bad("a post for a lathe: this build writes programs for mills only".into());
         }
         if self.id.is_empty() || self.id.len() > 64 || !self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
             return bad("id must be 1 to 64 of a-z, 0-9 and _".into());

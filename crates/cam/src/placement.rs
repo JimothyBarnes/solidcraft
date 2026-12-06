@@ -98,6 +98,10 @@ pub struct Placement {
     /// The top spindle speed of the machine the setup is on, rev/min (decision 0036).
     #[serde(default = "generic_max_rpm")]
     pub max_rpm: f64,
+    /// Whether the stock is a bar, round about an axis along the WCS Z through the middle of its box (decision 0076): its
+    /// box is the box round it, its radius half the box's width.
+    #[serde(default)]
+    pub round: bool,
 }
 
 fn generic_max_rpm() -> f64 {
@@ -224,13 +228,22 @@ impl Setup {
                 }
                 stock
             }
-            Stock::RelativeCylinder { .. } => return not_yet("cylinder stock"),
+            // A bar about an axis along Z through the middle of the model's box: the model's largest radius about it is half
+            // the box's width (exact for a part turned about that axis, more than it for any other), grown by `radial`.
+            // On a mill the simulation and the strategies take the stock for a box: round bar in a vise is to come.
+            Stock::RelativeCylinder { .. } if self.kind != crate::manufacture::SetupKind::Turning => return not_yet("cylinder stock on a mill"),
+            Stock::RelativeCylinder { radial, z_min, z_max } => {
+                let (cx, cy) = (0.5 * (model.min.x + model.max.x), 0.5 * (model.min.y + model.max.y));
+                let r = 0.5 * (model.max.x - model.min.x).max(model.max.y - model.min.y) + radial;
+                Bounds { min: Vec3 { x: cx - r, y: cy - r, z: model.min.z - z_min }, max: Vec3 { x: cx + r, y: cy + r, z: model.max.z + z_max } }
+            }
             Stock::FromBody { .. } => return not_yet("stock from a body"),
             Stock::FromSetup { .. } => return not_yet("stock from an earlier setup"),
         };
         // The work origin, along the work offset's axes.
         let origin = match &self.wcs.origin {
             WcsOrigin::StockBox { anchor } => stock.anchor(*anchor),
+            WcsOrigin::ModelBox { anchor } => model.anchor(*anchor),
             WcsOrigin::Explicit { point } => axes.of(*point),
             WcsOrigin::ModelPoint { .. } => match selected {
                 Some(p) if [p.x, p.y, p.z].iter().all(|v| v.abs() <= MAX_COORDINATE) => axes.of(p),
@@ -241,7 +254,7 @@ impl Setup {
         let model = model.moved(neg(origin));
         let origin = axes.back(origin);
         let h = self.safe_heights;
-        let Some(machine) = crate::machine::machine(self.machine.as_deref()) else {
+        let Some(machine) = crate::machine::machine_of(self.machine.as_deref(), self.kind.machine()) else {
             let id = self.machine.as_deref().unwrap_or_default();
             let known: Vec<&str> = crate::machine::BUILTIN_MACHINES.iter().map(|m| m.id).collect();
             return Err(Error::BadValue(format!("{what} is on machine '{id}', which this version does not know: one of {}", known.join(", "))));
@@ -256,6 +269,7 @@ impl Setup {
             clearance_z: stock.max.z + h.clearance,
             retract_z: stock.max.z + h.retract,
             max_rpm: machine.max_rpm,
+            round: matches!(self.stock, Stock::RelativeCylinder { .. }),
         };
         placed.stock.check(&format!("{what}: the stock"))?;
         placed.model.check(&format!("{what}: the model"))?;
