@@ -257,18 +257,32 @@ fn tool_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The usual vise setup's defaults (see `CamSetupCreateParams`).
 fn default_setup(id: String, name: String) -> Setup {
+    Setup { id, name, ..usual_setup(SetupKind::Milling) }
+}
+
+/// A setup of `kind` as it usually is: on a mill, in a vise, the stock 1 mm bigger round the sides and on top, the origin
+/// at the middle of its top; on a lathe (decision 0076 of the CAM work), a bar 1 mm bigger in radius and on the face and
+/// 10 mm longer at the back for the part-off, the origin on the axis at the part's finished front face.
+fn usual_setup(kind: SetupKind) -> Setup {
+    let centre = |z| BoxAnchor { x: BoxSide::Center, y: BoxSide::Center, z };
+    let (origin, stock) = match kind {
+        SetupKind::Milling => (
+            WcsOrigin::StockBox { anchor: centre(BoxSide::Max) },
+            Stock::RelativeBox { offsets: BoxOffsets { x_min: 1.0, x_max: 1.0, y_min: 1.0, y_max: 1.0, z_min: 0.0, z_max: 1.0 } },
+        ),
+        SetupKind::Turning => {
+            (WcsOrigin::ModelBox { anchor: centre(BoxSide::Max) }, Stock::RelativeCylinder { radial: 1.0, z_min: 10.0, z_max: 1.0 })
+        }
+    };
     Setup {
-        id,
-        name,
-        kind: SetupKind::Milling,
+        id: String::new(),
+        name: String::new(),
+        kind,
         machine: None,
         material: None,
-        wcs: Wcs {
-            origin: WcsOrigin::StockBox { anchor: BoxAnchor { x: BoxSide::Center, y: BoxSide::Center, z: BoxSide::Max } },
-            orientation: WcsOrientation::Model,
-        },
+        wcs: Wcs { origin, orientation: WcsOrientation::Model },
         work_offset: 1,
-        stock: Stock::RelativeBox { offsets: BoxOffsets { x_min: 1.0, x_max: 1.0, y_min: 1.0, y_max: 1.0, z_min: 0.0, z_max: 1.0 } },
+        stock,
         model_bodies: Vec::new(),
         fixture_bodies: Vec::new(),
         safe_heights: SafeHeights { clearance: 25.0, retract: 5.0 },
@@ -295,9 +309,25 @@ fn apply(cmd: &str, setup: &mut Setup, f: SetupFields) -> Result<()> {
     }
     if let Some(v) = f.machine {
         // One of the machines this version knows (decision 0036 of the CAM work).
-        if solidcraft_cam::machine(Some(&v)).is_none() {
+        let Some(machine) = solidcraft_cam::machine(Some(&v)) else {
             let known: Vec<&str> = solidcraft_cam::BUILTIN_MACHINES.iter().map(|m| m.id).collect();
             return Err(bad(cmd, format!("there is no machine '{v}': one of {}", known.join(", "))));
+        };
+        // On a lathe a setup is a turning one, with a bar and its origin on the axis at the part's front face, unless
+        // they are given; back on a mill, a milling one with the vise's (decision 0076 of the CAM work).
+        let kind = match machine.kind {
+            solidcraft_cam::MachineKind::Mill => SetupKind::Milling,
+            solidcraft_cam::MachineKind::Lathe => SetupKind::Turning,
+        };
+        if kind != setup.kind {
+            let usual = usual_setup(kind);
+            setup.kind = kind;
+            if f.stock.is_none() {
+                setup.stock = usual.stock;
+            }
+            if f.wcs.is_none() {
+                setup.wcs = usual.wcs;
+            }
         }
         setup.machine = Some(v);
     }
@@ -2187,8 +2217,8 @@ fn worked_out(
 
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
-    About, BUILTIN_MACHINES, BodyPart, Drawn, Engaged, GENERIC_MILL, Machine, Placement, ToolShape, Warning, machine as manufacture_machine,
-    measure as manufacture_measure, thread_size as manufacture_thread_size,
+    About, BUILTIN_MACHINES, BodyPart, Drawn, Engaged, GENERIC_MILL, Machine, MachineKind, Placement, ToolShape, Warning,
+    machine as manufacture_machine, measure as manufacture_measure, thread_size as manufacture_thread_size,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
@@ -3127,7 +3157,8 @@ fn op_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 /// Where a setup's work origin is, in a sheet's words.
 fn origin_words(s: &Session, origin: &WcsOrigin) -> String {
     match origin {
-        WcsOrigin::StockBox { anchor } => {
+        WcsOrigin::StockBox { anchor } | WcsOrigin::ModelBox { anchor } => {
+            let of = if matches!(origin, WcsOrigin::ModelBox { .. }) { "part" } else { "stock" };
             let level = match anchor.z {
                 BoxSide::Max => "top",
                 BoxSide::Min => "bottom",
@@ -3148,7 +3179,7 @@ fn origin_words(s: &Session, origin: &WcsOrigin) -> String {
                 ("", side) | (side, "") => format!("the middle of the {side} edge"),
                 (along, across) => format!("the {along} {across} corner"),
             };
-            format!("{place} of the stock's {level}")
+            format!("{place} of the {of}'s {level}")
         }
         WcsOrigin::ModelPoint { reference } => cam_origin::origin_words(s, reference),
         WcsOrigin::Explicit { point } => format!("X {} mm, Y {} mm, Z {} mm of the model", point.x, point.y, point.z),

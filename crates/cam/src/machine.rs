@@ -7,14 +7,24 @@
 use crate::feeds::GENERIC_MAX_RPM;
 use crate::toolpath::Toolpath;
 
+/// What kind of machine it is (decision 0076 of the CAM work): a setup on a lathe is a turning setup, and a post writes
+/// for one kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineKind {
+    Mill,
+    Lathe,
+}
+
 /// A machine a setup can be on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Machine {
     /// What a setup names it by (`Setup::machine`).
     pub id: &'static str,
-    /// What it is called, as the app shows it: empty for the generic mill, whose name is the
-    /// app's own words.
+    /// What it is called, as the app shows it: empty for the generic mill and the generic lathe,
+    /// whose names are the app's own words.
     pub name: &'static str,
+    pub kind: MachineKind,
     /// Its top spindle speed, rev/min.
     pub max_rpm: f64,
     /// The fastest it can cut, mm/min (not its rapids).
@@ -32,7 +42,11 @@ impl Machine {
     pub fn too_fast(&self, toolpath: &Toolpath) -> Option<String> {
         let past = |fastest: Option<f64>, most: f64| fastest.filter(|fastest| *fastest > most * (1.0 + 1e-9));
         let both = |feed: f64| format!("{feed:.0} mm/min ({:.0} in/min)", feed / 25.4);
-        let of = if self.name.is_empty() { "most mills".to_string() } else { format!("the {}", self.name) };
+        let most = match self.kind {
+            MachineKind::Mill => "most mills",
+            MachineKind::Lathe => "most lathes",
+        };
+        let of = if self.name.is_empty() { most.to_string() } else { format!("the {}", self.name) };
         let speed = past(toolpath.fastest_spindle(), self.max_rpm)
             .map(|rpm| format!("a spindle speed of {rpm:.0} rpm is faster than {of} can turn, {:.0} rpm", self.max_rpm));
         let feed = past(toolpath.fastest_feed(), self.max_feed)
@@ -42,22 +56,38 @@ impl Machine {
     }
 }
 
-/// The id of the machine a setup is on when it names none.
+/// The id of the machine a milling setup is on when it names none.
 pub const GENERIC_MILL: &str = "generic_mill";
+/// The id of the machine a turning setup is on when it names none (decision 0076 of the CAM work).
+pub const GENERIC_LATHE: &str = "generic_lathe";
+/// A generic lathe's top spindle speed, rev/min: what most small lathes' chucks are rated to.
+pub const GENERIC_LATHE_MAX_RPM: f64 = 4_000.0;
 
 /// The machines a setup can name: a generic mill (any machine, its speeds kept to what most
-/// can run), then the machines the work is tested on. The owner's Haas VF-4SS has the 12 000
-/// rev/min spindle of the SS models (the owner, 2026-11-24), and cuts at up to 833 in/min (Haas's
-/// page for the machine).
-pub const BUILTIN_MACHINES: [Machine; 2] = [
-    Machine { id: GENERIC_MILL, name: "", max_rpm: GENERIC_MAX_RPM, max_feed: GENERIC_MAX_FEED },
-    Machine { id: "haas_vf4ss", name: "Haas VF-4SS", max_rpm: 12_000.0, max_feed: 833.0 * 25.4 },
+/// can run), the machines the work is tested on, and a generic lathe and the lathe the work is
+/// tested on. The owner's Haas VF-4SS has the 12 000 rev/min spindle of the SS models (the owner,
+/// 2026-11-24), and cuts at up to 833 in/min (Haas's page for the machine). The owner's ST-10's top
+/// speed is Haas's standard 6000 rev/min (decision 0076: **to check with the owner**, with its chuck's
+/// rating), and its feeds are kept to the generic 500 in/min until its own are known.
+pub const BUILTIN_MACHINES: [Machine; 4] = [
+    Machine { id: GENERIC_MILL, name: "", kind: MachineKind::Mill, max_rpm: GENERIC_MAX_RPM, max_feed: GENERIC_MAX_FEED },
+    Machine { id: "haas_vf4ss", name: "Haas VF-4SS", kind: MachineKind::Mill, max_rpm: 12_000.0, max_feed: 833.0 * 25.4 },
+    Machine { id: GENERIC_LATHE, name: "", kind: MachineKind::Lathe, max_rpm: GENERIC_LATHE_MAX_RPM, max_feed: GENERIC_MAX_FEED },
+    Machine { id: "haas_st10", name: "Haas ST-10", kind: MachineKind::Lathe, max_rpm: 6_000.0, max_feed: GENERIC_MAX_FEED },
 ];
 
 /// The machine a setup naming `id` is on: the generic mill when it names none; `None` for an id
 /// this version does not know (a design from a later one, a script's typing slip).
 pub fn machine(id: Option<&str>) -> Option<&'static Machine> {
-    let id = id.unwrap_or(GENERIC_MILL);
+    machine_of(id, MachineKind::Mill)
+}
+
+/// The machine a setup of `kind` naming `id` is on: the generic one of that kind when it names none.
+pub fn machine_of(id: Option<&str>, kind: MachineKind) -> Option<&'static Machine> {
+    let id = id.unwrap_or(match kind {
+        MachineKind::Mill => GENERIC_MILL,
+        MachineKind::Lathe => GENERIC_LATHE,
+    });
     BUILTIN_MACHINES.iter().find(|machine| machine.id == id)
 }
 

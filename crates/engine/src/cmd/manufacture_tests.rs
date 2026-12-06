@@ -6531,3 +6531,45 @@ fn a_selection_of_operations_is_simulated_from_the_raw_stock_and_posted_with_a_w
     assert!(named["notes"].to_string().contains("Face 1 is suppressed: left out"), "{}", named["notes"]);
     assert!(!named["warnings"].to_string().contains("of the setup's"), "the one there is: {}", named["warnings"]);
 }
+
+/// Decision 0076: a setup on a lathe is a turning one. Worked out by hand for a bar part 40 across and 50 long along the
+/// model's Z (its axis through the model's origin): on the ST-10 the setup turns, its stock is a bar 1 mm bigger in radius
+/// (21), 1 mm on the face and 10 mm past the back, and its origin is on the axis at the part's front face, the model's
+/// (0, 0, 50): in the WCS the stock runs from Z -60 to 1 and X -21 to 21, round. Back on a mill it is a milling setup with
+/// the vise's defaults; a turning setup with a box for stock, or one on a mill, is refused.
+#[test]
+fn a_setup_on_a_lathe_turns_a_bar_with_its_origin_on_the_axis_at_the_front_face() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    let placed = crate::cmd::manufacture_setup_preview(&s, "cam.setup.create", &json!({"machine": "haas_st10"})).unwrap();
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let p = |v: solidcraft_kernel::api::Vec3| [v.x, v.y, v.z];
+    assert!(p(placed.origin).iter().zip([0.0, 0.0, 50.0]).all(|(a, b)| close(*a, b)), "{:?}", placed.origin);
+    assert!(p(placed.stock.min).iter().zip([-21.0, -21.0, -60.0]).all(|(a, b)| close(*a, b)), "{:?}", placed.stock);
+    assert!(p(placed.stock.max).iter().zip([21.0, 21.0, 1.0]).all(|(a, b)| close(*a, b)), "{:?}", placed.stock);
+    assert!(placed.round && close(placed.max_rpm, 6000.0), "{placed:?}");
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    let setup = run(&mut s, "cam.data", json!({}))["data"]["setups"][0].clone();
+    assert_eq!(
+        (setup["kind"].clone(), setup["stock"].clone(), setup["wcs"]["origin"].clone()),
+        (
+            json!("turning"),
+            json!({"kind": "relative_cylinder", "radial": 1.0, "z_min": 10.0, "z_max": 1.0}),
+            json!({"kind": "model_box", "anchor": {"x": "center", "y": "center", "z": "max"}})
+        )
+    );
+    // On a mill again: milling, the vise's stock and origin.
+    run(&mut s, "cam.setup.edit", json!({"id": "setup-1", "machine": "haas_vf4ss"}));
+    let setup = run(&mut s, "cam.data", json!({}))["data"]["setups"][0].clone();
+    assert_eq!(
+        (setup["kind"].clone(), setup["stock"]["kind"].clone(), setup["wcs"]["origin"]["kind"].clone()),
+        (json!("milling"), json!("relative_box"), json!("stock_box"))
+    );
+    // A turning setup's stock is a bar; and its machine a lathe.
+    let said = refused(
+        &mut s,
+        "cam.setup.create",
+        json!({"machine": "haas_st10", "stock": {"kind": "relative_box", "offsets": {"x_min": 1, "x_max": 1, "y_min": 1, "y_max": 1, "z_min": 0, "z_max": 1}}}),
+    );
+    assert!(said.contains("its stock is a bar"), "{said}");
+}

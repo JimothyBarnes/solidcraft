@@ -64,7 +64,7 @@ pub use feeds::GENERIC_MAX_RPM;
 pub use gcode_reader::{MAX_LINE_CHARS, MAX_LINES, ReadBack, ReadSettings, read as read_gcode};
 pub use heights::{HeightFrom, HeightRef, Heights};
 pub use into_part::{Along, BrokenEdge, BrokenEdges, IntoPart, Meant};
-pub use machine::{BUILTIN_MACHINES, GENERIC_MILL, Machine, machine};
+pub use machine::{BUILTIN_MACHINES, GENERIC_LATHE, GENERIC_MILL, Machine, machine, machine_of};
 
 pub use manufacture::{
     BoxAnchor, BoxOffsets, BoxSide, MANUFACTURE_DATA_OWNER, MANUFACTURE_FORMAT, MAX_DESIGN_TOOLS, MAX_OPERATIONS, MAX_REFERENCES, MAX_SETUPS,

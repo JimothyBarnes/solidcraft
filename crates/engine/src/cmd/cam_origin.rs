@@ -92,7 +92,7 @@ pub(super) fn place(s: &Session, cmd: &str, setup: &Setup) -> Result<Placed> {
             let (point, note) = find(s, reference).map_err(|why| bad(cmd, format!("the work origin of setup {}: {why}", setup.id)))?;
             (Some(point), note)
         }
-        WcsOrigin::StockBox { .. } | WcsOrigin::Explicit { .. } => (None, None),
+        WcsOrigin::StockBox { .. } | WcsOrigin::ModelBox { .. } | WcsOrigin::Explicit { .. } => (None, None),
     };
     let placement = setup.place_at(model, origin).map_err(|e| bad(cmd, e.to_string()))?;
     Ok(Placed { placement, bodies, model, note })
@@ -238,7 +238,7 @@ pub fn manufacture_origin_note(s: &Session, reference: &str) -> Option<String> {
 pub(super) fn note(s: &Session, setup: &Setup) -> Option<String> {
     match &setup.wcs.origin {
         WcsOrigin::ModelPoint { reference } => manufacture_origin_note(s, reference),
-        WcsOrigin::StockBox { .. } | WcsOrigin::Explicit { .. } => None,
+        WcsOrigin::StockBox { .. } | WcsOrigin::ModelBox { .. } | WcsOrigin::Explicit { .. } => None,
     }
 }
 

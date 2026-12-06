@@ -66,6 +66,9 @@ pub struct BoxAnchor {
 pub enum WcsOrigin {
     /// A point of the stock box (the shop default: top of stock, at a corner or the centre).
     StockBox { anchor: BoxAnchor },
+    /// A point of the model's box: on a lathe, the middle of its top is on the spindle axis at the part's finished front face
+    /// (decision 0076), where a lathe program's Z0 usually is.
+    ModelBox { anchor: BoxAnchor },
     /// A vertex or point of the model, by its stable name.
     ModelPoint { reference: String },
     /// A point in model coordinates, mm.
@@ -176,6 +179,19 @@ pub struct Operation {
 #[serde(rename_all = "snake_case")]
 pub enum SetupKind {
     Milling,
+    /// On a lathe (decision 0076): Z along the spindle axis, + away from the chuck; X across it, X0 on the axis; the stock
+    /// a bar about the axis.
+    Turning,
+}
+
+impl SetupKind {
+    /// The kind of machine a setup of this kind is on.
+    pub fn machine(self) -> crate::machine::MachineKind {
+        match self {
+            SetupKind::Milling => crate::machine::MachineKind::Mill,
+            SetupKind::Turning => crate::machine::MachineKind::Lathe,
+        }
+    }
 }
 
 /// One setup: one way the part is held on the machine, and what is done to it there.
@@ -297,8 +313,27 @@ impl ManufactureData {
         {
             return Err(Error::BadValue(format!("{what}: a material name of 1 to 64 bytes without control characters")));
         }
+        // A turning setup is on a lathe and a milling one on a mill (decision 0076); one whose machine this version does not
+        // know is refused where it is placed, with the machines it knows.
+        if let Some(m) = crate::machine::machine_of(s.machine.as_deref(), s.kind.machine())
+            && m.kind != s.kind.machine()
+        {
+            let on = if m.name.is_empty() { m.id } else { m.name };
+            return Err(Error::BadValue(match s.kind {
+                SetupKind::Turning => format!("{what} is a turning setup on {on}, which is a mill: put it on a lathe"),
+                SetupKind::Milling => format!("{what} is a milling setup on {on}, which is a lathe: put it on a mill"),
+            }));
+        }
+        if s.kind == SetupKind::Turning {
+            if !matches!(s.stock, Stock::RelativeCylinder { .. }) {
+                return Err(Error::BadValue(format!("{what} is a turning setup: its stock is a bar (relative_cylinder)")));
+            }
+            if !s.operations.is_empty() {
+                return Err(Error::BadValue(format!("{what} is a turning setup: turning operations come next, and milling ones are not for it")));
+            }
+        }
         match &s.wcs.origin {
-            WcsOrigin::StockBox { .. } => {}
+            WcsOrigin::StockBox { .. } | WcsOrigin::ModelBox { .. } => {}
             WcsOrigin::ModelPoint { reference } => check_reference(&what, reference)?,
             WcsOrigin::Explicit { point } if finite_point(*point) => {}
             WcsOrigin::Explicit { .. } => return Err(Error::BadValue(format!("{what}: the WCS origin must be finite and within range"))),

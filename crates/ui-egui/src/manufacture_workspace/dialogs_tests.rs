@@ -7683,3 +7683,39 @@ fn simulate_steps_a_move_at_a_time_and_play_stops_where_something_is_found() {
     assert_eq!(simulate_form(&mut h).along, Some(0.0));
     press(&mut h, "Close");
 }
+
+#[test]
+fn new_setup_on_a_lathe_takes_a_bar_with_its_origin_on_the_axis() {
+    // Decision 0076 of the CAM work. A shaft 40 across and 50 long along the model's Z. New Setup on the ST-10 shows the bar's
+    // rows and the spindle's axis, not Rotate 90°; it would make a bar 1 mm over on the radius and on the face and 10 past
+    // the back, Ø 42 × 61 mm, the origin on the axis at the part's front face; it draws the bar round (48 pieces, each two
+    // triangles of its side and one of each end); and it makes a turning setup. Back on a mill, the vise's rows again.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.setup.create");
+    let st10 = solidcraft_engine::cmd::BUILTIN_MACHINES.iter().position(|m| m.id == "haas_st10").unwrap();
+    setup_form(&mut h).machine = st10;
+    h.frames(3);
+    assert!(setup_form(&mut h).lathe());
+    for key in ["manufacture.setup_bar_radial", "manufacture.setup_bar_face", "manufacture.setup_bar_back", "manufacture.setup_spindle_axis"] {
+        assert!(h.widget(tr(key)).is_some(), "{key}");
+    }
+    assert!(h.widget(tr("manufacture.orientation_rotate")).is_none() && h.widget(tr("manufacture.setup_stock_side")).is_none());
+    let params = setup_form(&mut h).params();
+    assert_eq!(params["stock"], json!({"kind": "relative_cylinder", "radial": 1.0, "z_min": 10.0, "z_max": 1.0}));
+    assert_eq!(params["wcs"]["origin"], json!({"kind": "model_box", "anchor": {"x": "center", "y": "center", "z": "max"}}));
+    assert!(h.widget("Ø 42.00 × 61.00 mm").is_some(), "the bar's size");
+    assert_eq!(scene::counts(&h.app).0, 48 * 4, "the bar drawn round");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    assert_eq!(data(&mut h)["setups"][0]["kind"], json!("turning"));
+    // A new setup on a mill again: the vise's rows.
+    ribbon(&mut h, "cam.setup.create");
+    setup_form(&mut h).machine = 0;
+    h.frames(3);
+    assert!(!setup_form(&mut h).lathe() && h.widget(tr("manufacture.setup_stock_side")).is_some());
+    assert_eq!(setup_form(&mut h).params()["stock"]["kind"], json!("relative_box"));
+    press(&mut h, "Cancel");
+}
