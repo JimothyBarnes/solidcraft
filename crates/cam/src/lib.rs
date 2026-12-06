@@ -43,6 +43,7 @@ mod slot;
 mod thread;
 mod tool;
 mod toolpath;
+mod turning_tool;
 mod units;
 mod warning;
 
@@ -93,6 +94,7 @@ pub use toolpath::{
     ARC_RADIUS_TOLERANCE, ARC_RADIUS_TOLERANCE_INCH, ArcDirection, Coolant, Drawn, MAX_DWELL_SECONDS, MAX_FEED, MAX_MOVES, MAX_SPINDLE_RPM,
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
+pub use turning_tool::{Blade, Hand, INSERT_SHAPES, Insert, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx};
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
 pub use warning::{About, Warning, rest_warning};
 

@@ -31,6 +31,7 @@ fn tool(number: u32) -> Tool {
         coolant: Coolant::Flood,
         cutting_data: vec![],
         overrides: Overrides::default(),
+        turning: None,
     }
 }
 

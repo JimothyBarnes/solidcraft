@@ -44,6 +44,7 @@ pub(crate) fn named(kind: ToolKind) -> &'static str {
         ToolKind::SlotCutter => "a slot cutter",
         ToolKind::Dovetail => "a dovetail cutter",
         ToolKind::Lollipop => "a lollipop cutter",
+        ToolKind::Turning => "a lathe's tool",
     }
 }
 
@@ -241,7 +242,7 @@ pub(crate) mod testing {
             ToolKind::BullNoseEndMill => g.corner_radius = 0.1 * g.diameter,
             ToolKind::ChamferMill | ToolKind::Engraving | ToolKind::SpotDrill | ToolKind::Drill | ToolKind::Dovetail => g.tip_angle = 0.5 * PI,
             ToolKind::Tap | ToolKind::ThreadMill => g.thread_pitch = 1.5,
-            ToolKind::FlatEndMill | ToolKind::FaceMill | ToolKind::Reamer | ToolKind::SlotCutter => {}
+            ToolKind::FlatEndMill | ToolKind::FaceMill | ToolKind::Reamer | ToolKind::SlotCutter | ToolKind::Turning => {}
         }
         t.validate().unwrap();
         t
