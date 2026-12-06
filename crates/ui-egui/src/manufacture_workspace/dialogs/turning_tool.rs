@@ -2,7 +2,9 @@
 //! and its holder or boring bar, with a drawing of it to scale beside the fields, as the lathe sees it (X up, Z to the right),
 //! that follows every number typed; and the angles that say what it can reach. Presets of common tools to start from.
 use serde_json::{Value, json};
-use solidcraft_engine::cmd::{INSERT_SHAPES, TurningKind, TurningSide, TurningTool, Zx, manufacture_data, manufacture_number_note, read_insert_code};
+use solidcraft_engine::cmd::{
+    INSERT_SHAPES, TurningKind, TurningSide, TurningTool, Zx, manufacture_data, manufacture_number_note, read_insert_code, thinned,
+};
 use solidcraft_theme::Tokens;
 use solidcraft_ui_text::{tr, tr_label};
 
@@ -501,18 +503,7 @@ fn picture_of(ui: &mut egui::Ui, tool: Option<&TurningTool>, size: egui::Vec2) {
     let painter = ui.painter_at(rect);
     // The holder see-through, as the viewport draws one; the insert solid. Each outline is convex, and points closer than a
     // pixel are one (a small nose's pieces would make slivers whose smoothed edges spike out across the picture).
-    let outline = |points: &[Zx]| {
-        let mut drawn: Vec<egui::Pos2> = Vec::with_capacity(points.len());
-        for p in points.iter().map(|p| at(*p)) {
-            if drawn.last().is_none_or(|q| q.distance(p) >= 1.0) {
-                drawn.push(p);
-            }
-        }
-        while drawn.len() > 3 && drawn.first().zip(drawn.last()).is_some_and(|(a, b)| a.distance(*b) < 1.0) {
-            drawn.pop();
-        }
-        drawn
-    };
+    let outline = |points: &[Zx]| -> Vec<egui::Pos2> { thinned(points, 1.0 / scale).into_iter().map(at).collect() };
     let shank = outline(&holder);
     if shank.len() >= 3 {
         painter.add(egui::Shape::convex_polygon(shank, t.construction_plane, egui::Stroke::new(1.0, t.construction_geom)));

@@ -2219,7 +2219,7 @@ fn worked_out(
 pub use solidcraft_cam::{
     About, BUILTIN_MACHINES, Blade, BodyPart, Drawn, Engaged, GENERIC_MILL, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, Machine,
     MachineKind, Placement, ThreadProfile, ToolShape, TurningHolder, TurningKind, TurningSide, TurningTool, Warning, Zx,
-    machine as manufacture_machine, measure as manufacture_measure, read_insert_code, thread_size as manufacture_thread_size,
+    machine as manufacture_machine, measure as manufacture_measure, read_insert_code, thinned, thread_size as manufacture_thread_size,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;

@@ -463,6 +463,26 @@ pub fn read_insert_code(code: &str) -> InsertCode {
     read
 }
 
+/// `points`, a closed outline, with each point nearer than `step` to the last one kept left out, and the last ones nearer than
+/// `step` to the first: an outline to draw at a scale where `step` is a pixel, with no slivers for a renderer to smooth into
+/// spikes. Never fewer than three points of an outline that had them.
+pub fn thinned(points: &[Zx], step: f64) -> Vec<Zx> {
+    let far = |a: &Zx, b: &Zx| (a.z - b.z).hypot(a.x - b.x) >= step;
+    let mut kept: Vec<Zx> = Vec::with_capacity(points.len());
+    for p in points {
+        if kept.last().is_none_or(|q| far(q, p)) {
+            kept.push(*p);
+        }
+    }
+    while kept.len() > 3 && kept.first().zip(kept.last()).is_some_and(|(a, b)| !far(a, b)) {
+        kept.pop();
+    }
+    if kept.len() < 3 && points.len() >= 3 {
+        return points.to_vec();
+    }
+    kept
+}
+
 fn insert_extent(tool: &TurningTool) -> (f64, f64) {
     let raw = match tool.kind {
         TurningKind::Insert => tool.insert.map(|i| insert_outline(i, tool.holder.cutting_edge_angle)).unwrap_or_default(),

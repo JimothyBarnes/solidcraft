@@ -184,3 +184,17 @@ fn an_inserts_code_is_read_back_as_it_is_said() {
         assert!(read.inscribed.is_none_or(f64::is_finite) && read.nose_radius.is_none_or(f64::is_finite), "{junk}: {read:?}");
     }
 }
+
+#[test]
+fn an_outline_thinned_for_drawing_keeps_its_corners_and_drops_its_crowd() {
+    // A CNMG's outline at 1 mm a pixel: its nose (0.79 mm across its pieces) is one point or two, its far corners all kept.
+    let outline = cnmg432(95.0).insert_outline();
+    let thin = thinned(&outline, 1.0);
+    assert!(thin.len() >= 4 && thin.len() < outline.len(), "{} of {}", thin.len(), outline.len());
+    for pair in thin.windows(2) {
+        assert!((pair[0].z - pair[1].z).hypot(pair[0].x - pair[1].x) >= 1.0, "{pair:?}");
+    }
+    // Too coarse to keep three: the outline as it was, never a line or a point.
+    assert_eq!(thinned(&outline, 1e6).len(), outline.len());
+    assert!(thinned(&[], 1.0).is_empty());
+}

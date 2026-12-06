@@ -96,7 +96,7 @@ pub use toolpath::{
 };
 pub use turning_tool::{
     Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,
-    read_insert_code,
+    read_insert_code, thinned,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
 pub use warning::{About, Warning, rest_warning};
