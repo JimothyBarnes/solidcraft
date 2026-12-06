@@ -155,6 +155,15 @@ pub enum OperationKind {
     Engrave { engrave: EngraveOp },
     /// Internal threads milled by going round drilled holes with a thread mill (decision 0034).
     Thread { thread: ThreadOp },
+    /// On a lathe: the bar's end faced down to the part's front face, in passes across it to past the axis (decision 0078).
+    TurnFace { turn_face: crate::turn_face::TurnFaceOp },
+}
+
+impl OperationKind {
+    /// Whether it is cut on a lathe, in a turning setup (decision 0078 of the CAM work), rather than on a mill.
+    pub fn turns(&self) -> bool {
+        matches!(self, OperationKind::TurnFace { .. })
+    }
 }
 
 /// One operation of a setup.
@@ -328,9 +337,11 @@ impl ManufactureData {
             if !matches!(s.stock, Stock::RelativeCylinder { .. }) {
                 return Err(Error::BadValue(format!("{what} is a turning setup: its stock is a bar (relative_cylinder)")));
             }
-            if !s.operations.is_empty() {
-                return Err(Error::BadValue(format!("{what} is a turning setup: turning operations come next, and milling ones are not for it")));
+            if let Some(op) = s.operations.iter().find(|o| !o.operation.turns() && !matches!(o.operation, OperationKind::Manual { .. })) {
+                return Err(Error::BadValue(format!("{what} is a turning setup: operation {} mills, and only turning operations are for it", op.id)));
             }
+        } else if let Some(op) = s.operations.iter().find(|o| o.operation.turns()) {
+            return Err(Error::BadValue(format!("{what} mills: operation {} turns, and is for a turning setup on a lathe", op.id)));
         }
         match &s.wcs.origin {
             WcsOrigin::StockBox { .. } | WcsOrigin::ModelBox { .. } => {}
@@ -389,8 +400,9 @@ impl ManufactureData {
             let Some(tool) = self.tools.iter().find(|t| t.reference() == op.tool) else {
                 return Err(Error::BadValue(format!("{what}: tool {} is not one of the design's tools", op.tool)));
             };
-            // A lathe's tool is for turning operations only (decision 0077): the milling ones read a cutter's geometry.
-            if tool.kind == crate::tool::ToolKind::Turning {
+            // A lathe's tool is for turning operations only (decision 0077): the milling ones read a cutter's geometry; and a
+            // turning operation takes a lathe's tool (its own check says which).
+            if tool.kind == crate::tool::ToolKind::Turning && !op.operation.turns() && !matches!(op.operation, OperationKind::Manual { .. }) {
                 return Err(Error::BadValue(format!("{what}: tool {} is a lathe's tool, and this is a milling operation", tool.number)));
             }
             match &op.operation {
@@ -403,6 +415,7 @@ impl ManufactureData {
                 OperationKind::Slot { slot } => slot.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Engrave { engrave } => engrave.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Thread { thread } => thread.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnFace { turn_face } => turn_face.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
             }
         }
         Ok(())

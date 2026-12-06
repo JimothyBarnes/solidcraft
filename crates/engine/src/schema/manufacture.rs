@@ -489,6 +489,9 @@ pub struct CamOpEditParams {
     /// A thread mill operation's parameters, whole, as `cam.op.thread` takes them.
     #[serde(default)]
     pub thread: Option<Value>,
+    /// Face on a lathe's parameters, whole, as `cam.op.turn_face` takes them.
+    #[serde(default)]
+    pub turn_face: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -552,6 +555,24 @@ pub struct CamOpFaceParams {
     /// coordinates}`; a height not given is the operation's own.
     #[serde(default)]
     pub heights: Option<Value>,
+}
+
+/// Add Face on a lathe to a turning setup (decision 0078 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnFaceParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's turning insert that cuts outside.
+    pub tool: u32,
+    /// `{step?: mm a roughing pass (default 1), finish_step?: mm the last (default 0.2, 0 for none), leave?: mm on the face
+    /// (default 0), past_centre?: mm past the axis (default the nose radius), clearance?: mm above the bar and before its
+    /// face (default 2), top_speed?: rev/min (default the machine's or 3000, the lower), surface_speed?: m/min,
+    /// feed_per_rev?: mm (default the tool's)}`; every field has a default.
+    #[serde(default)]
+    pub turn_face: Option<Value>,
 }
 
 /// Add a contour operation to a setup (decision 0013 of the CAM work).

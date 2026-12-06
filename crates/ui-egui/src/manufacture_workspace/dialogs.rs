@@ -34,6 +34,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
+pub(crate) use turn_face::TurnFaceForm;
 pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
@@ -66,6 +67,7 @@ mod pocket;
 mod simulate;
 mod slot;
 mod thread;
+mod turn_face;
 mod turning_tool;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
@@ -94,6 +96,8 @@ pub(crate) enum Dialog {
     Slot(SlotForm),
     Engrave(EngraveForm),
     Thread(ThreadForm),
+    /// Face on a lathe (decision 0078 of the CAM work).
+    TurnFace(TurnFaceForm),
     Simulate(SimForm),
     Post(PostForm),
     Posted(Posted),
@@ -249,6 +253,7 @@ impl Dialog {
             Dialog::Slot(form) => form.take_tool(app, reference),
             Dialog::Engrave(form) => form.take_tool(app, reference),
             Dialog::Thread(form) => form.take_tool(app, reference),
+            Dialog::TurnFace(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -313,6 +318,7 @@ impl Dialog {
             Dialog::Slot(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Engrave(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::TurnFace(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
                 // The scene is built again when the mark moves, as when the stock does.
@@ -3679,7 +3685,9 @@ impl PostForm {
         let chosen = Chosen::of(app);
         let setup = chosen.as_ref().and_then(|chosen| setups.iter().position(|s| s.id == chosen.setup)).unwrap_or(setup);
         let library = manufacture_post_library(post_folder(app).as_deref());
-        let post = library.posts.iter().position(|post| post.post == "haas_mill").unwrap_or(0);
+        // A turning setup's program is a lathe's (decision 0078 of the CAM work).
+        let usual = if turning_active(app) { "haas_lathe" } else { "haas_mill" };
+        let post = library.posts.iter().position(|post| post.post == usual).unwrap_or(0);
         let units = usize::from(imperial(&super::units(app)));
         PostForm {
             setups,
@@ -4171,6 +4179,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
             | "cam.op.slot"
             | "cam.op.engrave"
             | "cam.op.thread"
+            | "cam.op.turn_face"
             | "cam.simulate"
             | "cam.setup.sheet"
             | "cam.post"
@@ -4196,8 +4205,18 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         save_sheet(app);
         return true;
     }
+    // A turning setup takes turning operations (decision 0078 of the CAM work): its Face is Face on a lathe, and the milling
+    // ones are for a milling setup.
+    let turning = turning_active(app);
+    if turning && id.starts_with("cam.op.") && !matches!(id, "cam.op.face" | "cam.op.turn_face") {
+        // Said, not reported: nothing went wrong.
+        app.set_status(tr("manufacture.turning_setup_no_milling").to_string(), false);
+        return true;
+    }
     app.manufacture_workspace.dialog = Some(match id {
-        "cam.tool.create" if turning_active(app) => Dialog::TurningTool(TurningToolForm::new(app)),
+        "cam.op.face" | "cam.op.turn_face" if turning => Dialog::TurnFace(TurnFaceForm::new(app)),
+        "cam.op.turn_face" => Dialog::TurnFace(TurnFaceForm::new(app)),
+        "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
         "cam.tool.create" => Dialog::Tool(ToolForm::new(app)),
         "cam.tool.list" => Dialog::Library(LibraryForm::new()),
         "cam.library.import" => Dialog::Import(ImportForm::new()),
@@ -4229,7 +4248,10 @@ fn with_heights(heights: &heights::HeightsForm, mut params: Value) -> Value {
 /// place of the operation's form `form`, which comes back when Add Tool closes: with the tool
 /// made picked, or as it was.
 pub(super) fn new_tool_for(app: &mut SolveApp, form: Dialog, kind: &str) {
-    app.manufacture_workspace.dialog = Some(Dialog::Tool(ToolForm::for_kind(app, kind)));
+    app.manufacture_workspace.dialog = Some(match kind {
+        "turning" => Dialog::TurningTool(TurningToolForm::new(app)),
+        _ => Dialog::Tool(ToolForm::for_kind(app, kind)),
+    });
     app.manufacture_workspace.resume = Some(Box::new(form));
     app.manufacture_workspace.made_tool = None;
 }
@@ -4253,6 +4275,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
             "slot" => SlotForm::edit(app, id).map(Dialog::Slot),
             "engrave" => EngraveForm::edit(app, id).map(Dialog::Engrave),
             "thread" => ThreadForm::edit(app, id).map(Dialog::Thread),
+            "turn_face" => TurnFaceForm::edit(app, id).map(Dialog::TurnFace),
             "drill" => DrillForm::edit(app, id).map(Dialog::Drill),
             _ => Err(tr("manufacture.edit_unsupported_operation").to_string()),
         }),
@@ -4306,6 +4329,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::Slot(form) => form.show(app, ctx, &units, decimals).map(Dialog::Slot),
         Dialog::Engrave(form) => form.show(app, ctx, &units, decimals).map(Dialog::Engrave),
         Dialog::Thread(form) => form.show(app, ctx, &units, decimals).map(Dialog::Thread),
+        Dialog::TurnFace(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnFace),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),
         Dialog::Posted(done) => done.show(ctx).map(Dialog::Posted),

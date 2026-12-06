@@ -26,7 +26,9 @@ use crate::{Error, Result};
 pub const POST_FORMAT: u32 = 1;
 /// The posts built into the app, by id.
 pub const BUILTIN_POSTS: &[(&str, &str)] = &[
+    ("fanuc_lathe", include_str!("../posts/fanuc_lathe.json")),
     ("fanuc_mill", include_str!("../posts/fanuc_mill.json")),
+    ("haas_lathe", include_str!("../posts/haas_lathe.json")),
     ("haas_mill", include_str!("../posts/haas_mill.json")),
     ("rs274", include_str!("../posts/rs274.json")),
 ];
@@ -50,6 +52,19 @@ pub struct Numbers {
     pub dwell: u8,
     /// Write `10.` rather than `10.000`.
     pub strip_trailing_zeros: bool,
+    /// A lathe's feeds a revolution (G99, decision 0078 of the CAM work): mm and inch decimals.
+    #[serde(default = "rev_mm_decimals")]
+    pub feed_per_rev_mm: u8,
+    #[serde(default = "rev_inch_decimals")]
+    pub feed_per_rev_inch: u8,
+}
+
+fn rev_mm_decimals() -> u8 {
+    3
+}
+
+fn rev_inch_decimals() -> u8 {
+    4
 }
 
 /// Line numbers (`N…`) on every line but tape marks and the program number.
@@ -512,10 +527,16 @@ impl Post {
         if self.format != POST_FORMAT {
             return bad(format!("format {} (this build reads {POST_FORMAT})", self.format));
         }
-        // Lathe posts come with the turning operations (decision 0076 of the CAM work): until then a post for a lathe is
-        // not read as one for a mill.
-        if self.machine_kind != MachineKind::Mill {
-            return bad("a post for a lathe: this build writes programs for mills only".into());
+        // A lathe's post (decision 0078 of the CAM work): arcs in G18 only, no drilling cycles yet, and its T word takes the
+        // tool's offset, so no length offset words.
+        if self.machine_kind == MachineKind::Lathe {
+            let c = &self.cycles;
+            if self.arcs.planes.iter().any(|p| *p != Plane::Zx) || c.drill || c.dwell || c.peck || c.chip_break || c.tap || c.ream {
+                return bad("a lathe's post takes arcs in the zx plane only, and no drilling cycles yet".into());
+            }
+            if self.tool_length_offset.is_some() {
+                return bad("a lathe's post has no tool_length_offset: its T word takes the tool's offset".into());
+            }
         }
         if self.id.is_empty() || self.id.len() > 64 || !self.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
             return bad("id must be 1 to 64 of a-z, 0-9 and _".into());
@@ -542,6 +563,9 @@ impl Post {
         let n = self.numbers;
         if !(1..=6).contains(&n.length_mm) || !(1..=6).contains(&n.length_inch) || n.feed_mm > 4 || n.feed_inch > 4 || n.speed > 3 || n.dwell > 3 {
             return bad("decimals out of range (lengths 1-6, feeds 0-4, speed and dwell 0-3)".into());
+        }
+        if !(2..=6).contains(&n.feed_per_rev_mm) || !(3..=6).contains(&n.feed_per_rev_inch) {
+            return bad("decimals of feeds a revolution out of range (mm 2-6, inch 3-6)".into());
         }
         if let Some(l) = self.line_numbers
             && (l.start > 99_999 || !(1..=1000).contains(&l.step))
@@ -639,7 +663,8 @@ impl Post {
                         text.push('\n');
                     }
                 }
-                let r = read(&text, &ReadSettings::default()).map_err(|e| Error::BadPost(format!("{}: {name}{with} does not read: {e}", self.id)))?;
+                let settings = ReadSettings { lathe: self.machine_kind == MachineKind::Lathe, ..ReadSettings::default() };
+                let r = read(&text, &settings).map_err(|e| Error::BadPost(format!("{}: {name}{with} does not read: {e}", self.id)))?;
                 // Not a move, nor the first part of one: a rapid across at machine home is not
                 // the toolpath's either.
                 if !r.toolpath.moves.is_empty() || r.end != Vec3::default() {
@@ -690,7 +715,8 @@ impl Post {
         w.program(toolpath)?;
         let text = w.lines.join("\n") + "\n";
         let written = Toolpath { start: toolpath.start, moves: std::mem::take(&mut w.written) };
-        let read_back = read(&text, &ReadSettings { start: toolpath.start, block_delete: false, g98: self.cycles.g98 })?;
+        let lathe = self.machine_kind == MachineKind::Lathe;
+        let read_back = read(&text, &ReadSettings { start: toolpath.start, block_delete: false, g98: self.cycles.g98, lathe })?;
         let tolerance = 0.5 * ctx.units.to_mm(10f64.powi(-i32::from(w.length_decimals)));
         compare(&written, &read_back.toolpath, tolerance, &w)?;
         Ok(Posted { text, written, read_back, tolerance, notes: std::mem::take(&mut w.notes), move_lines: std::mem::take(&mut w.move_lines) })
@@ -869,6 +895,10 @@ struct Writer<'a> {
     notes: Vec<String>,
     /// [`Posted::move_lines`], as the moves are written.
     move_lines: Vec<Option<usize>>,
+    /// A lathe's post (decision 0078 of the CAM work): X written as a diameter, no Y, T with its offset, the spindle at a
+    /// surface speed; and whether feeds are a revolution's (G99) as last written, `None` before G98 or G99.
+    lathe: bool,
+    per_rev: Option<bool>,
 }
 
 impl<'a> Writer<'a> {
@@ -913,6 +943,8 @@ impl<'a> Writer<'a> {
             written: Vec::new(),
             notes: Vec::new(),
             move_lines: Vec::new(),
+            lathe: post.machine_kind == MachineKind::Lathe,
+            per_rev: None,
         })
     }
 
@@ -1059,8 +1091,27 @@ impl<'a> Writer<'a> {
         (text, back)
     }
 
+    /// The length of axis `k` (0 X, 1 Y, 2 Z) as written and as read back (mm): a lathe's X written as a diameter.
+    fn axis_length(&self, k: usize, mm: f64) -> (String, f64) {
+        if self.lathe && k == 0 {
+            let (text, back) = self.length(2.0 * mm);
+            (text, 0.5 * back)
+        } else {
+            self.length(mm)
+        }
+    }
+
+    /// The decimals of a feed: a lathe's feed a revolution has its own.
+    fn feed_places(&self) -> u8 {
+        match (self.per_rev, self.ctx.units) {
+            (Some(true), LengthUnit::Millimetre) => self.post.numbers.feed_per_rev_mm,
+            (Some(true), LengthUnit::Inch) => self.post.numbers.feed_per_rev_inch,
+            _ => self.feed_decimals,
+        }
+    }
+
     fn feed_word(&mut self, feed: f64) -> Option<String> {
-        let text = format_decimal(self.ctx.units.from_mm(feed), self.feed_decimals, self.post.numbers.strip_trailing_zeros);
+        let text = format_decimal(self.ctx.units.from_mm(feed), self.feed_places(), self.post.numbers.strip_trailing_zeros);
         if self.post.modal.repeat_feed || self.feed.as_deref() != Some(text.as_str()) {
             self.feed = Some(text.clone());
             Some(format!("F{text}"))
@@ -1083,7 +1134,11 @@ impl<'a> Writer<'a> {
     fn axis_words(&mut self, to: Vec3, all: bool) -> Vec<String> {
         let mut words = Vec::new();
         for (k, (letter, v)) in [('X', to.x), ('Y', to.y), ('Z', to.z)].into_iter().enumerate() {
-            let (text, back) = self.length(v);
+            // A lathe has no Y: its toolpaths lie in Y 0 (checked before the move is written).
+            if self.lathe && k == 1 {
+                continue;
+            }
+            let (text, back) = self.axis_length(k, v);
             let Some(slot) = self.out.get_mut(k) else { continue };
             if all || slot.as_ref().map(|(t, _)| t != &text).unwrap_or(true) {
                 words.push(format!("{letter}{text}"));
@@ -1096,6 +1151,19 @@ impl<'a> Writer<'a> {
     fn one(&mut self, index: usize, m: &Move) -> Result<()> {
         let bad = |reason: String| Error::BadMove { index, reason };
         let first_after_change = !self.position_known;
+        if self.lathe {
+            let off = |p: Vec3| p.y.abs() > 1e-9;
+            let ys = match *m {
+                Move::Rapid { to } | Move::Linear { to, .. } => off(to),
+                Move::Arc { to, center, plane, .. } => off(to) || off(center) || plane != Plane::Zx,
+                // A hole first after a tool change is refused below as every post refuses it.
+                Move::Drill { .. } if !first_after_change => return Err(bad("drilling on a lathe's axis is not written yet".into())),
+                _ => false,
+            };
+            if ys || off(self.at) {
+                return Err(bad("a lathe's toolpath lies in the XZ plane through the spindle's axis: Y must be 0".into()));
+            }
+        }
         // What is said before this move, as a comment holds it: never in the middle of a
         // canned cycle, so one is ended for it. A text with nothing to say ends nothing.
         let mut said: Vec<String> = self
@@ -1194,8 +1262,12 @@ impl<'a> Writer<'a> {
                 // The operation that starts with this tool, then the tool by its name, where
                 // whoever runs the program in single block reads them (decision 0029).
                 self.say(&said);
-                // A long name is cut: the line is no longer than a comment alone may be.
-                let line = format!("T{tool} M6");
+                // A long name is cut: the line is no longer than a comment alone may be. A lathe's turret takes the tool's
+                // station and its offset, the same number, in one word (`research/gcode-lathe.md` §5).
+                if self.lathe && tool > 99 {
+                    return Err(bad(format!("tool {tool}: a lathe's T word holds a station of 1 to 99")));
+                }
+                let line = if self.lathe { format!("T{tool:02}{tool:02}") } else { format!("T{tool} M6") };
                 let room = self.post.comments.max_length.saturating_sub(line.len() + 3);
                 let place = self.tool_at(index, tool);
                 self.in_spindle = Some((tool, place));
@@ -1213,10 +1285,42 @@ impl<'a> Writer<'a> {
                 let s = format_decimal(rpm, self.post.numbers.speed, true);
                 let s = s.strip_suffix('.').unwrap_or(&s).to_string();
                 let code = if direction == SpindleDirection::Clockwise { "M3" } else { "M4" };
-                self.emit(format!("S{s} {code}"));
+                // A lathe says the speed is an rpm: G96 may have been in force.
+                self.emit(if self.lathe { format!("G97 S{s} {code}") } else { format!("S{s} {code}") });
                 self.spindle_on = true;
                 self.spindle_speed = s.parse().ok();
                 self.written.push(*m);
+            }
+            // A lathe's spindle (decision 0078 of the CAM work): the top speed on a line of its own, never G50 with an axis
+            // word, then the surface speed in m/min or ft/min and the spindle on (`research/gcode-lathe.md` §3, 11).
+            Move::SurfaceSpeed { speed, top, direction } if self.lathe => {
+                let whole = |v: f64| {
+                    let s = format_decimal(v, self.post.numbers.speed, true);
+                    s.strip_suffix('.').unwrap_or(&s).to_string()
+                };
+                let per_minute = if self.ctx.units == LengthUnit::Inch { speed / 0.3048 } else { speed };
+                let code = if direction == SpindleDirection::Clockwise { "M3" } else { "M4" };
+                self.emit(format!("G50 S{}", whole(top)));
+                self.emit(format!("G96 S{} {code}", whole(per_minute)));
+                self.spindle_on = true;
+                self.spindle_speed = None;
+                self.written.push(*m);
+            }
+            // Feeds a revolution or a minute, written where the mode changes.
+            Move::FeedPerRev { on } if self.lathe => {
+                if self.per_rev != Some(on) {
+                    self.emit(if on { "G99" } else { "G98" }.into());
+                    self.per_rev = Some(on);
+                    // The next feed is said again, in the new mode.
+                    self.feed = None;
+                    self.written.push(*m);
+                }
+            }
+            // A lathe's spindle and feeds: only a lathe's post writes them.
+            Move::SurfaceSpeed { .. } | Move::FeedPerRev { .. } => {
+                return Err(Error::BadPost(
+                    "this toolpath turns on a lathe (constant surface speed, feed a revolution); this post writes programs for mills".into(),
+                ));
             }
             Move::SpindleStop => {
                 self.emit("M5".into());
@@ -1444,7 +1548,7 @@ impl<'a> Writer<'a> {
         // Where the reader thinks the tool is: the last value written, or (before any) the exact start.
         let back = |k: usize, exact: f64, me: &Self| me.out.get(k).and_then(|o| o.as_ref().map(|(_, b)| *b)).unwrap_or(exact);
         let start_back = Vec3 { x: back(0, start.x, self), y: back(1, start.y, self), z: back(2, start.z, self) };
-        let end_back = Vec3 { x: self.length(end.x).1, y: self.length(end.y).1, z: self.length(end.z).1 };
+        let end_back = Vec3 { x: self.axis_length(0, end.x).1, y: self.axis_length(1, end.y).1, z: self.axis_length(2, end.z).1 };
         let (su, sv, _) = plane.split(start_back);
         let (cu, cv, _) = plane.split(center);
         let (ou_text, ou_back) = self.length(cu - su);
@@ -1465,7 +1569,10 @@ impl<'a> Writer<'a> {
         let ends = [end.x, end.y, end.z];
         let mut axis_words = Vec::new();
         for k in [0usize, 1, 2] {
-            let (text, back) = self.length(ends.get(k).copied().unwrap_or(0.0));
+            if self.lathe && k == 1 {
+                continue;
+            }
+            let (text, back) = self.axis_length(k, ends.get(k).copied().unwrap_or(0.0));
             let changed = self.out.get(k).map(|o| o.as_ref().map(|(t, _)| t != &text).unwrap_or(true)).unwrap_or(true);
             if in_plane.contains(&k) || (k == normal && changed) {
                 axis_words.push(format!("{}{text}", letters.get(k).copied().unwrap_or('X')));
@@ -1507,12 +1614,22 @@ fn compare(written: &Toolpath, read: &Toolpath, tol: f64, w: &Writer<'_>) -> Res
         return mismatch(written.moves.len().min(read.moves.len()), format!("{} moves written, {} read back", written.moves.len(), read.moves.len()));
     }
     let feed_tol = 0.5 * w.ctx.units.to_mm(10f64.powi(-i32::from(w.feed_decimals))) + 1e-9;
+    let rev_places = if w.ctx.units == LengthUnit::Inch { w.post.numbers.feed_per_rev_inch } else { w.post.numbers.feed_per_rev_mm };
+    let rev_tol = 0.5 * w.ctx.units.to_mm(10f64.powi(-i32::from(rev_places))) + 1e-9;
+    // A surface speed is written in m/min or ft/min, to the speed's decimals.
+    let per_unit = if w.ctx.units == LengthUnit::Inch { 0.3048 } else { 1.0 };
+    let surface_tol = 0.5 * per_unit * 10f64.powi(-i32::from(w.post.numbers.speed)) + 1e-9;
+    let mut per_rev = false;
     let speed_tol = 0.5 * 10f64.powi(-i32::from(w.post.numbers.speed)) + 1e-9;
     let dwell_tol = 0.5 * 10f64.powi(-i32::from(w.post.numbers.dwell)) + 1e-9;
     let near = |a: Vec3, b: Vec3, t: f64| (a.x - b.x).abs() <= t && (a.y - b.y).abs() <= t && (a.z - b.z).abs() <= t;
     let tol = tol + 1e-9;
     let (mut at_w, mut at_r) = (written.start, read.start);
     for (index, (a, b)) in written.moves.iter().zip(&read.moves).enumerate() {
+        if let Move::FeedPerRev { on } = *a {
+            per_rev = on;
+        }
+        let feed_tol = if per_rev { rev_tol } else { feed_tol };
         let ok = match (*a, *b) {
             (Move::Rapid { to: p }, Move::Rapid { to: q }) => near(p, q, tol),
             (Move::Linear { to: p, feed: f }, Move::Linear { to: q, feed: g }) => near(p, q, tol) && (f - g).abs() <= feed_tol,
@@ -1545,6 +1662,9 @@ fn compare(written: &Toolpath, read: &Toolpath, tol: f64, w: &Writer<'_>) -> Res
                 near(p, q, tol) && (r1 - r2).abs() <= tol && (t1 - t2).abs() <= tol && (f - g).abs() <= feed_tol && same_cycle
             }
             (Move::Spindle { rpm: r, direction: d }, Move::Spindle { rpm: s, direction: e }) => d == e && (r - s).abs() <= speed_tol,
+            (Move::SurfaceSpeed { speed: v, top: t, direction: d }, Move::SurfaceSpeed { speed: u, top: s, direction: e }) => {
+                d == e && (v - u).abs() <= surface_tol && (t - s).abs() <= speed_tol
+            }
             (x, y) => x == y,
         };
         if !ok {

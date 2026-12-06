@@ -312,7 +312,7 @@ pub(crate) fn show(app: &mut SolveApp, rows: &mut Rows<'_>) {
 fn operation_icon(operation: &impl serde::Serialize) -> &'static str {
     let kept = serde_json::to_value(operation).unwrap_or(Value::Null);
     match (kept["kind"].as_str().unwrap_or_default(), kept["contour"]["side"].as_str()) {
-        ("face", _) => "cam_face",
+        ("face" | "turn_face", _) => "cam_face",
         ("contour", Some("inside")) => "cam_bore",
         ("contour", _) => "cam_contour",
         ("pocket", _) => "cam_pocket",

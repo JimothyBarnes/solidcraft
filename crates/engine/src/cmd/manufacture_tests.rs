@@ -471,7 +471,8 @@ fn a_program_is_posted_to_a_file_and_never_over_one_by_surprise() {
 fn forms_are_offered_the_posts_and_the_tools_that_can_do_the_work() {
     let library = crate::cmd::manufacture_post_library(None);
     let ids: Vec<&str> = library.posts.iter().map(|post| post.post.as_str()).collect();
-    assert_eq!(ids, ["fanuc_mill", "haas_mill", "rs274"]);
+    // Three for mills and, since decision 0078 of the CAM work, two for lathes.
+    assert_eq!(ids, ["fanuc_lathe", "fanuc_mill", "haas_lathe", "haas_mill", "rs274"]);
     assert!(library.posts.iter().all(|post| !post.name.is_empty() && post.vendor == "SolidCraft" && post.file.is_none()));
     assert!(library.folder.is_none() && library.unread.is_empty());
     let mut s = drilling();
@@ -527,7 +528,7 @@ fn a_form_previews_an_operation_before_it_is_made() {
         (
             "cam.post",
             json!({"setup": "setup-1", "post": "rs274"}),
-            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread or chamfer operation",
+            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning face operation",
         ),
     ] {
         let said = why(&s, command, params.clone());
@@ -6242,7 +6243,7 @@ fn post_files_in_the_post_folder_are_listed_added_and_posted_with() {
     std::fs::write(&file, shop_post("1.0")).unwrap();
     // No folder yet: only the posts built in.
     let listed = run(&mut s, "cam.posts.list", json!({"folder": folder}));
-    assert_eq!(listed["posts"].as_array().unwrap().len(), 3);
+    assert_eq!(listed["posts"].as_array().unwrap().len(), 5);
     assert_eq!((listed["folder"].clone(), listed["unread"].clone()), (json!(folder), json!([])));
     // Added: copied into the folder (made for it) as its id names it, the file's own text.
     let added = run(&mut s, "cam.posts.add", json!({"file": file, "folder": folder}));
@@ -6251,13 +6252,13 @@ fn post_files_in_the_post_folder_are_listed_added_and_posted_with() {
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), shop_post("1.0"));
     // Listed after the posts built in, with who made it and what it offers.
     let library = crate::cmd::manufacture_post_library(Some(&folder));
-    let ours = &library.posts[3];
+    let ours = &library.posts[5];
     assert_eq!(
         (ours.post.as_str(), ours.file.as_deref(), ours.vendor.as_str(), ours.version.as_str()),
         (kept.as_str(), Some(kept.as_str()), "A shop", "1.0")
     );
     assert_eq!(ours.properties.iter().map(|p| (p.id.as_str(), p.kind.as_str())).collect::<Vec<_>>(), [("table_home", "bool"), ("note", "text")]);
-    assert_eq!(run(&mut s, "cam.posts.list", json!({"folder": folder}))["posts"][3]["post"], json!(kept));
+    assert_eq!(run(&mut s, "cam.posts.list", json!({"folder": folder}))["posts"][5]["post"], json!(kept));
     // Posted with by its path, its properties set: the note said, the table left where it is.
     let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": kept, "properties": {"note": "Soft jaws, op 1", "table_home": false}}));
     let text = posted["text"].as_str().unwrap();
@@ -6276,7 +6277,7 @@ fn post_files_in_the_post_folder_are_listed_added_and_posted_with() {
     std::fs::write(std::path::Path::new(&folder).join("broken.json"), "{\"format\": 1}").unwrap();
     std::fs::write(std::path::Path::new(&folder).join("readme.txt"), "posts go here").unwrap();
     let library = crate::cmd::manufacture_post_library(Some(&folder));
-    assert_eq!(library.posts.len(), 4);
+    assert_eq!(library.posts.len(), 6);
     assert_eq!(library.unread.len(), 1);
     assert!(library.unread[0].file.ends_with("broken.json") && library.unread[0].why.contains("missing field"), "{:?}", library.unread);
     // Refused, with why: a property the post has not, a value it does not take, a post that is
@@ -6288,7 +6289,10 @@ fn post_files_in_the_post_folder_are_listed_added_and_posted_with() {
     );
     assert!(bad(&mut s, json!({"setup": "setup-1", "post": "haas_mill", "properties": {"table_home": "yes"}})).contains("yes or no"));
     let unknown = bad(&mut s, json!({"setup": "setup-1", "post": "mazak"}));
-    assert!(unknown.contains("no post 'mazak' (built in: fanuc_mill, haas_mill, rs274; a post file is named by its path"), "{unknown}");
+    assert!(
+        unknown.contains("no post 'mazak' (built in: fanuc_lathe, fanuc_mill, haas_lathe, haas_mill, rs274; a post file is named by its path"),
+        "{unknown}"
+    );
     let broken = std::path::Path::new(&folder).join("broken.json").to_string_lossy().to_string();
     assert!(bad(&mut s, json!({"setup": "setup-1", "post": broken})).contains("missing field"));
     assert!(bad(&mut s, json!({"setup": "setup-1", "post": dir.join("gone.json").to_string_lossy()})).contains("could not read the post file"));
@@ -6612,4 +6616,59 @@ fn a_lathes_tool_is_kept_with_its_insert_and_holder_and_kept_out_of_milling() {
     let mut broken = cnmg432();
     (broken["number"], broken["turning"]["insert"]["nose_radius"]) = (json!(7), json!(9.0));
     assert!(refused(&mut s, "cam.tool.create", json!({"tool": broken})).contains("nose radius"));
+}
+
+/// Decision 0078: Face on a lathe. A shaft Ø 40 on the ST-10, the bar 1 mm over on the face; T5 a CNMG in a 95° holder.
+/// `cam.op.turn_face` makes the operation; its toolpath is the rough at Z 0.2 and the finish at Z 0, each from X 23 to the
+/// nose radius past the axis, at 300 m/min under 3000 rev/min. Only lathe tools are offered to it, and a milling operation
+/// on the turning setup, or Face on a lathe on a milling one, is refused.
+#[test]
+fn face_on_a_lathe_faces_the_bar_down_to_the_part_in_passes_across_the_axis() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    let offered: Vec<u32> = crate::cmd::manufacture_tools(&s.doc, "turn_face").iter().map(|t| t.number).collect();
+    assert_eq!(offered, vec![5]);
+    run(&mut s, "cam.op.turn_face", json!({"setup": "setup-1", "tool": 5}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let n = &t["numbers"];
+    assert_eq!((n["surface_speed"].clone(), n["top_speed"].clone(), n["feed_per_rev"].clone()), (json!(300.0), json!(3000.0), json!(0.25)));
+    let passes: Vec<f64> = n["passes"].as_array().unwrap().iter().filter_map(Value::as_f64).collect();
+    assert!(passes.len() == 2 && (passes[0] - 0.2).abs() < 1e-9 && passes[1].abs() < 1e-9, "{passes:?}");
+    let cuts: Vec<&Value> = t["toolpath"]["moves"].as_array().unwrap().iter().filter(|m| m["kind"] == "linear").collect();
+    assert_eq!(cuts.len(), 2);
+    for cut in cuts {
+        assert!((cut["to"][0].as_f64().unwrap() + 25.4 / 32.0).abs() < 1e-9, "{cut}");
+    }
+    // A milling operation on the turning setup, and Face on a lathe on a milling setup.
+    let said = refused(&mut s, "cam.op.face", json!({"setup": "setup-1", "tool": 5}));
+    assert!(said.contains("lathe's tool") || said.contains("turning setup"), "{said}");
+    run(&mut s, "cam.setup.create", json!({}));
+    let said = refused(&mut s, "cam.op.turn_face", json!({"setup": "setup-2", "tool": 5}));
+    assert!(said.contains("turning setup on a lathe"), "{said}");
+}
+
+/// Decision 0078: Face on a lathe posts with a lathe's post, in diameters, its top speed before its surface speed, read back;
+/// a mill's post is refused for the turning setup, as a lathe's is for a milling one, each saying which to choose; and the
+/// program says turning is not simulated yet.
+#[test]
+fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    run(&mut s, "cam.op.turn_face", json!({"setup": "setup-1", "tool": 5}));
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        let text = posted["text"].as_str().unwrap();
+        let at = |line: &str| text.lines().position(|l| l.starts_with(line)).unwrap_or_else(|| panic!("{post}: no {line}\n{text}"));
+        assert!(at("T0505") < at("G99") && at("G50 S3000") + 1 == at("G96 S300 M3") && at("G0 X46.") < at("Z3."), "{post}\n{text}");
+        assert!(posted["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("not simulated yet"))), "{posted}");
+    }
+    let said = refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
+    assert!(said.contains("choose a lathe's post"), "{said}");
+    run(&mut s, "cam.setup.create", json!({}));
+    let said = refused(&mut s, "cam.post", json!({"setup": "setup-2", "post": "haas_lathe"}));
+    assert!(said.contains("choose a mill's post") || said.contains("no operations"), "{said}");
 }
