@@ -1,11 +1,11 @@
 {
     "en": {
         "cmd.cam_op_turn_face": "Face (Turning)",
-        "manufacture.group_linking": "Clearance and centre",
+        "manufacture.group_linking": "Clearance and center",
         "manufacture.help_turn_clearance": "How far from the stock the tool waits between passes: above the bar in X, before its face in Z.",
         "manufacture.help_turn_face_finish": "The depth of the last pass, a light one for the finish; 0 for none.",
         "manufacture.help_turn_face_leave": "How much stock stays on the part's front face, for a later finish.",
-        "manufacture.help_turn_face_past_centre": "How far past the axis each pass goes, so that the nose's centre crosses it and leaves no pip. The tool's nose radius unless typed.",
+        "manufacture.help_turn_face_past_centre": "How far past the axis each pass goes, so that the nose's center crosses it and leaves no pip. The tool's nose radius unless typed.",
         "manufacture.help_turn_face_step": "The depth of each roughing pass along Z. The stock on the face is taken in equal passes no deeper than this.",
         "manufacture.help_turn_feed_per_rev": "How far the tool feeds each turn of the spindle. The tool's cutting data unless typed.",
         "manufacture.help_turn_surface_speed": "The speed of the material past the tip, kept as the tool nears the axis by turning the spindle faster (constant surface speed). The tool's cutting data unless typed.",
@@ -17,7 +17,7 @@
         "manufacture.turn_face_leave": "Left on the face",
         "manufacture.turn_face_note": "Faces the bar's end down to the part's front face, in passes from outside the bar to past the axis.",
         "manufacture.turn_face_passes": "Passes",
-        "manufacture.turn_face_past_centre": "Past the centre",
+        "manufacture.turn_face_past_centre": "Past the center",
         "manufacture.turn_face_step": "Step",
         "manufacture.turn_top_speed": "Top speed",
         "manufacture.turning_setup_no_milling": "The setup drawn turns on a lathe: Face is its operation so far, and the milling operations are for a milling setup."
