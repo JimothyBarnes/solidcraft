@@ -8,7 +8,7 @@ use solidcraft_ui_text::tr;
 
 use super::form_tabs::{self, FORM_CARDS, Tab, helped, said};
 use super::{
-    Edited, SetupChoice, Worked, kept_operation, kept_tool, made_up, minutes_seconds, preview_note, refusal, run_edit, set_or_clear, setups,
+    Edited, SetupChoice, Worked, imperial, kept_operation, kept_tool, minutes_seconds, preview_note, refusal, run_edit, set_or_clear, setups,
     surface_speed_field, tool_labels, window_words,
 };
 use crate::SolveApp;
@@ -40,7 +40,8 @@ pub(crate) struct TurnFaceForm {
     pub typed_top_speed: bool,
     pub typed_surface_speed: bool,
     pub typed_feed: bool,
-    worked: Worked<OperationPreview>,
+    /// The facing these parameters would make, drawn on the model.
+    pub(super) worked: Worked<OperationPreview>,
     drawn_setup: Option<usize>,
     editing: Option<Edited>,
     pub error: Option<String>,
@@ -61,15 +62,17 @@ impl TurnFaceForm {
     pub fn new(app: &SolveApp) -> TurnFaceForm {
         let (setups, setup) = turning_setups(app);
         let tools = manufacture_tools(&app.session.doc, "turn_face");
+        // In an inch shop's units the starting numbers are round in inches: 0.040 a pass, 0.008 to finish, 0.080 clear.
+        let inch = imperial(&super::super::units(app));
         TurnFaceForm {
             setups,
             tools,
             setup,
             tool: 0,
-            step: made_up(app, 1.0),
-            finish_step: made_up(app, 0.2),
+            step: if inch { 1.016 } else { 1.0 },
+            finish_step: if inch { 0.2032 } else { 0.2 },
             leave: 0.0,
-            clearance: made_up(app, 2.0),
+            clearance: if inch { 2.032 } else { 2.0 },
             past_centre: 0.0,
             typed_past_centre: false,
             top_speed: 0.0,

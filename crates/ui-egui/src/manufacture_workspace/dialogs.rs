@@ -318,6 +318,7 @@ impl Dialog {
             Dialog::Slot(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Engrave(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::TurnFace(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
                 // The scene is built again when the mark moves, as when the stock does.
@@ -4206,7 +4207,8 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
     // ones are for a milling setup.
     let turning = turning_active(app);
     if turning && id.starts_with("cam.op.") && !matches!(id, "cam.op.face" | "cam.op.turn_face") {
-        app.set_status(tr("manufacture.turning_setup_no_milling").to_string(), true);
+        // Said, not reported: nothing went wrong.
+        app.set_status(tr("manufacture.turning_setup_no_milling").to_string(), false);
         return true;
     }
     app.manufacture_workspace.dialog = Some(match id {
