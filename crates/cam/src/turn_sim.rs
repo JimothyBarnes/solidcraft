@@ -55,24 +55,29 @@ impl TurnedStock {
     }
 }
 
-/// An outline read as its lowest X at each cell's offset from the tip: `lows[k]` is at the offset `first + k` cells.
+/// How many steps an outline is read in to a cell: a cell is read at its middle's own place against the tip, to an eighth.
+const READS_A_CELL: f64 = 8.0;
+
+/// An outline read as its lowest X along Z from the tip, in steps an eighth of a cell: `lows[k]` is at `(first + k) step`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
+    step: f64,
     first: i64,
     lows: Vec<f64>,
 }
 
 impl Envelope {
-    /// `outline` (a closed polygon, the tip at its origin) at cells `cell` long.
+    /// `outline` (a closed polygon, the tip at its origin) for a bar of cells `cell` long.
     pub fn of(outline: &[Zx], cell: f64) -> Envelope {
+        let step = cell / READS_A_CELL;
         let (lo, hi) = outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
-        if !(lo.is_finite() && hi.is_finite() && cell > 0.0) {
-            return Envelope { first: 0, lows: Vec::new() };
+        if !(lo.is_finite() && hi.is_finite() && step > 0.0) {
+            return Envelope { step: 1.0, first: 0, lows: Vec::new() };
         }
-        let (first, last) = ((lo / cell).floor() as i64, (hi / cell).ceil() as i64);
+        let (first, last) = ((lo / step).floor() as i64, (hi / step).ceil() as i64);
         let lows = (first..=last)
             .map(|k| {
-                let z = k as f64 * cell;
+                let z = k as f64 * step;
                 let n = outline.len();
                 (0..n)
                     .filter_map(|i| {
@@ -85,7 +90,20 @@ impl Envelope {
                     .fold(f64::INFINITY, f64::min)
             })
             .collect();
-        Envelope { first, lows }
+        Envelope { step, first, lows }
+    }
+
+    /// The outline's lowest X at `z` from the tip; infinite where it does not reach.
+    fn low(&self, z: f64) -> f64 {
+        let k = (z / self.step).round() as i64 - self.first;
+        usize::try_from(k).ok().and_then(|k| self.lows.get(k).copied()).unwrap_or(f64::INFINITY)
+    }
+
+    /// The bar's cells the outline covers with its tip at `tip_z`: from the first to the last, maybe past the bar's ends.
+    fn cells(&self, stock: &TurnedStock, tip_z: f64) -> std::ops::RangeInclusive<i64> {
+        let reach = |k: i64| tip_z + k as f64 * self.step;
+        let at = |z: f64| ((z - stock.z0) / stock.cell).floor().clamp(-1e9, 1e9) as i64;
+        at(reach(self.first))..=at(reach(self.first + self.lows.len() as i64))
     }
 }
 
@@ -122,7 +140,10 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
         let points: Vec<Zx> = match *m {
             Move::Rapid { to } | Move::Linear { to, .. } => {
                 let steps = steps(Zx { z: from.z, x: from.x }, Zx { z: to.z, x: to.x }, stock.cell)?;
-                (0..=steps).map(|k| k as f64 / steps as f64).map(|t| Zx { z: from.z + (to.z - from.z) * t, x: from.x + (to.x - from.x) * t }).collect()
+                (0..=steps)
+                    .map(|k| k as f64 / steps as f64)
+                    .map(|t| Zx { z: from.z + (to.z - from.z) * t, x: from.x + (to.x - from.x) * t })
+                    .collect()
             }
             Move::Arc { to, center, plane, direction, .. } => {
                 let arc = ArcGeom::new(from, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
@@ -135,13 +156,17 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
         let mut seen = [false; 2];
         for tip in points {
             if rapid {
-                if !seen[0] && let Some((at, depth)) = into(stock, insert, tip, tolerance) {
+                if !seen[0]
+                    && let Some((at, depth)) = into(stock, insert, tip, tolerance)
+                {
                     found.push(TurnFinding { kind: TurnFindingKind::RapidIntoBar, move_index: index, at, depth });
                     seen[0] = true;
                 }
                 continue;
             }
-            if !seen[1] && let Some((at, depth)) = into(stock, holder, tip, tolerance) {
+            if !seen[1]
+                && let Some((at, depth)) = into(stock, holder, tip, tolerance)
+            {
                 found.push(TurnFinding { kind: TurnFindingKind::HolderInBar, move_index: index, at, depth });
                 seen[1] = true;
             }
@@ -160,13 +185,15 @@ fn steps(a: Zx, b: Zx, cell: f64) -> Result<usize> {
     Ok(n as usize)
 }
 
-/// The bar no higher than `outline` placed with its tip at `tip`, and never below the axis.
+/// The bar no higher than `outline` placed with its tip at `tip`, and never below the axis: each cell read at its middle.
 fn cut(stock: &mut TurnedStock, outline: &Envelope, tip: Zx) {
-    let Some(base) = nearest(stock, tip.z) else { return };
-    // The tip's place within its cell moves the outline by less than a cell: it is read at the tip's own cell.
-    for (k, low) in outline.lows.iter().enumerate() {
-        let at = base + outline.first + k as i64;
-        if let Some(r) = usize::try_from(at).ok().and_then(|at| stock.radius.get_mut(at)) {
+    for j in outline.cells(stock, tip.z) {
+        let Ok(j) = usize::try_from(j) else { continue };
+        let Some(z) = (j < stock.radius.len()).then(|| stock.z_of(j)) else { continue };
+        let low = outline.low(z - tip.z);
+        if let Some(r) = stock.radius.get_mut(j)
+            && low.is_finite()
+        {
             *r = r.min((tip.x + low).max(0.0));
         }
     }
@@ -174,24 +201,23 @@ fn cut(stock: &mut TurnedStock, outline: &Envelope, tip: Zx) {
 
 /// How deep `outline` with its tip at `tip` comes into the bar, and where, when deeper than `tolerance`.
 fn into(stock: &TurnedStock, outline: &Envelope, tip: Zx, tolerance: f64) -> Option<(Zx, f64)> {
-    let base = nearest(stock, tip.z)?;
     let mut deepest: Option<(Zx, f64)> = None;
-    for (k, low) in outline.lows.iter().enumerate() {
-        let at = base + outline.first + k as i64;
-        let Some(&r) = usize::try_from(at).ok().and_then(|at| stock.radius.get(at)) else { continue };
-        let depth = r - (tip.x + low);
-        if depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
-            deepest = Some((Zx { z: stock.z_of(at as usize), x: tip.x + low }, depth));
+    for j in outline.cells(stock, tip.z) {
+        let Ok(j) = usize::try_from(j) else { continue };
+        let Some(&r) = stock.radius.get(j) else { continue };
+        // Nothing there (faced off), or the bar is the solid from -r to r about the axis: the tool past the axis is no deeper
+        // than all of it.
+        if r <= tolerance {
+            continue;
+        }
+        let z = stock.z_of(j);
+        let low = outline.low(z - tip.z);
+        let depth = r - (tip.x + low).max(-r);
+        if low.is_finite() && depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
+            deepest = Some((Zx { z, x: tip.x + low }, depth));
         }
     }
     deepest
-}
-
-/// The cell `z` is in, counted from the bar's first, also beyond its ends: an outline whose tip is past an end may still
-/// reach onto the bar. `None` far from it.
-fn nearest(stock: &TurnedStock, z: f64) -> Option<i64> {
-    let k = ((z - stock.z0) / stock.cell).floor();
-    (k.is_finite() && k.abs() < 1e9).then_some(k as i64)
 }
 
 /// Where the bar was cut below `profile`'s outside radius by more than `tolerance`: the deepest place and how deep.

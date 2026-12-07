@@ -1,15 +1,13 @@
-use std::f64::consts::PI;
-
 use super::*;
-use crate::turning_tool::Blade;
-use solidcraft_kernel_api::Vec2;
 use crate::manufacture::{BoxAnchor, BoxSide, SafeHeights, Setup, SetupKind, Stock, Wcs, WcsOrientation, WcsOrigin};
 use crate::placement::Bounds;
 use crate::tool::{CuttingData, Holder, Overrides, ToolGeometry, ToolKind};
-use crate::toolpath::{ArcGeom, Coolant, SpindleDirection};
+use crate::toolpath::Coolant;
 use crate::turn_profile::turned_profile;
+use crate::turning_tool::Blade;
 use crate::turning_tool::{Hand, Insert, InsertShape, TurningHolder, TurningKind, TurningSide, TurningTool};
 use solidcraft_kernel_api::Loop2;
+use solidcraft_kernel_api::Vec2;
 
 fn p(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3 { x, y, z }
@@ -97,7 +95,6 @@ fn stepped() -> TurnedProfile {
         .unwrap()
 }
 
-
 /// T7: a 3 mm grooving and parting blade with 0.2 mm corners, reaching 20 deep, in a 90° holder.
 fn blade() -> Tool {
     let mut t = cnmg();
@@ -171,7 +168,8 @@ fn a_part_is_parted_off_at_its_back_slowing_near_the_centre() {
     assert_eq!(p.plunges.len(), 1);
     let (z, end) = p.plunges[0];
     assert!(close(z, -53.0, 1e-9) && close(end, -0.201, 1e-9), "{:?}", p.plunges);
-    let cuts: Vec<(f64, f64)> = p.toolpath.moves.iter().filter_map(|m| if let Move::Linear { to, feed } = m { Some((to.x, *feed)) } else { None }).collect();
+    let cuts: Vec<(f64, f64)> =
+        p.toolpath.moves.iter().filter_map(|m| if let Move::Linear { to, feed } = m { Some((to.x, *feed)) } else { None }).collect();
     assert_eq!(cuts.len(), 2);
     assert!(close(cuts[0].0, 2.0, 1e-9) && close(cuts[0].1, 0.25, 1e-9) && close(cuts[1].1, 0.125, 1e-9), "{cuts:?}");
     assert!(p.warnings.iter().any(|w| w.text.contains("comes off the bar")));
@@ -180,7 +178,11 @@ fn a_part_is_parted_off_at_its_back_slowing_near_the_centre() {
     assert!(close(short.plunges[0].1, 0.5, 1e-9));
     let chamfered = TurnPartOffOp { chamfer: Some(1.0), ..TurnPartOffOp::default() }.toolpath(None, &blade(), &placed(1.0), &stepped()).unwrap();
     let corner = |to: Vec3| Vec2 { x: to.z + 3.0, y: to.x };
-    let chamfer_cut = chamfered.toolpath.moves.iter().any(|m| matches!(m, Move::Linear { to, .. } if close(corner(*to).x, -50.0, 1e-9) && close(corner(*to).y, 19.0, 1e-9)));
+    let chamfer_cut = chamfered
+        .toolpath
+        .moves
+        .iter()
+        .any(|m| matches!(m, Move::Linear { to, .. } if close(corner(*to).x, -50.0, 1e-9) && close(corner(*to).y, 19.0, 1e-9)));
     assert!(chamfer_cut, "{:?}", chamfered.toolpath.moves);
     // Too little bar past the back for the blade: said.
     for bad in [f64::NAN, -1.0] {

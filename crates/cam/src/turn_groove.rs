@@ -149,9 +149,7 @@ impl TurnGrooveOp {
     pub fn validate(&self, tool: &Tool) -> Result<()> {
         outside_blade(tool, "Groove on a lathe")?;
         if !within(self.peck, 1e-3, MAX_COORDINATE) || !within(self.dwell, 0.0, 60.0) || !within(self.clearance, 0.0, MAX_CLEAR) {
-            return Err(Error::BadValue(format!(
-                "the peck must be above 0, the dwell 0 to 60 s and the clearance 0 to {MAX_CLEAR} mm"
-            )));
+            return Err(Error::BadValue(format!("the peck must be above 0, the dwell 0 to 60 s and the clearance 0 to {MAX_CLEAR} mm")));
         }
         check_turning(self.top_speed, self.surface_speed, self.feed_per_rev)
     }

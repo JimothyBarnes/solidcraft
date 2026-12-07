@@ -6725,7 +6725,12 @@ fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
     assert!(sim.findings.is_empty() && sim.gouge.is_none() && sim.notes.is_empty(), "{:?} {:?} {:?}", sim.findings, sim.gouge, sim.notes);
     let tol = sim.stock.cell + 1e-3;
     let close = |a: f64, b: f64| (a - b).abs() <= tol;
-    assert!(close(sim.stock.radius_at(-10.0), 12.5) && close(sim.stock.radius_at(-35.0), 20.0), "{} {}", sim.stock.radius_at(-10.0), sim.stock.radius_at(-35.0));
+    assert!(
+        close(sim.stock.radius_at(-10.0), 12.5) && close(sim.stock.radius_at(-35.0), 20.0),
+        "{} {}",
+        sim.stock.radius_at(-10.0),
+        sim.stock.radius_at(-35.0)
+    );
     assert_eq!(sim.stock.radius_at(0.5), 0.0, "faced");
     let after: Vec<f64> = sim.left.iter().map(|(_, left)| left.map_or(f64::NAN, |(_, most)| most)).collect();
     assert_eq!(after.len(), 3);
@@ -6735,8 +6740,12 @@ fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
     assert!(notes.iter().any(|n| n.contains("most stock left over the part")), "{notes:?}");
     assert!(posted["warnings"].as_array().unwrap().is_empty(), "{posted}");
     // A hand-made rapid through the bar, after the facing.
-    run(&mut s, "cam.op.manual", json!({"setup": "setup-1", "tool": 5, "toolpath": {"start": [23.0, 0.0, 3.0], "moves": [
-        {"kind": "tool_change", "tool": 5}, {"kind": "rapid", "to": [5.0, 0.0, -10.0]}]}}));
+    run(
+        &mut s,
+        "cam.op.manual",
+        json!({"setup": "setup-1", "tool": 5, "toolpath": {"start": [23.0, 0.0, 3.0], "moves": [
+        {"kind": "tool_change", "tool": 5}, {"kind": "rapid", "to": [5.0, 0.0, -10.0]}]}}),
+    );
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.findings.iter().any(|(_, f)| f.kind == solidcraft_cam::TurnFindingKind::RapidIntoBar), "{:?}", sim.findings);
 }

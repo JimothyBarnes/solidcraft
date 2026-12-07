@@ -2798,7 +2798,10 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
     // A bar turned on a lathe is simulated as it turns, round (decision 0078 of the CAM work: P2's step 5); a block milled
     // from it would be wrong, not a picture of what the lathe does.
     if setup.kind == solidcraft_cam::SetupKind::Turning {
-        return Err(format!("{} turns on a lathe: its simulation is the bar's radius along the axis (Simulate's window, Post Process), not cam.simulate's milling stock", setup.name));
+        return Err(format!(
+            "{} turns on a lathe: its simulation is the bar's radius along the axis (Simulate's window, Post Process), not cam.simulate's milling stock",
+            setup.name
+        ));
     }
     let (taken, _) = taken(setup, only)?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;

@@ -7891,20 +7891,27 @@ fn simulate_on_a_turning_setup_draws_the_bar_as_its_operations_leave_it() {
     // simulation, which finds nothing, says what each operation leaves, and draws the bar round in place of the stock.
     let mut h = harness();
     h.app.run("solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
-    h.app.run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     h.app.preferences.manufacture_units = "mm".into();
     h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
     let zeros = json!({"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
                        "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0});
-    h.app.run("cam.tool.create", json!({"tool": {
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
         "number": 1, "name": "CNMG 120408 · L 95°", "kind": "turning", "geometry": zeros, "flutes": 1,
         "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 1, "diameter_offset": 1, "coolant": "flood",
         "cutting_data": [{"material": "any", "surface_speed": 200.0, "chip_load": 0.25, "plunge_factor": 0.5, "ramp_factor": 0.5}],
         "overrides": {"rpm": null, "feed": null},
         "turning": {"kind": "insert", "side": "outside", "hand": "right",
                     "insert": {"shape": "C", "inscribed": 12.7, "thickness": 4.7625, "nose_radius": 0.79375, "clearance": 0.0},
-                    "holder": {"cutting_edge_angle": 95.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}}}})).unwrap();
+                    "holder": {"cutting_edge_angle": 95.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}}}}),
+        )
+        .unwrap();
     for op in ["cam.op.turn_face", "cam.op.turn_rough", "cam.op.turn_finish"] {
         h.app.run(op, json!({"setup": "setup-1", "tool": 1})).unwrap();
     }
