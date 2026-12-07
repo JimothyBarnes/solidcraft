@@ -104,6 +104,19 @@ pub struct Placement {
     pub round: bool,
 }
 
+impl Placement {
+    /// Whether the line through `point` along `axis` (the model's coordinates; `axis` a unit vector) is the setup's spindle
+    /// axis, its WCS Z axis: along it within 1e-6 and within `tolerance` mm of it. When it is, the WCS Z of `point` and which
+    /// way `axis` runs along Z (1 or -1), so a distance along `axis` from `point` is a Z.
+    pub fn on_spindle_axis(&self, point: Vec3, axis: Vec3, tolerance: f64) -> Option<(f64, f64)> {
+        let dot = |a: Vec3, b: Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
+        let rel = Vec3 { x: point.x - self.origin.x, y: point.y - self.origin.y, z: point.z - self.origin.z };
+        let along = dot(axis, self.z_axis);
+        let off = dot(rel, self.x_axis).hypot(dot(rel, self.y_axis));
+        (along.abs() >= 1.0 - 1e-6 && off <= tolerance).then(|| (dot(rel, self.z_axis), along.signum()))
+    }
+}
+
 fn generic_max_rpm() -> f64 {
     crate::feeds::GENERIC_MAX_RPM
 }

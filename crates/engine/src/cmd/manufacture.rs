@@ -614,18 +614,12 @@ fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Res
     let names: Vec<String> =
         with_bodies(s, "cam.op.turn_thread", setup, |bodies| Ok(bodies.iter().map(|b| b.name.clone()).collect())).map_err(said)?;
     let world = s.world_state().map_err(|e| e.to_string())?;
-    let dot = |a: [f64; 3], b: solidcraft_kernel::api::Vec3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
     let mut out = Vec::new();
     for t in world.threads.iter().filter(|t| !t.internal && names.contains(&t.body)) {
-        let axis = [t.axis.x, t.axis.y, t.axis.z];
-        let rel = [t.axis_point.x - p.origin.x, t.axis_point.y - p.origin.y, t.axis_point.z - p.origin.z];
-        // On the spindle's axis: along it, and through it.
-        let along = dot(axis, p.z_axis);
-        let (off_x, off_y) = (dot(rel, p.x_axis), dot(rel, p.y_axis));
-        if along.abs() < 1.0 - 1e-6 || off_x.hypot(off_y) > 1e-3 {
-            continue;
-        }
-        let z0 = dot(rel, p.z_axis);
+        let point = solidcraft_kernel::api::Vec3 { x: t.axis_point.x, y: t.axis_point.y, z: t.axis_point.z };
+        let axis = solidcraft_kernel::api::Vec3 { x: t.axis.x, y: t.axis.y, z: t.axis.z };
+        // On the spindle's axis, or not a lathe's to cut.
+        let Some((z0, along)) = p.on_spindle_axis(point, axis, 1e-3) else { continue };
         let (za, zb) = (z0 + along * t.start, z0 + along * t.end);
         let thread = (|| {
             if t.hand == solidcraft_doc::thread_forms::ThreadHand::Both {
