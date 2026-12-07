@@ -327,9 +327,10 @@ fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
         Left::ToSize => to_size,
         Left::Standing | Left::Gone => standing,
     };
-    // The runs (z from, z to, r, kind), back first.
+    // The runs (z from, z to, r, kind, the hole's radius at its first and its last cell), back first.
     let step = (stock.radius.len() / 4000).max(1);
-    let mut runs: Vec<(f64, f64, f64, Left)> = Vec::new();
+    let hole = |k: usize| stock.inner.get(k).copied().unwrap_or(0.0);
+    let mut runs: Vec<(f64, f64, f64, Left, f64, f64)> = Vec::new();
     let mut k = 0;
     while k < stock.radius.len() {
         let (r, left) = (solid(k), kind(k));
@@ -338,29 +339,37 @@ fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
             end += step;
         }
         let end = end.min(stock.radius.len());
-        runs.push((stock.z_of(k) - 0.5 * stock.cell, stock.z_of(end) - 0.5 * stock.cell, r, left));
+        runs.push((stock.z_of(k) - 0.5 * stock.cell, stock.z_of(end) - 0.5 * stock.cell, r, left, hole(k), hole(end - 1)));
         k = end;
     }
     // A hair outside the bar, and its straight pieces outside the round they stand for.
     let out = |r: f64| if r > TO_SIZE { (r + TO_SIZE) / (std::f64::consts::PI / BAR_SEGMENTS as f64).cos() } else { 0.0 };
+    // A hole's radius drawn a hair inside it; none where there is no hole.
+    let inward = |h: f64| if h > TO_SIZE { h - TO_SIZE } else { 0.0 };
     let p = &sim.placement;
-    let mut before: Option<(f64, Left)> = None;
-    for &(from, to, r, left) in &runs {
-        let (was, was_left) = before.unwrap_or((0.0, Left::Gone));
-        // The step from the run before (or the bar's back face, from the axis), as the stronger of the two.
-        if (out(was) - out(r)).abs() > 1e-9 {
-            revolved(sc, p, &[(from, out(was)), (from, out(r))], colour(left.max(was_left)), edge);
+    let mut before: Option<(f64, Left, f64)> = None;
+    for &(from, to, r, left, first_hole, last_hole) in &runs {
+        let (was, was_left, was_hole) = before.unwrap_or((0.0, Left::Gone, 0.0));
+        // The face between the run before (or the bar's back) and this one, as the stronger of the two: where one side has
+        // nothing, it is a face of the other, down to that one's hole (the part's front face round a hole drilled in it).
+        let (a, b) = match (was > 0.0, r > 0.0) {
+            (true, false) => (out(was), inward(was_hole)),
+            (false, true) => (inward(first_hole), out(r)),
+            _ => (out(was), out(r)),
+        };
+        if (a - b).abs() > 1e-9 {
+            revolved(sc, p, &[(from, a), (from, b)], colour(left.max(was_left)), edge);
         }
         if r > TO_SIZE {
             revolved(sc, p, &[(from, out(r)), (to, out(r))], colour(left), edge);
         }
-        before = Some((r, left));
+        before = Some((r, left, last_hole));
     }
     // The bar's front face, to the axis or to its hole there.
-    if let Some(&(_, to, r, left)) = runs.last() {
-        let hole = stock.inner.last().copied().unwrap_or(0.0);
-        let hole = if hole > TO_SIZE && hole < r { hole - TO_SIZE } else { 0.0 };
-        revolved(sc, p, &[(to, out(r)), (to, hole)], colour(left), edge);
+    if let Some(&(_, to, r, left, _, last_hole)) = runs.last()
+        && r > 0.0
+    {
+        revolved(sc, p, &[(to, out(r)), (to, inward(last_hole))], colour(left), edge);
     }
 }
 
