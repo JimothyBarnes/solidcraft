@@ -94,6 +94,46 @@ pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
     Ok(TurnedProfile { outside, region, front, back })
 }
 
+impl TurnedProfile {
+    /// The part's outside radius at `z`: the most its outside reaches there; `None` beyond its front or its back.
+    pub fn radius_at(&self, z: f64) -> Option<f64> {
+        if !(z <= self.front && z >= self.back) {
+            return None;
+        }
+        self.outside.iter().flat_map(|s| across(s, z)).reduce(f64::max)
+    }
+}
+
+/// Where `seg` crosses the line x = `at`: the y of each crossing (both ends of a segment lying on it).
+fn across(seg: &Seg2, at: f64) -> Vec<f64> {
+    match *seg {
+        Seg2::Line { a, b } => {
+            if a.x == b.x {
+                return if a.x == at { vec![a.y, b.y] } else { Vec::new() };
+            }
+            if (a.x - at) * (b.x - at) > 0.0 {
+                return Vec::new();
+            }
+            vec![a.y + (b.y - a.y) * (at - a.x) / (b.x - a.x)]
+        }
+        Seg2::Arc { center, radius, start, sweep } if radius > 0.0 => {
+            let c = (at - center.x) / radius;
+            if !(-1.0..=1.0).contains(&c) {
+                return Vec::new();
+            }
+            [c.acos(), -c.acos()]
+                .into_iter()
+                .filter(|&angle| {
+                    let along = if sweep >= 0.0 { (angle - start).rem_euclid(TAU) } else { (start - angle).rem_euclid(TAU) };
+                    along <= sweep.abs() + 1e-12
+                })
+                .map(|angle| center.y + radius * angle.sin())
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// `seg` in pieces that each lie on one side of the axis (y = 0).
 fn split_at_axis(seg: &Seg2) -> Vec<Seg2> {
     match *seg {
