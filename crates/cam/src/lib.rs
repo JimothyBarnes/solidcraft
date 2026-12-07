@@ -44,6 +44,9 @@ mod thread;
 mod tool;
 mod toolpath;
 mod turn_face;
+mod turn_finish;
+mod turn_profile;
+mod turn_rough;
 mod turning_tool;
 mod units;
 mod warning;
@@ -96,6 +99,9 @@ pub use toolpath::{
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
 pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
+pub use turn_finish::{TurnFinishOp, TurnFinished};
+pub use turn_profile::{TurnedProfile, turned_profile};
+pub use turn_rough::{DEFAULT_LEAVE_X, DEFAULT_LEAVE_Z, DEFAULT_PULL_OFF, DEFAULT_ROUGH_DEPTH, TurnRoughOp, TurnRoughed};
 pub use turning_tool::{
     Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,
     read_insert_code, thinned,

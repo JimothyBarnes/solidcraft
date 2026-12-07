@@ -83,6 +83,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.turn_face", "Face (Turning)", crate::checked!("cam.op.turn_face", op_turn_face)).icon("cam_face").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnFaceParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_face?: {step?, finish_step?, leave?, past_centre?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_rough", "Rough (Turning)", crate::checked!("cam.op.turn_rough", op_turn_rough)).icon("cam_contour").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnRoughParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_rough?: {depth?, leave_x?, leave_z?, pull_off?, clearance?, stop_z?, profile_pass?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_finish", "Finish (Turning)", crate::checked!("cam.op.turn_finish", op_turn_finish)).icon("cam_contour").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnFinishParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_finish?: {clearance?, pull_off?, stop_z?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.contour", "Contour", crate::checked!("cam.op.contour", op_contour)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<CamOpContourParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill, contour?: {top?, bottom?, stepdown?, leave?, direction?: climb | conventional, clear?, lead?: mm (the arcs on to the wall and off it; 0 for none), tabs?: {count, width?, height?}, passes?: how many passes sideways at each level, the furthest from the wall first (outside; default 1), stepover?: mm between them (default 0.4 of the tool's diameter), side?: outside | inside, openings?: [[x, y], …] (inside: a point in each opening to go round), ramp_angle?: radians (inside: default 3 degrees), rpm?, feed?} → id of the new operation: round the outside of the part at its outline (read from the model at the cut's bottom when the toolpath is worked out), the tool going down beside the stock; or, inside, round the inside of each opening's wall (a pocket's, a window's, a round hole's: read from the model where its point is, down to the floor under the point or through the part), the tool going down a ramp along the wall"),
@@ -582,6 +588,23 @@ pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcraft_kernel::api::Ve
 /// its plane. Only outlines that were read are kept, never a refusal.
 static OUTLINES: std::sync::Mutex<Vec<(u64, Vec<solidcraft_kernel::api::Loop2>)>> = std::sync::Mutex::new(Vec::new());
 const OUTLINES_KEPT: usize = 16;
+
+/// The profile of the part a turning setup turns (decision 0079 of the CAM work): the section of its bodies through the
+/// spindle's axis, in the plane of the axis and the work offset's X, whose own coordinates are the lathe's Z and X.
+fn turned_profile_of(s: &Session, cmd: &str, setup: &Setup, p: &Placement) -> std::result::Result<solidcraft_cam::TurnedProfile, String> {
+    let plane = solidcraft_kernel::api::Plane { origin: p.origin, x: p.z_axis, y: p.x_axis };
+    let rings = with_bodies(s, cmd, setup, |bodies| {
+        let mut rings = Vec::new();
+        for b in bodies {
+            if let Some(above) = super::cam_outline::cut_faces(&b.body, &plane).map_err(|e| bad(cmd, format!("body '{}': {e}", b.name)))? {
+                rings.extend(above.faces.into_iter().flatten());
+            }
+        }
+        Ok(rings)
+    })
+    .map_err(said)?;
+    solidcraft_cam::turned_profile(&rings).map_err(|e| e.to_string())
+}
 
 /// The outline a contour goes round (decision 0013 of the CAM work): the outer loop of every piece
 /// of the section of the setup's bodies at the height `z` of its WCS (the model's bottom when
@@ -1625,6 +1648,14 @@ fn op_turn_face(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_face", "Face", p)
 }
 
+fn op_turn_rough(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_rough", "Rough", p)
+}
+
+fn op_turn_finish(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_finish", "Finish", p)
+}
+
 fn op_contour(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.contour", "Contour", p)
 }
@@ -1678,6 +1709,22 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
             };
             Ok((p.setup, p.name, p.tool, OperationKind::TurnFace { turn_face }))
         }
+        "cam.op.turn_rough" => {
+            let p: crate::schema::manufacture::CamOpTurnRoughParams = parse(cmd, "parameters", p)?;
+            let turn_rough: solidcraft_cam::TurnRoughOp = match &p.turn_rough {
+                Some(v) => parse(cmd, "turn_rough", v)?,
+                None => solidcraft_cam::TurnRoughOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnRough { turn_rough }))
+        }
+        "cam.op.turn_finish" => {
+            let p: crate::schema::manufacture::CamOpTurnFinishParams = parse(cmd, "parameters", p)?;
+            let turn_finish: solidcraft_cam::TurnFinishOp = match &p.turn_finish {
+                Some(v) => parse(cmd, "turn_finish", v)?,
+                None => solidcraft_cam::TurnFinishOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnFinish { turn_finish }))
+        }
         "cam.op.contour" => {
             let p: CamOpContourParams = parse(cmd, "parameters", p)?;
             let contour: ContourOp = match &p.contour {
@@ -1724,9 +1771,7 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
             };
             Ok((p.setup, p.name, p.tool, OperationKind::Chamfer { chamfer }))
         }
-        other => {
-            Err(bad(other, "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning face operation"))
-        }
+        other => Err(bad(other, "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning operation")),
     }
 }
 
@@ -2160,6 +2205,28 @@ fn worked_out(
             });
             Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
+        OperationKind::TurnRough { turn_rough } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_rough.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_rough.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev,
+                "passes": done.passes.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>(), "profile_pass": done.profile_pass
+            });
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
+        }
+        OperationKind::TurnFinish { turn_finish } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_finish.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_finish.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev,
+                "length": done.length, "roughness": done.roughness
+            });
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
+        }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             let levels = Levels::of(op, &placement);
@@ -2320,6 +2387,8 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "pocket" => PocketOp { pockets: vec![[0.0, 0.0]], ..PocketOp::default() }.validate(tool).is_ok(),
         "chamfer" => ChamferOp::default().validate(tool).is_ok(),
         "turn_face" => solidcraft_cam::TurnFaceOp::default().validate(tool).is_ok(),
+        "turn_rough" => solidcraft_cam::TurnRoughOp::default().validate(tool).is_ok(),
+        "turn_finish" => solidcraft_cam::TurnFinishOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078).
@@ -3074,6 +3143,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::Engrave { .. } => ("an engraving", "engrave"),
         OperationKind::Thread { .. } => ("a thread mill operation", "thread"),
         OperationKind::TurnFace { .. } => ("a facing on a lathe", "turn_face"),
+        OperationKind::TurnRough { .. } => ("a roughing on a lathe", "turn_rough"),
+        OperationKind::TurnFinish { .. } => ("a finish on a lathe", "turn_finish"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3086,6 +3157,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.engrave, "engrave"),
         (&p.thread, "thread"),
         (&p.turn_face, "turn_face"),
+        (&p.turn_rough, "turn_rough"),
+        (&p.turn_finish, "turn_finish"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3141,6 +3214,16 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnFace { turn_face } => {
             if let Some(v) = &p.turn_face {
                 *turn_face = parse(CMD, "turn_face", v)?;
+            }
+        }
+        OperationKind::TurnRough { turn_rough } => {
+            if let Some(v) = &p.turn_rough {
+                *turn_rough = parse(CMD, "turn_rough", v)?;
+            }
+        }
+        OperationKind::TurnFinish { turn_finish } => {
+            if let Some(v) = &p.turn_finish {
+                *turn_finish = parse(CMD, "turn_finish", v)?;
             }
         }
     }

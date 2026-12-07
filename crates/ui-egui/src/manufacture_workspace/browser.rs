@@ -313,6 +313,7 @@ fn operation_icon(operation: &impl serde::Serialize) -> &'static str {
     let kept = serde_json::to_value(operation).unwrap_or(Value::Null);
     match (kept["kind"].as_str().unwrap_or_default(), kept["contour"]["side"].as_str()) {
         ("face" | "turn_face", _) => "cam_face",
+        ("turn_rough" | "turn_finish", _) => "cam_contour",
         ("contour", Some("inside")) => "cam_bore",
         ("contour", _) => "cam_contour",
         ("pocket", _) => "cam_pocket",

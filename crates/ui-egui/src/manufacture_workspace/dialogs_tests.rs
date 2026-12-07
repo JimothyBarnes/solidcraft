@@ -79,6 +79,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::Setup(_)) => "setup",
         Some(Dialog::TurningTool(_)) => "turning_tool",
         Some(Dialog::TurnFace(_)) => "turn_face",
+        Some(Dialog::TurnProfile(_)) => "turn_profile",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
         Some(Dialog::Pocket(_)) => "pocket",
@@ -112,6 +113,13 @@ fn turn_face_form(h: &mut Harness) -> &mut TurnFaceForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnFace(form)) => form,
         _ => panic!("Face on a lathe is not open"),
+    }
+}
+
+fn turn_profile_form(h: &mut Harness) -> &mut TurnProfileForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurnProfile(form)) => form,
+        _ => panic!("Rough or Finish on a lathe is not open"),
     }
 }
 
@@ -1144,6 +1152,9 @@ fn the_ribbon_has_each_form_and_a_form_belongs_to_manufacture() {
         ("cam.op.chamfer", "MILLING"),
         ("cam.op.drill", "DRILLING"),
         ("cam.op.bore", "DRILLING"),
+        ("cam.op.turn_face", "TURNING"),
+        ("cam.op.turn_rough", "TURNING"),
+        ("cam.op.turn_finish", "TURNING"),
         ("cam.simulate", "ACTIONS"),
         ("cam.post", "ACTIONS"),
         ("cam.setup.sheet", "ACTIONS"),
@@ -7820,4 +7831,55 @@ fn face_on_a_turning_setup_faces_the_bar_with_a_lathe_tool_made_from_its_form() 
     ribbon(&mut h, "cam.op.contour");
     assert_eq!(open(&h), "none");
     assert!(h.app.status.as_ref().is_some_and(|s| s.0.contains(tr("manufacture.turning_setup_no_milling"))), "{:?}", h.app.status);
+}
+
+#[test]
+fn rough_and_finish_on_a_lathe_come_from_the_turning_panel_and_follow_the_part() {
+    // Decision 0079 of the CAM work. A shaft Ø 25 for 20 mm at the front and Ø 40 for 30 behind, on the ST-10; T1 a CNMG in
+    // a 95° holder. Rough from the Turning panel: five passes, at 2 mm a side to the small diameter and its 0.2, from the
+    // model's own profile; Create. Finish from the panel: its theoretical finish said (0.25 mm a revolution on a 1/32 in nose:
+    // 9.8 µm), and Create. Both kept as the lathe's operations they are.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    let zeros = json!({"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
+                       "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0});
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 1, "name": "CNMG 120408 · L 95°", "kind": "turning", "geometry": zeros, "flutes": 1,
+        "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 1, "diameter_offset": 1, "coolant": "flood",
+        "cutting_data": [{"material": "any", "surface_speed": 200.0, "chip_load": 0.25, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null},
+        "turning": {"kind": "insert", "side": "outside", "hand": "right",
+                    "insert": {"shape": "C", "inscribed": 12.7, "thickness": 4.7625, "nose_radius": 0.79375, "clearance": 0.0},
+                    "holder": {"cutting_edge_angle": 95.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}}}}),
+        )
+        .unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.op.turn_rough");
+    assert_eq!(open(&h), "turn_profile");
+    h.frames(3);
+    let form = turn_profile_form(&mut h);
+    assert!(form.rough && form.missing().is_none());
+    assert_eq!((form.depth, form.leave_x, form.leave_z), (2.0, 0.2, 0.1));
+    assert!((form.stop_z + 50.0).abs() < 1e-9, "the part's back: {}", form.stop_z);
+    assert!(h.widget("5").is_some(), "five passes");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    ribbon(&mut h, "cam.op.turn_finish");
+    h.frames(3);
+    assert!(!turn_profile_form(&mut h).rough);
+    assert!(h.widget("9.8 µm Rt").is_some(), "the theoretical finish");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    let kinds: Vec<&str> = ops.as_array().unwrap().iter().filter_map(|o| o["operation"]["kind"].as_str()).collect();
+    assert_eq!(kinds, ["turn_rough", "turn_finish"]);
 }
