@@ -6651,9 +6651,9 @@ fn face_on_a_lathe_faces_the_bar_down_to_the_part_in_passes_across_the_axis() {
 
 /// Decision 0078: Face on a lathe posts with a lathe's post, in diameters, its top speed before its surface speed, read back;
 /// a mill's post is refused for the turning setup, as a lathe's is for a milling one, each saying which to choose; and the
-/// program says turning is not simulated yet.
+/// program says what the turning simulation found (decision 0080: since then, simulated).
 #[test]
-fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
+fn a_turning_setups_program_is_a_lathes_and_says_what_its_simulation_found() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
     run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
@@ -6664,7 +6664,10 @@ fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
         let text = posted["text"].as_str().unwrap();
         let at = |line: &str| text.lines().position(|l| l.starts_with(line)).unwrap_or_else(|| panic!("{post}: no {line}\n{text}"));
         assert!(at("T0505") < at("G99") && at("G50 S3000") + 1 == at("G96 S300 M3") && at("G0 X46.") < at("Z3."), "{post}\n{text}");
-        assert!(posted["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("not simulated yet"))), "{posted}");
+        assert!(
+            posted["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("most stock left over the part"))),
+            "{posted}"
+        );
     }
     let said = refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
     assert!(said.contains("choose a lathe's post"), "{said}");
@@ -6732,7 +6735,11 @@ fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
         sim.stock.radius_at(-35.0)
     );
     assert_eq!(sim.stock.radius_at(0.5), 0.0, "faced");
-    let after: Vec<f64> = sim.left.iter().map(|(_, left)| left.map_or(f64::NAN, |(_, most)| most)).collect();
+    let after: Vec<f64> = sim.left.iter().map(|(_, left, _)| left.map_or(f64::NAN, |(_, most)| most)).collect();
+    // After Rough, what it leaves on the diameters (0.2, the most of what it leaves) and, in the shoulder's inside corner, that
+    // and the fillet its nose leaves there ((√2 - 1) of the nose's radius); after Finish, only the nose's fillet.
+    assert!(after[1] >= 0.2 - tol && after[1] <= 0.2 + 0.42 * 25.4 / 32.0 + tol, "after Rough: {after:?}");
+    assert!(after[2] <= 0.42 * 25.4 / 32.0 + tol, "after Finish: {after:?}");
     assert_eq!(after.len(), 3);
     assert!(after[2] <= 25.4 / 32.0 + tol, "after Finish: {after:?}");
     let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_lathe"}));

@@ -2835,8 +2835,12 @@ pub struct TurnSimulated {
     pub stock: solidcraft_cam::TurnedStock,
     /// Each thing found, with its operation's name.
     pub findings: Vec<(String, solidcraft_cam::TurnFinding)>,
-    /// After each operation, its name and the most stock left over the part's profile, and where.
-    pub left: Vec<(String, Option<(solidcraft_cam::Zx, f64)>)>,
+    /// After each operation, its name, the most stock left over the part's profile and where, and for a finish what it may
+    /// leave before that is to be checked (the tolerance and the fillet its nose leaves in an inside corner, (√2 - 1) of the
+    /// nose's radius from the corner); a roughing's is as meant.
+    pub left: Vec<(String, Option<(solidcraft_cam::Zx, f64)>, Option<f64>)>,
+    /// What counts as a cut where it should be: the simulation's cell and a micron, mm.
+    pub tolerance: f64,
     /// The deepest cut below the part's profile, if there is one.
     pub gouge: Option<(solidcraft_cam::Zx, f64)>,
     /// What could not be simulated, and why.
@@ -2878,10 +2882,13 @@ pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]
         let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
         let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, tolerance).map_err(|e| e.to_string())?;
         findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
-        left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, profile.back)));
+        // Short of the back by the nose: the nose rounds the end of a pass that stops there, and Part-off takes it.
+        let stop = profile.back + turning.nose_radius();
+        let check = matches!(op.operation, OperationKind::TurnFinish { .. }).then(|| tolerance + 0.42 * turning.nose_radius());
+        left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, stop), check));
     }
     let gouge = solidcraft_cam::turn_gouge(&stock, &profile, tolerance);
-    Ok(TurnSimulated { placement, stock, findings, left, gouge, notes })
+    Ok(TurnSimulated { placement, stock, findings, left, tolerance, gouge, notes })
 }
 
 /// A thing a turning simulation found, said as a program's notes say things (mm, the WCS's Z and X as a radius).
@@ -3705,9 +3712,15 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
                 let mut found: Vec<String> = sim.findings.iter().map(|(op, f)| turn_finding_said(op, f)).collect();
                 found.extend(sim.gouge.map(|(at, depth)| format!("the bar cut below the part at Z {:.3} X {:.3}, {depth:.3} mm deep", at.z, at.x)));
                 found.extend(sim.notes);
-                notes.extend(sim.left.iter().filter_map(|(op, left)| {
-                    left.map(|(at, most)| format!("after {op}, the most stock left over the part: {most:.3} mm at Z {:.3}", at.z))
-                }));
+                // What a finish leaves past the tolerance is to be checked; what a roughing leaves is as meant, only said.
+                for (op, left, check) in &sim.left {
+                    let Some((at, most)) = left else { continue };
+                    let said = format!("after {op}, the most stock left over the part: {most:.3} mm at Z {:.3}", at.z);
+                    if !check.is_some_and(|beyond| *most > beyond) {
+                        only_noted.push(said.clone());
+                    }
+                    notes.push(said);
+                }
                 (found, Vec::new())
             }
             Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),

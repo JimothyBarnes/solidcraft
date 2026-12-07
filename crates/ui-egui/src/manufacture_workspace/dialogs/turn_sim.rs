@@ -60,7 +60,7 @@ impl TurnSimForm {
                         ui_kit::status_line(ui, &text, ui_kit::StatusTone::Warning);
                     }
                     form_tabs::group(ui, "manufacture.group_turn_left");
-                    for (op, left) in &sim.left {
+                    for (op, left, _) in &sim.left {
                         let value = left.map_or_else(String::new, |(at, most)| {
                             solidcraft_ui_text::format(
                                 "manufacture.turn_sim_left",

@@ -234,16 +234,29 @@ pub fn gouge(stock: &TurnedStock, profile: &TurnedProfile, tolerance: f64) -> Op
     deepest
 }
 
-/// The most stock left over `profile`'s outside radius, between its front and `stop`, and where.
+/// The most stock left over `profile`'s outside, between its front and `stop`, and where: at each place, how far the bar's
+/// surface is from the part, the least over the places near it of the distance to the part's radius there (stock left on a
+/// shoulder's face is as thick as it is along Z, not as the shoulder is tall).
 pub fn left(stock: &TurnedStock, profile: &TurnedProfile, stop: f64) -> Option<(Zx, f64)> {
+    let part: Vec<Option<f64>> = (0..stock.radius.len()).map(|k| profile.radius_at(stock.z_of(k))).collect();
     let mut most: Option<(Zx, f64)> = None;
     for (k, &r) in stock.radius.iter().enumerate() {
         let z = stock.z_of(k);
-        if z < stop {
-            continue;
+        let Some(p) = part[k].filter(|_| z >= stop) else { continue };
+        let mut over = r - p;
+        if over > 0.0 {
+            for j in 1..=stock.radius.len() {
+                let dz = j as f64 * stock.cell;
+                if dz >= over {
+                    break;
+                }
+                for i in [k.checked_add(j), k.checked_sub(j)].into_iter().flatten() {
+                    if let Some(q) = part.get(i).copied().flatten() {
+                        over = over.min(dz.hypot((r - q).max(0.0)));
+                    }
+                }
+            }
         }
-        let Some(p) = profile.radius_at(z) else { continue };
-        let over = r - p;
         if most.is_none_or(|(_, m)| over > m) {
             most = Some((Zx { z, x: r }, over));
         }
