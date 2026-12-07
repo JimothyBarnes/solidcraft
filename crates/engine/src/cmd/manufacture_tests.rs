@@ -6756,3 +6756,46 @@ fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.findings.iter().any(|(_, f)| f.kind == solidcraft_cam::TurnFindingKind::RapidIntoBar), "{:?}", sim.findings);
 }
+
+/// A 3 mm grooving and parting blade with 0.2 mm corners, reaching 25 deep (past a Ø 42 bar's centre), as T7.
+fn blade3() -> Value {
+    let mut t = cnmg432();
+    (t["number"], t["name"], t["length_offset"], t["diameter_offset"]) = (json!(7), json!("Groove 3 mm"), json!(7), json!(7));
+    t["turning"] = json!({"kind": "groove", "side": "outside", "hand": "right",
+        "blade": {"width": 3.0, "depth": 25.0, "corner_radius": 0.2},
+        "holder": {"cutting_edge_angle": 90.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 0.0}});
+    t
+}
+
+/// Decision 0081: Groove and Part-off on a lathe. The stepped shaft with a groove 5 wide and 3 deep in its Ø 40 (Z -30 to
+/// -35 in the WCS); T7 a 3 mm blade. Groove plunges at Z -35 and -33 to its floor at X 17; Part-off plunges at Z -53 to
+/// past the centre by the blade's corner; both post and read back, and the simulation finds nothing wrong with them. (A
+/// blade reaching only 20 could not part the Ø 42 bar: its holder would meet the bar, which the simulation says.)
+#[test]
+fn a_groove_and_a_part_off_on_a_lathe_follow_the_models_groove_and_back() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": blade3()}));
+    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_groove").iter().map(|t| t.number).collect::<Vec<_>>(), vec![7]);
+    run(&mut s, "cam.op.turn_groove", json!({"setup": "setup-1", "tool": 7}));
+    run(&mut s, "cam.op.turn_part_off", json!({"setup": "setup-1", "tool": 7}));
+    let plunges = |id: &str, s: &mut Session| -> Vec<(f64, f64)> {
+        let t = run(s, "cam.op.toolpath", json!({"id": id}));
+        t["numbers"]["plunges"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
+    };
+    let groove = plunges("op-1", &mut s);
+    assert!(groove.len() == 2 && (groove[0].0 + 35.0).abs() < 1e-6 && (groove[1].0 + 33.0).abs() < 1e-6, "{groove:?}");
+    assert!(groove.iter().all(|p| (p.1 - 17.0).abs() < 1e-6), "{groove:?}");
+    let part = plunges("op-2", &mut s);
+    assert!(part.len() == 1 && (part[0].0 + 53.0).abs() < 1e-6 && (part[0].1 + 0.201).abs() < 1e-6, "{part:?}");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        assert!(posted["text"].as_str().unwrap().contains("X34."), "{post}: the groove's floor, a diameter");
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+}

@@ -357,7 +357,8 @@ impl TurningTool {
             }
             // An outside holder's shank up +X, its side toward the cut `overhang` behind the tip, from just above the insert.
             (TurningSide::Outside, _) => {
-                let bottom = 0.6 * self.reach_across();
+                // A grooving or parting blade is held at its full depth: that is how deep it reaches, with its holder above it.
+                let bottom = if self.kind == TurningKind::Groove { self.reach_across() } else { 0.6 * self.reach_across() };
                 let near = h.overhang;
                 vec![
                     Zx { z: near, x: bottom },

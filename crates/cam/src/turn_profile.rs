@@ -14,6 +14,8 @@ use crate::{Error, Result};
 
 /// How near the axis a point is on it, mm.
 const ON_AXIS: f64 = 1e-6;
+/// How near two points are one, where pieces of a section touch, mm.
+const SAME_POINT: f64 = 1e-6;
 /// How far a pass's level is taken above a boundary it runs along, so that touching it is not stopping at it, mm.
 const TOUCH: f64 = 1e-6;
 
@@ -40,14 +42,21 @@ pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
         let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
         lo < -ON_AXIS && hi > ON_AXIS
     };
-    let mut crossing_rings = rings.iter().filter(crossing);
-    let Some(ring) = crossing_rings.next() else {
-        return bad("the part's section does not cross the spindle's axis: a part bored through is turned with Bore on a lathe, which comes later");
+    let crossing_rings: Vec<&Loop2> = rings.iter().filter(crossing).collect();
+    let ring = match crossing_rings.as_slice() {
+        [] => {
+            return bad(
+                "the part's section does not cross the spindle's axis: a part bored through is turned with Bore on a lathe, which comes later",
+            );
+        }
+        [one] => one.ccw(),
+        // A body made of pieces joined end to end can have its section in touching faces, one a piece: their shared edges
+        // cancel, and what is left is one ring.
+        many => match joined(many) {
+            Some(one) => one.ccw(),
+            None => return bad("the section has more than one piece across the axis: one turned part at a time"),
+        },
     };
-    if crossing_rings.next().is_some() {
-        return bad("the section has more than one piece across the axis: one turned part at a time");
-    }
-    let ring = ring.ccw();
     // The pieces of the ring above the axis, each segment split where it crosses it.
     let mut pieces: Vec<(Seg2, bool)> = Vec::new();
     for seg in &ring.segs {
@@ -132,6 +141,65 @@ fn across(seg: &Seg2, at: f64) -> Vec<f64> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The rings `rings` (counter-clockwise or not) of touching pieces as one ring: each segment split where another's end lies on
+/// it, the pieces two rings share (one each way) left out, and the rest joined end to end. `None` when they are not one ring.
+fn joined(rings: &[&Loop2]) -> Option<Loop2> {
+    let segs: Vec<Seg2> = rings.iter().flat_map(|r| r.ccw().segs).collect();
+    let ends: Vec<Vec2> = segs.iter().flat_map(|s| [s.start(), s.end()]).collect();
+    let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() <= SAME_POINT && (a.y - b.y).abs() <= SAME_POINT;
+    // Split each line at the ends of the others that lie on it (the shared edges of touching pieces are lines across the
+    // axis or along it).
+    let mut pieces: Vec<Seg2> = Vec::new();
+    for s in &segs {
+        let Seg2::Line { a, b } = *s else {
+            pieces.push(*s);
+            continue;
+        };
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let length2 = dx * dx + dy * dy;
+        if length2 <= 0.0 {
+            continue;
+        }
+        let mut cuts: Vec<f64> = ends
+            .iter()
+            .filter_map(|p| {
+                let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2;
+                let off = ((p.x - a.x) * dy - (p.y - a.y) * dx).abs() / length2.sqrt();
+                (off <= SAME_POINT && t > 1e-9 && t < 1.0 - 1e-9).then_some(t)
+            })
+            .collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
+        let mut from = a;
+        for t in cuts.into_iter().chain([1.0]) {
+            let to = if t >= 1.0 { b } else { Vec2 { x: a.x + dx * t, y: a.y + dy * t } };
+            pieces.push(Seg2::Line { a: from, b: to });
+            from = to;
+        }
+    }
+    // The pieces two rings share, one each way, are inside the part: left out.
+    let mut gone = vec![false; pieces.len()];
+    for i in 0..pieces.len() {
+        if gone[i] {
+            continue;
+        }
+        let (a, b) = (pieces[i].start(), pieces[i].end());
+        if let Some(j) = (i + 1..pieces.len()).find(|&j| !gone[j] && near(pieces[j].start(), b) && near(pieces[j].end(), a)) {
+            (gone[i], gone[j]) = (true, true);
+        }
+    }
+    let mut left: Vec<Seg2> = pieces.into_iter().zip(gone).filter(|(_, g)| !g).map(|(s, _)| s).collect();
+    // End to end, from the first.
+    let mut ring = vec![left.swap_remove(0)];
+    while !left.is_empty() {
+        let end = ring.last().map(Seg2Geom::end)?;
+        let next = left.iter().position(|s| near(s.start(), end))?;
+        ring.push(left.swap_remove(next));
+    }
+    let closed = ring.first().zip(ring.last()).is_some_and(|(f, l)| near(f.start(), l.end()));
+    closed.then_some(Loop2 { segs: ring })
 }
 
 /// `seg` in pieces that each lie on one side of the axis (y = 0).

@@ -89,6 +89,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.turn_finish", "Finish (Turning)", crate::checked!("cam.op.turn_finish", op_turn_finish)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnFinishParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_finish?: {clearance?, pull_off?, stop_z?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_groove", "Groove (Turning)", crate::checked!("cam.op.turn_groove", op_turn_groove)).icon("cam_slot").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnGrooveParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's grooving blade that cuts outside, turn_groove?: {peck?, dwell?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_part_off", "Part-off (Turning)", crate::checked!("cam.op.turn_part_off", op_turn_part_off)).icon("cam_slot").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnPartOffParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's grooving or parting blade, turn_part_off?: {stop_short?, slow_from?, slow_feed?, chamfer?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.contour", "Contour", crate::checked!("cam.op.contour", op_contour)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<CamOpContourParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill, contour?: {top?, bottom?, stepdown?, leave?, direction?: climb | conventional, clear?, lead?: mm (the arcs on to the wall and off it; 0 for none), tabs?: {count, width?, height?}, passes?: how many passes sideways at each level, the furthest from the wall first (outside; default 1), stepover?: mm between them (default 0.4 of the tool's diameter), side?: outside | inside, openings?: [[x, y], …] (inside: a point in each opening to go round), ramp_angle?: radians (inside: default 3 degrees), rpm?, feed?} → id of the new operation: round the outside of the part at its outline (read from the model at the cut's bottom when the toolpath is worked out), the tool going down beside the stock; or, inside, round the inside of each opening's wall (a pocket's, a window's, a round hole's: read from the model where its point is, down to the floor under the point or through the part), the tool going down a ramp along the wall"),
@@ -588,6 +594,14 @@ pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcraft_kernel::api::Ve
 /// its plane. Only outlines that were read are kept, never a refusal.
 static OUTLINES: std::sync::Mutex<Vec<(u64, Vec<solidcraft_kernel::api::Loop2>)>> = std::sync::Mutex::new(Vec::new());
 const OUTLINES_KEPT: usize = 16;
+
+/// A groove's or a part-off's numbers, as an operation's preview gives them.
+fn grooved_numbers(done: &solidcraft_cam::TurnGrooved) -> Value {
+    serde_json::json!({
+        "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev,
+        "plunges": done.plunges.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>()
+    })
+}
 
 /// The profile of the part a turning setup turns (decision 0079 of the CAM work): the section of its bodies through the
 /// spindle's axis, in the plane of the axis and the work offset's X, whose own coordinates are the lathe's Z and X.
@@ -1656,6 +1670,14 @@ fn op_turn_finish(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_finish", "Finish", p)
 }
 
+fn op_turn_groove(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_groove", "Groove", p)
+}
+
+fn op_turn_part_off(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_part_off", "Part-off", p)
+}
+
 fn op_contour(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.contour", "Contour", p)
 }
@@ -1724,6 +1746,22 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => solidcraft_cam::TurnFinishOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::TurnFinish { turn_finish }))
+        }
+        "cam.op.turn_groove" => {
+            let p: crate::schema::manufacture::CamOpTurnGrooveParams = parse(cmd, "parameters", p)?;
+            let turn_groove: solidcraft_cam::TurnGrooveOp = match &p.turn_groove {
+                Some(v) => parse(cmd, "turn_groove", v)?,
+                None => solidcraft_cam::TurnGrooveOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnGroove { turn_groove }))
+        }
+        "cam.op.turn_part_off" => {
+            let p: crate::schema::manufacture::CamOpTurnPartOffParams = parse(cmd, "parameters", p)?;
+            let turn_part_off: solidcraft_cam::TurnPartOffOp = match &p.turn_part_off {
+                Some(v) => parse(cmd, "turn_part_off", v)?,
+                None => solidcraft_cam::TurnPartOffOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnPartOff { turn_part_off }))
         }
         "cam.op.contour" => {
             let p: CamOpContourParams = parse(cmd, "parameters", p)?;
@@ -2227,6 +2265,32 @@ fn worked_out(
             });
             Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
+        OperationKind::TurnGroove { turn_groove } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_groove.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_groove.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            Ok(Worked {
+                numbers: grooved_numbers(&done),
+                toolpath: done.toolpath,
+                warnings: done.warnings,
+                notes: done.notes,
+                into_part: IntoPart::default(),
+            })
+        }
+        OperationKind::TurnPartOff { turn_part_off } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_part_off.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_part_off.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            Ok(Worked {
+                numbers: grooved_numbers(&done),
+                toolpath: done.toolpath,
+                warnings: done.warnings,
+                notes: done.notes,
+                into_part: IntoPart::default(),
+            })
+        }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             let levels = Levels::of(op, &placement);
@@ -2389,6 +2453,8 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_face" => solidcraft_cam::TurnFaceOp::default().validate(tool).is_ok(),
         "turn_rough" => solidcraft_cam::TurnRoughOp::default().validate(tool).is_ok(),
         "turn_finish" => solidcraft_cam::TurnFinishOp::default().validate(tool).is_ok(),
+        "turn_groove" => solidcraft_cam::TurnGrooveOp::default().validate(tool).is_ok(),
+        "turn_part_off" => solidcraft_cam::TurnPartOffOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078).
@@ -3222,6 +3288,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnFace { .. } => ("a facing on a lathe", "turn_face"),
         OperationKind::TurnRough { .. } => ("a roughing on a lathe", "turn_rough"),
         OperationKind::TurnFinish { .. } => ("a finish on a lathe", "turn_finish"),
+        OperationKind::TurnGroove { .. } => ("a groove on a lathe", "turn_groove"),
+        OperationKind::TurnPartOff { .. } => ("a part-off on a lathe", "turn_part_off"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3236,6 +3304,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_face, "turn_face"),
         (&p.turn_rough, "turn_rough"),
         (&p.turn_finish, "turn_finish"),
+        (&p.turn_groove, "turn_groove"),
+        (&p.turn_part_off, "turn_part_off"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3301,6 +3371,16 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnFinish { turn_finish } => {
             if let Some(v) = &p.turn_finish {
                 *turn_finish = parse(CMD, "turn_finish", v)?;
+            }
+        }
+        OperationKind::TurnGroove { turn_groove } => {
+            if let Some(v) = &p.turn_groove {
+                *turn_groove = parse(CMD, "turn_groove", v)?;
+            }
+        }
+        OperationKind::TurnPartOff { turn_part_off } => {
+            if let Some(v) = &p.turn_part_off {
+                *turn_part_off = parse(CMD, "turn_part_off", v)?;
             }
         }
     }

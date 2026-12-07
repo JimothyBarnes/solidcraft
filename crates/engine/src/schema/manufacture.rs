@@ -498,6 +498,12 @@ pub struct CamOpEditParams {
     /// Finish on a lathe's parameters, whole, as `cam.op.turn_finish` takes them.
     #[serde(default)]
     pub turn_finish: Option<Value>,
+    /// Groove on a lathe's parameters, whole, as `cam.op.turn_groove` takes them.
+    #[serde(default)]
+    pub turn_groove: Option<Value>,
+    /// Part-off on a lathe's parameters, whole, as `cam.op.turn_part_off` takes them.
+    #[serde(default)]
+    pub turn_part_off: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -612,6 +618,38 @@ pub struct CamOpTurnFinishParams {
     /// feed_per_rev?}`; every field has a default.
     #[serde(default)]
     pub turn_finish: Option<Value>,
+}
+
+/// Add Groove (outside) on a lathe to a turning setup (decision 0081 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnGrooveParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's grooving blade that cuts outside.
+    pub tool: u32,
+    /// `{peck?: mm (none), dwell?: s at the floor (none), clearance?: mm (2), top_speed?, surface_speed?, feed_per_rev?}`.
+    #[serde(default)]
+    pub turn_groove: Option<Value>,
+}
+
+/// Add Part-off on a lathe to a turning setup (decision 0081 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnPartOffParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's grooving or parting blade that cuts outside.
+    pub tool: u32,
+    /// `{stop_short?: mm short of the centre (none: through, past it by the blade's corner), slow_from?: mm from the centre
+    /// (2), slow_feed?: share of the feed there (0.5), chamfer?: mm, 45° on the back edge first (none), clearance?,
+    /// top_speed?, surface_speed?, feed_per_rev?}`.
+    #[serde(default)]
+    pub turn_part_off: Option<Value>,
 }
 
 /// Add a contour operation to a setup (decision 0013 of the CAM work).
