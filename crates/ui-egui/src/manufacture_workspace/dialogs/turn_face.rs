@@ -48,7 +48,7 @@ pub(crate) struct TurnFaceForm {
 }
 
 /// The turning setups of the design, and the one the viewport draws when it turns.
-fn turning_setups(app: &SolveApp) -> (Vec<SetupChoice>, usize) {
+pub(super) fn turning_setups(app: &SolveApp) -> (Vec<SetupChoice>, usize) {
     let (all, at) = setups(app);
     let Ok(data) = manufacture_data(&app.session.doc) else { return (Vec::new(), 0) };
     let turns = |id: &str| data.setups.iter().any(|s| s.id == id && serde_json::to_value(s.kind).is_ok_and(|k| k == "turning"));

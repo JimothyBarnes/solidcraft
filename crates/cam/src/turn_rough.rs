@@ -238,7 +238,7 @@ pub(crate) fn followable(path: &[Seg2], trailing: Option<f64>) -> (Vec<Seg2>, Op
         if steepest(seg) > limit + 1e-6 {
             return (out, Some(seg.start().x));
         }
-        out.push(seg.clone());
+        out.push(*seg);
     }
     (out, None)
 }

@@ -35,6 +35,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
 pub(crate) use turn_face::TurnFaceForm;
+pub(crate) use turn_profile::TurnProfileForm;
 pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
@@ -68,6 +69,7 @@ mod simulate;
 mod slot;
 mod thread;
 mod turn_face;
+mod turn_profile;
 mod turning_tool;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
@@ -98,6 +100,8 @@ pub(crate) enum Dialog {
     Thread(ThreadForm),
     /// Face on a lathe (decision 0078 of the CAM work).
     TurnFace(TurnFaceForm),
+    /// Rough or Finish on a lathe (decision 0079 of the CAM work).
+    TurnProfile(TurnProfileForm),
     Simulate(SimForm),
     Post(PostForm),
     Posted(Posted),
@@ -254,6 +258,7 @@ impl Dialog {
             Dialog::Engrave(form) => form.take_tool(app, reference),
             Dialog::Thread(form) => form.take_tool(app, reference),
             Dialog::TurnFace(form) => form.take_tool(app, reference),
+            Dialog::TurnProfile(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -319,6 +324,7 @@ impl Dialog {
             Dialog::Engrave(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnFace(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::TurnProfile(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
                 // The scene is built again when the mark moves, as when the stock does.
@@ -4180,6 +4186,8 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
             | "cam.op.engrave"
             | "cam.op.thread"
             | "cam.op.turn_face"
+            | "cam.op.turn_rough"
+            | "cam.op.turn_finish"
             | "cam.simulate"
             | "cam.setup.sheet"
             | "cam.post"
@@ -4208,7 +4216,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
     // A turning setup takes turning operations (decision 0078 of the CAM work): its Face is Face on a lathe, and the milling
     // ones are for a milling setup.
     let turning = turning_active(app);
-    if turning && id.starts_with("cam.op.") && !matches!(id, "cam.op.face" | "cam.op.turn_face") {
+    if turning && id.starts_with("cam.op.") && id != "cam.op.face" && !id.starts_with("cam.op.turn_") {
         // Said, not reported: nothing went wrong.
         app.set_status(tr("manufacture.turning_setup_no_milling").to_string(), false);
         return true;
@@ -4216,6 +4224,8 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
     app.manufacture_workspace.dialog = Some(match id {
         "cam.op.face" | "cam.op.turn_face" if turning => Dialog::TurnFace(TurnFaceForm::new(app)),
         "cam.op.turn_face" => Dialog::TurnFace(TurnFaceForm::new(app)),
+        "cam.op.turn_rough" => Dialog::TurnProfile(TurnProfileForm::new(app, true)),
+        "cam.op.turn_finish" => Dialog::TurnProfile(TurnProfileForm::new(app, false)),
         "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
         "cam.tool.create" => Dialog::Tool(ToolForm::new(app)),
         "cam.tool.list" => Dialog::Library(LibraryForm::new()),
@@ -4276,6 +4286,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
             "engrave" => EngraveForm::edit(app, id).map(Dialog::Engrave),
             "thread" => ThreadForm::edit(app, id).map(Dialog::Thread),
             "turn_face" => TurnFaceForm::edit(app, id).map(Dialog::TurnFace),
+            "turn_rough" | "turn_finish" => TurnProfileForm::edit(app, id).map(Dialog::TurnProfile),
             "drill" => DrillForm::edit(app, id).map(Dialog::Drill),
             _ => Err(tr("manufacture.edit_unsupported_operation").to_string()),
         }),
@@ -4330,6 +4341,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::Engrave(form) => form.show(app, ctx, &units, decimals).map(Dialog::Engrave),
         Dialog::Thread(form) => form.show(app, ctx, &units, decimals).map(Dialog::Thread),
         Dialog::TurnFace(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnFace),
+        Dialog::TurnProfile(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnProfile),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),
         Dialog::Posted(done) => done.show(ctx).map(Dialog::Posted),

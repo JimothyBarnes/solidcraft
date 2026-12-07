@@ -60,7 +60,7 @@ pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
     let n = pieces.len();
     let first = (0..n).find(|&k| !pieces[k].1 && pieces[(k + 1) % n].1).map(|k| (k + 1) % n);
     let Some(first) = first else { return bad("the section does not reach above the axis") };
-    let run: Vec<Seg2> = (0..n).map(|k| pieces[(first + k) % n].clone()).take_while(|p| p.1).map(|p| p.0).collect();
+    let run: Vec<Seg2> = (0..n).map(|k| pieces[(first + k) % n]).take_while(|p| p.1).map(|p| p.0).collect();
     if pieces.iter().filter(|p| p.1).count() != run.len() {
         return bad("the section crosses the axis more than twice: one turned part at a time, solid about its axis");
     }
@@ -106,7 +106,7 @@ fn split_at_axis(seg: &Seg2) -> Vec<Seg2> {
             // Where the circle meets the axis, as fractions of the sweep strictly inside it.
             let s = -center.y / radius;
             if !(-1.0..=1.0).contains(&s) {
-                return vec![seg.clone()];
+                return vec![*seg];
             }
             let mut cuts: Vec<f64> = [s.asin(), PI - s.asin()]
                 .into_iter()
@@ -126,7 +126,7 @@ fn split_at_axis(seg: &Seg2) -> Vec<Seg2> {
             }
             out
         }
-        _ => vec![seg.clone()],
+        _ => vec![*seg],
     }
 }
 
@@ -174,7 +174,7 @@ pub fn tip_path(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64, 
             break;
         }
         if b.x >= stop - 1e-9 && !(seg_min_x(seg) < stop - 1e-9) {
-            path.push(seg.clone());
+            path.push(*seg);
             continue;
         }
         // It runs past the stop: up to it, and no further.
@@ -242,7 +242,7 @@ fn moved(region: &Region2, by: Vec2) -> Region2 {
             .map(|s| match *s {
                 Seg2::Line { a, b } => Seg2::Line { a: shift(a), b: shift(b) },
                 Seg2::Arc { center, radius, start, sweep } => Seg2::Arc { center: shift(center), radius, start, sweep },
-                ref other => other.clone(),
+                ref other => *other,
             })
             .collect(),
     };
