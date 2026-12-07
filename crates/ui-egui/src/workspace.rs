@@ -1135,6 +1135,9 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("timeline.dependents", "Dependents"),
     ("view.apply", "Restore View"),
     ("view.save", "Save View"),
+    ("cam.op.turn_face", "Turn Face"),
+    ("cam.op.turn_rough", "Turn Rough"),
+    ("cam.op.turn_finish", "Turn Finish"),
 ];
 
 pub fn ribbon_button_label(command: &CommandSpec) -> &str {
