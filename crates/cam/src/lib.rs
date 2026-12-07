@@ -45,6 +45,7 @@ mod tool;
 mod toolpath;
 mod turn_face;
 mod turn_finish;
+mod turn_groove;
 mod turn_profile;
 mod turn_rough;
 mod turn_sim;
@@ -100,6 +101,7 @@ pub use toolpath::{
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
 pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
+pub use turn_groove::{GROOVE_OVERLAP, Groove, PART_OFF_SLOW_FEED, PART_OFF_SLOW_FROM, TurnGrooveOp, TurnGrooved, TurnPartOffOp, grooves};
 pub use turn_finish::{TurnFinishOp, TurnFinished};
 pub use turn_profile::{TurnedProfile, turned_profile};
 pub use turn_sim::{Envelope, MAX_TURN_CELLS, TURN_CELL, TurnFinding, TurnFindingKind, TurnedStock, envelopes, gouge as turn_gouge, left as turn_left, simulate as simulate_turning};
