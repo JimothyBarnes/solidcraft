@@ -29,6 +29,8 @@ pub const DOCUMENTED: &[&str] = &[
     "cam.op.thread",
     "cam.op.turn_face",
     "cam.op.turn_finish",
+    "cam.op.turn_groove",
+    "cam.op.turn_part_off",
     "cam.op.turn_rough",
     "cam.post",
     "cam.setup.create",
