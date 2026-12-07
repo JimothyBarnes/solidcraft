@@ -21,10 +21,17 @@ pub const TABS: &[&str] = &["MANUFACTURE"];
 /// Drilling panel, with the holes' other operations: a button of its own there (the owner's
 /// choice, 2026-11-24).
 pub(crate) const MILLING: &[&str] = &["cam.op.face", "cam.op.contour", "cam.op.pocket", "cam.op.chamfer", "cam.op.slot", "cam.op.engrave"];
-/// The lathe's operations (decisions 0078, 0079, 0081 and 0082 of the CAM work): Face, Rough and Finish on the ribbon, Groove,
-/// Part-off and Thread in its menu.
-pub(crate) const TURNING: &[&str] =
-    &["cam.op.turn_face", "cam.op.turn_rough", "cam.op.turn_finish", "cam.op.turn_groove", "cam.op.turn_part_off", "cam.op.turn_thread"];
+/// The lathe's operations (decisions 0078, 0079 and 0081 to 0083 of the CAM work): Face, Rough and Finish on the ribbon,
+/// Groove, Part-off, Thread and Drill in its menu.
+pub(crate) const TURNING: &[&str] = &[
+    "cam.op.turn_face",
+    "cam.op.turn_rough",
+    "cam.op.turn_finish",
+    "cam.op.turn_groove",
+    "cam.op.turn_part_off",
+    "cam.op.turn_thread",
+    "cam.op.turn_drill",
+];
 
 /// The units Manufacture shows and takes lengths in: its own preference's (inches unless changed),
 /// whatever the design is in, or the design's when the preference says so (decision 0044).

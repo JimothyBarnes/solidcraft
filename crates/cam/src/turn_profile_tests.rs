@@ -152,6 +152,8 @@ fn a_hole_on_the_axis_is_the_profiles_inside_blind_or_through() {
     let ends: Vec<(Vec2, Vec2)> = p.inside.iter().map(|s| (s.start(), s.end())).collect();
     assert_eq!(ends, vec![(v(0.0, 5.0), v(-20.0, 5.0)), (v(-20.0, 5.0), v(-20.0, 0.0))]);
     assert_eq!((p.inside_at(-10.0), p.inside_at(-30.0), p.hole_end()), (Some(5.0), None, Some(-20.0)));
+    let hole = p.hole_on_axis().unwrap();
+    assert!(hole.flat_bottom && !hole.through && hole.radius == 5.0 && hole.end == -20.0 && hole.front == 0.0, "{hole:?}");
     // An outside tool's obstacle is still the part as if solid to the axis.
     assert!(p.region.outer.contains(v(-10.0, 2.0)) && p.region.outer.contains(v(-30.0, 19.0)));
     // Bored through: one ring each side of the axis; the inside runs from the front to the back face's inner corner.
@@ -163,5 +165,7 @@ fn a_hole_on_the_axis_is_the_profiles_inside_blind_or_through() {
     let ends: Vec<(Vec2, Vec2)> = p.inside.iter().map(|s| (s.start(), s.end())).collect();
     assert_eq!(ends, vec![(v(0.0, 5.0), v(-50.0, 5.0))]);
     assert_eq!((p.inside_at(-49.0), p.hole_end()), (Some(5.0), Some(-50.0)));
+    assert!(p.hole_on_axis().is_some_and(|h| h.through && !h.flat_bottom && h.end == -50.0));
+    assert!(whole.hole_on_axis().is_none());
     assert_eq!((whole.inside_at(-10.0), whole.hole_end()), (None, None), "solid to the axis");
 }

@@ -27,6 +27,7 @@ pub const DOCUMENTED: &[&str] = &[
     "cam.op.pocket",
     "cam.op.slot",
     "cam.op.thread",
+    "cam.op.turn_drill",
     "cam.op.turn_face",
     "cam.op.turn_finish",
     "cam.op.turn_groove",

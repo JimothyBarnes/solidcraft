@@ -95,6 +95,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.turn_part_off", "Part-off (Turning)", crate::checked!("cam.op.turn_part_off", op_turn_part_off)).icon("cam_slot").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnPartOffParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a lathe's grooving or parting blade, turn_part_off?: {stop_short?, slow_from?, slow_feed?, chamfer?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_drill", "Drill (Turning)", crate::checked!("cam.op.turn_drill", op_turn_drill)).icon("cam_drill").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnDrillParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a drill, spot drill or reamer, held on the spindle's axis, turn_drill?: {tip_z?: where its tip goes (none: to the model's hole on the axis), cycle?: {type: drill, dwell} | {type: peck, peck} | {type: chip_break, peck} | {type: ream, dwell}, clearance?, surface_speed?, top_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.turn_thread", "Thread (Turning)", crate::checked!("cam.op.turn_thread", op_turn_thread)).icon("cam_thread").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnThreadParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a thread insert that cuts outside, turn_thread?: {feature?: the model's Thread feature id (none: the setup's only outside thread on the spindle's axis), or major?, pitch?, z_start?, z_end?, left_hand?, starts? typed; passes?, first_depth?, spring_passes?, infeed?: flank|radial, pull_out?, run_in? (leads), clearance?, surface_speed?, top_speed?} → id of the new operation"),
@@ -1781,6 +1784,10 @@ fn op_turn_part_off(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_part_off", "Part-off", p)
 }
 
+fn op_turn_drill(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_drill", "Drill", p)
+}
+
 fn op_turn_thread(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_thread", "Thread", p)
 }
@@ -1869,6 +1876,14 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => solidcraft_cam::TurnPartOffOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::TurnPartOff { turn_part_off }))
+        }
+        "cam.op.turn_drill" => {
+            let p: crate::schema::manufacture::CamOpTurnDrillParams = parse(cmd, "parameters", p)?;
+            let turn_drill: solidcraft_cam::TurnDrillOp = match &p.turn_drill {
+                Some(v) => parse(cmd, "turn_drill", v)?,
+                None => solidcraft_cam::TurnDrillOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnDrill { turn_drill }))
         }
         "cam.op.turn_thread" => {
             let p: crate::schema::manufacture::CamOpTurnThreadParams = parse(cmd, "parameters", p)?;
@@ -2393,6 +2408,18 @@ fn worked_out(
                 into_part: IntoPart::default(),
             })
         }
+        OperationKind::TurnDrill { turn_drill } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_drill.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let hole = profile.hole_on_axis();
+            let done = turn_drill.toolpath(start, tool, &placement, hole.as_ref()).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "surface_speed": done.surface_speed, "top_speed": done.top_speed, "rpm": done.rpm, "feed_per_rev": done.feed_per_rev,
+                "tip_z": done.tip_z, "full_z": done.full_z, "hole": hole.map(|h| serde_json::json!({"end": h.end, "through": h.through, "radius": h.radius}))
+            });
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
+        }
         OperationKind::TurnThread { turn_thread } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             turn_thread.validate(tool).map_err(failed)?;
@@ -2583,13 +2610,15 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_groove" => solidcraft_cam::TurnGrooveOp::default().validate(tool).is_ok(),
         "turn_part_off" => solidcraft_cam::TurnPartOffOp::default().validate(tool).is_ok(),
         "turn_thread" => solidcraft_cam::TurnThreadOp::default().validate(tool).is_ok(),
+        "turn_drill" => solidcraft_cam::TurnDrillOp::default().validate(tool).is_ok(),
         _ => true,
     };
-    // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078).
-    let turns = operation.starts_with("turn_");
+    // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078), but
+    // for a drill on the lathe's axis: the design's own drills (decision 0083).
+    let lathes = operation.starts_with("turn_") && operation != "turn_drill";
     data.tools
         .iter()
-        .filter(|t| (t.kind == solidcraft_cam::ToolKind::Turning) == turns && can(t))
+        .filter(|t| (t.kind == solidcraft_cam::ToolKind::Turning) == lathes && can(t))
         .map(|t| ToolChoice {
             reference: t.reference(),
             number: t.number,
@@ -3071,12 +3100,28 @@ pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]
             }
         };
         at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
-        let Some(turning) = d.tool(op.tool).ok().and_then(|t| t.turning.as_ref()) else {
-            notes.push(format!("{}: not simulated: its tool is not a lathe's", op.name));
+        let Ok(tool) = d.tool(op.tool) else {
+            notes.push(format!("{}: not simulated: its tool is not in the design", op.name));
             continue;
         };
-        let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
-        let inside = turning.side == solidcraft_cam::TurningSide::Inside;
+        // A lathe's tool by its outlines; a drill on the axis by its point, body and shank (decision 0083).
+        let (insert, holder, inside, nose) = match (&tool.turning, &op.operation) {
+            (Some(turning), _) => {
+                let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
+                (insert, holder, turning.side == solidcraft_cam::TurningSide::Inside, turning.nose_radius())
+            }
+            (None, OperationKind::TurnDrill { .. }) => {
+                let g = &tool.geometry;
+                let length = if g.overall_length > 0.0 { g.overall_length } else { g.flute_length * 2.0 };
+                let shank = if g.shank_diameter > 0.0 { g.shank_diameter } else { g.diameter };
+                let (body, shank) = solidcraft_cam::Envelope::drill(g.diameter, g.tip_angle, g.flute_length, shank, length, stock.cell);
+                (body, shank, true, 0.0)
+            }
+            (None, _) => {
+                notes.push(format!("{}: not simulated: its tool is not a lathe's", op.name));
+                continue;
+            }
+        };
         let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, inside, tolerance).map_err(|e| e.to_string())?;
         findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
         // A threading pass leaves the bar's radius (the crests stay): checked against the root of the model's thread where it
@@ -3097,7 +3142,7 @@ pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]
         }
         // To the back: a pass along the profile cuts to size as far as there (its nose rounds what is past it).
         let stop = profile.back;
-        let check = matches!(op.operation, OperationKind::TurnFinish { .. }).then(|| tolerance + 0.42 * turning.nose_radius());
+        let check = matches!(op.operation, OperationKind::TurnFinish { .. }).then(|| tolerance + 0.42 * nose);
         left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, stop), check));
     }
     let gouge = solidcraft_cam::turn_gouge(&stock, &profile, tolerance);
@@ -3439,6 +3484,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnGroove { .. } => ("a groove on a lathe", "turn_groove"),
         OperationKind::TurnPartOff { .. } => ("a part-off on a lathe", "turn_part_off"),
         OperationKind::TurnThread { .. } => ("a thread on a lathe", "turn_thread"),
+        OperationKind::TurnDrill { .. } => ("a hole on a lathe's axis", "turn_drill"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3456,6 +3502,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_groove, "turn_groove"),
         (&p.turn_part_off, "turn_part_off"),
         (&p.turn_thread, "turn_thread"),
+        (&p.turn_drill, "turn_drill"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3536,6 +3583,11 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnThread { turn_thread } => {
             if let Some(v) = &p.turn_thread {
                 *turn_thread = parse(CMD, "turn_thread", v)?;
+            }
+        }
+        OperationKind::TurnDrill { turn_drill } => {
+            if let Some(v) = &p.turn_drill {
+                *turn_drill = parse(CMD, "turn_drill", v)?;
             }
         }
     }

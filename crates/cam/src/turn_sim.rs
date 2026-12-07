@@ -95,12 +95,12 @@ impl Envelope {
         Envelope { step, first, lows, highs }
     }
 
-    /// A drill on the axis (decision 0083): its point, `diameter` across at `tip_angle` degrees, its body to `flutes` from the
+    /// A drill on the axis (decision 0083): its point, `diameter` across at `tip_angle` radians, its body to `flutes` from the
     /// tip, as its insert; its shank `shank` across from there to `length`, as its holder. The tip at the origin, pointing
     /// toward the chuck (the body toward +Z).
     pub fn drill(diameter: f64, tip_angle: f64, flutes: f64, shank: f64, length: f64, cell: f64) -> (Envelope, Envelope) {
         let r = 0.5 * diameter.max(0.0);
-        let half = (0.5 * if tip_angle > 0.0 && tip_angle < 180.0 { tip_angle } else { 180.0 }).to_radians();
+        let half = 0.5 * if tip_angle > 0.0 && tip_angle < std::f64::consts::PI { tip_angle } else { std::f64::consts::PI };
         let point = if half < 0.5 * std::f64::consts::PI - 1e-9 { r / half.tan() } else { 0.0 };
         let flutes = flutes.max(point + 1e-3);
         let body = [Zx { z: 0.0, x: 0.0 }, Zx { z: point, x: r }, Zx { z: flutes, x: r }, Zx { z: flutes, x: -r }, Zx { z: point, x: -r }];

@@ -6887,3 +6887,38 @@ fn a_thread_on_a_lathe_cuts_the_models_thread_in_passes_posted_as_g32() {
     let deepest = below.iter().copied().fold(0.0, f64::max);
     assert!((deepest - 0.1).abs() < 0.03 && below.len() >= 2, "{:?}", deeper.findings);
 }
+
+/// Decision 0083: the stepped shaft with a Ø 10 hole 20 deep on its axis from the front (its bottom flat); T3 the Ø 10 drill
+/// with a 118° point. Drill on a lathe takes the model's hole: its tip to Z -20 at X 0 (the flat bottom's corner said), both
+/// lathe posts write it and read it back, and the simulation finds nothing; a Ø 12 drill there is warned of and found cutting
+/// 1 mm past the hole.
+#[test]
+fn a_drill_on_a_lathe_drills_the_models_hole_on_the_axis() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 10, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": drill10()}));
+    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_drill").iter().map(|t| t.number).collect::<Vec<_>>(), vec![3]);
+    run(&mut s, "cam.op.turn_drill", json!({"setup": "setup-1", "tool": 3}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!((t["numbers"]["tip_z"].as_f64().unwrap() + 20.0).abs() < 1e-6, "{t}");
+    assert!(t["notes"].to_string().contains("bottom is flat"), "{t}");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        let text = posted["text"].as_str().unwrap();
+        assert!(text.lines().any(|l| l.starts_with("G1") && l.contains("Z-20.")), "{post}: {text}");
+        assert!(text.lines().any(|l| l.contains("G97")), "{post}: a constant speed at X 0");
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+    let mut d12 = drill10();
+    (d12["number"], d12["geometry"]["diameter"], d12["geometry"]["shank_diameter"]) = (json!(4), json!(12.0), json!(12.0));
+    run(&mut s, "cam.tool.create", json!({"tool": d12}));
+    run(&mut s, "cam.op.edit", json!({"id": "op-1", "tool": 4}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    assert!(t.to_string().contains("bigger than the hole"), "{t}");
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.gouge.is_some_and(|(_, depth)| (depth - 1.0).abs() < 0.03), "{:?}", sim.gouge);
+}

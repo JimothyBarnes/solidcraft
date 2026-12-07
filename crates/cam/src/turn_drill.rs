@@ -91,10 +91,10 @@ fn axis_drill(tool: &Tool) -> Result<()> {
     Ok(())
 }
 
-/// How long a drill's point is: its radius over the tangent of half its tip angle; none for a flat one.
+/// How long a drill's point is: its radius over the tangent of half its tip angle (radians); none for a flat one.
 pub fn point_length(tool: &Tool) -> f64 {
     let (r, angle) = (0.5 * tool.geometry.diameter, tool.geometry.tip_angle);
-    if angle > 0.0 && angle < 180.0 { r / (0.5 * angle).to_radians().tan() } else { 0.0 }
+    if angle > 0.0 && angle < std::f64::consts::PI { r / (0.5 * angle).tan() } else { 0.0 }
 }
 
 impl TurnDrillOp {

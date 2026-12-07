@@ -163,6 +163,18 @@ impl TurnedProfile {
         self.inside.iter().flat_map(|s| across(s, z)).reduce(f64::max).filter(|r| *r > ON_AXIS)
     }
 
+    /// The hole on the axis as a drill sees it: where it ends, whether through, its smallest radius, whether its bottom is
+    /// flat; `None` for a part solid to the axis.
+    pub fn hole_on_axis(&self) -> Option<crate::turn_drill::HoleOnAxis> {
+        let end = self.hole_end()?;
+        // Its walls: what of the inside does not come down to the axis (a blind hole's bottom does).
+        let walls = self.inside.iter().filter(|s| s.start().y > ON_AXIS && s.end().y > ON_AXIS);
+        let radius = walls.flat_map(|s| [s.start().y, s.end().y, s.mid().y]).reduce(f64::min)?;
+        let flat_bottom = !self.through
+            && self.inside.last().is_some_and(|s| (s.start().x - end).abs() <= 1e-6 && (s.end().x - end).abs() <= 1e-6 && s.end().y <= ON_AXIS);
+        Some(crate::turn_drill::HoleOnAxis { front: self.front, end, through: self.through, radius, flat_bottom })
+    }
+
     /// Where the hole ends along Z: its bottom's deepest point on the axis, or the back for a hole through; `None` for a part
     /// solid to the axis.
     pub fn hole_end(&self) -> Option<f64> {

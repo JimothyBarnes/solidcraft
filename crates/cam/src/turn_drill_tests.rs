@@ -25,7 +25,7 @@ fn drill(diameter: f64, kind: ToolKind) -> Tool {
             shoulder_length: 40.0,
             overall_length: 80.0,
             shank_diameter: diameter,
-            tip_angle: if kind == ToolKind::Reamer { 0.0 } else { 118.0 },
+            tip_angle: if kind == ToolKind::Reamer { 0.0 } else { 118f64.to_radians() },
             tip_diameter: 0.0,
             thread_pitch: 0.0,
         },

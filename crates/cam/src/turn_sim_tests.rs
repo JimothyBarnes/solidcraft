@@ -187,7 +187,7 @@ fn a_drill_on_the_axis_opens_the_bars_hole_and_is_found_where_it_should_not_go()
     // the point's cone below: 5 / tan 59° = 3.004 long, so at Z -18.5 the hole is (20 - 18.5) tan 59° = 2.496. Sent there at
     // the rapid rate it is found coming into the bar. The part's Ø 10 hole 20 deep: nothing cut past it; a Ø 12 drill is.
     let mut stock = TurnedStock::bar(-60.0, 1.0, 21.0).unwrap();
-    let (body, shank) = Envelope::drill(10.0, 118.0, 40.0, 10.0, 80.0, stock.cell);
+    let (body, shank) = Envelope::drill(10.0, 118f64.to_radians(), 40.0, 10.0, 80.0, stock.cell);
     let path = Toolpath {
         start: p(0.0, 0.0, 2.0),
         moves: vec![Move::FeedPerRev { on: true }, Move::Linear { to: p(0.0, 0.0, -20.0), feed: 0.2 }, Move::Rapid { to: p(0.0, 0.0, 2.0) }],
@@ -218,7 +218,7 @@ fn a_drill_on_the_axis_opens_the_bars_hole_and_is_found_where_it_should_not_go()
     let found = simulate(&mut again, &rapid, &body, &shank, true, tol).unwrap();
     assert!(found.len() == 1 && found[0].move_index == 1 && found[0].kind == TurnFindingKind::RapidIntoBar, "{found:?}");
     let mut big = TurnedStock::bar(-60.0, 1.0, 21.0).unwrap();
-    let (body12, shank12) = Envelope::drill(12.0, 118.0, 40.0, 12.0, 80.0, big.cell);
+    let (body12, shank12) = Envelope::drill(12.0, 118f64.to_radians(), 40.0, 12.0, 80.0, big.cell);
     simulate(&mut big, &path, &body12, &shank12, true, tol).unwrap();
     let (_, depth) = gouge(&big, &blind, tol).unwrap();
     assert!((depth - 1.0).abs() < 1e-6, "{depth}");
