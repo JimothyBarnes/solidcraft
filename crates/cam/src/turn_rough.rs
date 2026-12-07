@@ -275,8 +275,8 @@ pub(crate) fn followable(path: &[Seg2], trailing: Option<f64>) -> Followed {
 fn comes_back(path: &[Seg2], k: usize, first: &Seg2, level: f64) -> Option<(usize, f64)> {
     const SAMPLES: u32 = 64;
     let mut below = false;
-    for j in k..path.len() {
-        let seg = if j == k { *first } else { path[j] };
+    for (j, &next) in path.iter().enumerate().skip(k) {
+        let seg = if j == k { *first } else { next };
         let mut before = 0.0;
         for i in 0..=SAMPLES {
             let t = f64::from(i) / f64::from(SAMPLES);
