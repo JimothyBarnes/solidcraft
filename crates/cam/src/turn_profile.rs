@@ -30,11 +30,17 @@ pub struct TurnedProfile {
     /// Where its front and back faces are along the axis, mm.
     pub front: f64,
     pub back: f64,
+    /// Its inside, a hole on the axis (decision 0083 of the CAM work): from the front face's inner corner along the hole's
+    /// walls and steps to its bottom, down to the axis, or to the back face's inner corner when it goes through. Empty for a
+    /// part solid to the axis.
+    pub inside: Vec<Seg2>,
+    /// Whether the hole goes through the part.
+    pub through: bool,
 }
 
 /// The profile of a part whose section through the axis has the rings `rings` (each face's rings, outer first, as a section
-/// reads them; the whole section, both sides of the axis). One ring must cross the axis: a part that is bored through, with
-/// no ring that does, is for boring, which comes later.
+/// reads them; the whole section, both sides of the axis). The part is one ring across the axis (solid to the axis, or with a
+/// blind hole on it), or one ring on each side of it (bored through).
 pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
     let bad = |m: &str| Err(Error::BadValue(m.into()));
     let crossing = |ring: &&Loop2| {
@@ -44,11 +50,7 @@ pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
     };
     let crossing_rings: Vec<&Loop2> = rings.iter().filter(crossing).collect();
     let ring = match crossing_rings.as_slice() {
-        [] => {
-            return bad(
-                "the part's section does not cross the spindle's axis: a part bored through is turned with Bore on a lathe, which comes later",
-            );
-        }
+        [] => return bored_through(rings),
         [one] => one.ccw(),
         // A body made of pieces joined end to end can have its section in touching faces, one a piece: their shared edges
         // cancel, and what is left is one ring.
@@ -73,34 +75,74 @@ pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
     if pieces.iter().filter(|p| p.1).count() != run.len() {
         return bad("the section crosses the axis more than twice: one turned part at a time, solid about its axis");
     }
-    let (Some(start), Some(end)) = (run.first().map(Seg2Geom::start), run.last().map(Seg2Geom::end)) else {
-        return bad("the section does not reach above the axis");
+    profile_of(&run, false)
+}
+
+/// The profile of a part bored through: the ring of its section above the axis (`rings` has one on each side, and none
+/// across), from the back face's inner corner round to it again.
+fn bored_through(rings: &[Loop2]) -> Result<TurnedProfile> {
+    let bad = |m: &str| Err(Error::BadValue(m.into()));
+    let above = |ring: &&Loop2| ring.segs.iter().flat_map(|s| [s.start().y, s.end().y, s.mid().y]).all(|y| y > ON_AXIS);
+    let above_rings: Vec<&Loop2> = rings.iter().filter(above).collect();
+    let ring = match above_rings.as_slice() {
+        [] => return bad("the part's section does not reach above the spindle's axis: is the setup's axis the part's?"),
+        [one] => one.ccw(),
+        many => match joined(many) {
+            Some(one) => one.ccw(),
+            None => return bad("the section has more than one piece above the axis: one turned part at a time"),
+        },
     };
-    if !(start.x > end.x) {
-        return bad("the section's front is not toward the free end (+Z)");
+    // From the back face's inner corner: the segment after the last of the back face going down.
+    let back = ring.segs.iter().flat_map(|s| [s.start().x, s.end().x]).fold(f64::INFINITY, f64::min);
+    let on_back = |s: &Seg2| (s.start().x - back).abs() <= 1e-6 && (s.end().x - back).abs() <= 1e-6;
+    let n = ring.segs.len();
+    let Some(after) = (0..n).find(|&k| on_back(&ring.segs[k]) && !on_back(&ring.segs[(k + 1) % n])).map(|k| (k + 1) % n) else {
+        return bad("the part bored through has no back face");
+    };
+    let run: Vec<Seg2> = (0..n).map(|k| ring.segs[(after + k) % n]).collect();
+    profile_of(&run, true)
+}
+
+/// The profile from `run`, the section above the axis counter-clockwise: the inside toward the front (none for a part solid
+/// to the axis), the front face up, the outside toward the back, the back face down.
+fn profile_of(run: &[Seg2], through: bool) -> Result<TurnedProfile> {
+    let bad = |m: &str| Err(Error::BadValue(m.into()));
+    let ends = || run.iter().flat_map(|s| [s.start().x, s.end().x]);
+    let front = ends().fold(f64::NEG_INFINITY, f64::max);
+    let Some(end) = run.last().map(Seg2Geom::end) else { return bad("the section does not reach above the axis") };
+    let back = end.x;
+    if !(front > back) || ends().any(|x| x < back - 1e-6) {
+        return bad("the section's front is not toward the free end (+Z), or its back is not its end toward the chuck");
     }
-    let (front, back) = (start.x, end.x);
-    // The faces at either end, left out of what is turned.
+    // The faces at either end, left out of what is turned; the inside before the front face. (A front that comes to a point
+    // on the axis, a cone or a ball, has no front face: the outside starts there.)
     let on_face = |s: &Seg2, at: f64| (s.start().x - at).abs() <= 1e-6 && (s.end().x - at).abs() <= 1e-6;
-    let lead = run.iter().take_while(|s| on_face(s, front)).count();
+    let i0 = run.iter().position(|s| on_face(s, front)).unwrap_or(0);
+    let lead = run[i0..].iter().take_while(|s| on_face(s, front)).count();
     let trail = run.iter().rev().take_while(|s| on_face(s, back)).count();
-    if lead + trail >= run.len() {
+    if i0 + lead + trail >= run.len() {
         return bad("the section has no outside between its front and back faces");
     }
-    let outside: Vec<Seg2> = run[lead..run.len() - trail].to_vec();
-    // The obstacle: the front face, the outside, the last diameter carried past the back, down to the axis and back along it.
+    let outside: Vec<Seg2> = run[i0 + lead..run.len() - trail].to_vec();
+    let inside: Vec<Seg2> = run[..i0].iter().rev().map(Seg2Geom::reversed).collect();
+    // The obstacle for a tool outside: the front face, the outside, the last diameter carried past the back, down to the axis
+    // and back along it, as if solid to the axis (what is inside is not an outside tool's).
+    let end = run.last().map_or(Vec2 { x: back, y: 0.0 }, Seg2Geom::end);
     let last = outside.last().map_or(end, Seg2Geom::end);
     let beyond = (front - back).abs().max(10.0);
     let past = Vec2 { x: back - beyond, y: last.y };
     let foot = Vec2 { x: past.x, y: 0.0 };
-    let mut segs: Vec<Seg2> = run[..lead].to_vec();
+    let mut segs: Vec<Seg2> = run[i0..i0 + lead].to_vec();
+    let first = segs.first().map_or(Vec2 { x: front, y: 0.0 }, Seg2Geom::start);
     segs.extend(outside.iter().cloned());
     segs.push(Seg2::Line { a: last, b: past });
     segs.push(Seg2::Line { a: past, b: foot });
-    // (A front that comes to a point on the axis, a cone or a ball, has no front face: the outside starts there.)
     segs.push(Seg2::Line { a: foot, b: Vec2 { x: front, y: 0.0 } });
+    if first.y > ON_AXIS {
+        segs.push(Seg2::Line { a: Vec2 { x: front, y: 0.0 }, b: first });
+    }
     let region = Region2 { outer: Loop2 { segs }, holes: Vec::new() };
-    Ok(TurnedProfile { outside, region, front, back })
+    Ok(TurnedProfile { outside, region, front, back, inside, through })
 }
 
 impl TurnedProfile {
@@ -110,6 +152,39 @@ impl TurnedProfile {
             return None;
         }
         self.outside.iter().flat_map(|s| across(s, z)).reduce(f64::max)
+    }
+
+    /// The radius of the part's hole at `z`: the most its inside reaches there; `None` where there is no hole (beyond a blind
+    /// hole's bottom, or beyond the front or the back).
+    pub fn inside_at(&self, z: f64) -> Option<f64> {
+        if !(z <= self.front && z >= self.back) {
+            return None;
+        }
+        self.inside.iter().flat_map(|s| across(s, z)).reduce(f64::max).filter(|r| *r > ON_AXIS)
+    }
+
+    /// The hole on the axis as a drill sees it: where it ends, whether through, its smallest radius, whether its bottom is
+    /// flat; `None` for a part solid to the axis.
+    pub fn hole_on_axis(&self) -> Option<crate::turn_drill::HoleOnAxis> {
+        let end = self.hole_end()?;
+        // Its walls: what of the inside does not come down to the axis (a blind hole's bottom does).
+        let walls = self.inside.iter().filter(|s| s.start().y > ON_AXIS && s.end().y > ON_AXIS);
+        let radius = walls.flat_map(|s| [s.start().y, s.end().y, s.mid().y]).reduce(f64::min)?;
+        let flat_bottom = !self.through
+            && self.inside.last().is_some_and(|s| (s.start().x - end).abs() <= 1e-6 && (s.end().x - end).abs() <= 1e-6 && s.end().y <= ON_AXIS);
+        Some(crate::turn_drill::HoleOnAxis { front: self.front, end, through: self.through, radius, flat_bottom })
+    }
+
+    /// Where the hole ends along Z: its bottom's deepest point on the axis, or the back for a hole through; `None` for a part
+    /// solid to the axis.
+    pub fn hole_end(&self) -> Option<f64> {
+        if self.inside.is_empty() {
+            return None;
+        }
+        if self.through {
+            return Some(self.back);
+        }
+        self.inside.iter().flat_map(|s| [s.start(), s.end()]).filter(|p| p.y <= ON_AXIS).map(|p| p.x).reduce(f64::min)
     }
 }
 

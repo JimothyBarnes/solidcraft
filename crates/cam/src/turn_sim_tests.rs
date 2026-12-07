@@ -108,7 +108,7 @@ fn bar() -> TurnedStock {
 fn run(stock: &mut TurnedStock, path: &Toolpath) -> Vec<TurnFinding> {
     let tool = cnmg();
     let (insert, holder) = envelopes(tool.turning.as_ref().unwrap(), stock);
-    simulate(stock, path, &insert, &holder, stock.cell + 1e-6).unwrap()
+    simulate(stock, path, &insert, &holder, false, stock.cell + 1e-6).unwrap()
 }
 
 #[test]
@@ -179,4 +179,47 @@ fn a_bar_needs_a_length_and_a_radius() {
     // A long bar has longer cells, never more than the most.
     let long = TurnedStock::bar(0.0, 100_000.0, 10.0).unwrap();
     assert!(long.radius.len() <= MAX_TURN_CELLS + 1 && long.cell > TURN_CELL);
+}
+
+#[test]
+fn a_drill_on_the_axis_opens_the_bars_hole_and_is_found_where_it_should_not_go() {
+    // Decision 0083: a Ø 10 drill with a 118° point, its tip from Z 2 to Z -20 along the axis: the bar's hole is 5 along it,
+    // the point's cone below: 5 / tan 59° = 3.004 long, so at Z -18.5 the hole is (20 - 18.5) tan 59° = 2.496. Sent there at
+    // the rapid rate it is found coming into the bar. The part's Ø 10 hole 20 deep: nothing cut past it; a Ø 12 drill is.
+    let mut stock = TurnedStock::bar(-60.0, 1.0, 21.0).unwrap();
+    let (body, shank) = Envelope::drill(10.0, 118f64.to_radians(), 40.0, 10.0, 80.0, stock.cell);
+    let path = Toolpath {
+        start: p(0.0, 0.0, 2.0),
+        moves: vec![Move::FeedPerRev { on: true }, Move::Linear { to: p(0.0, 0.0, -20.0), feed: 0.2 }, Move::Rapid { to: p(0.0, 0.0, 2.0) }],
+    };
+    let tol = stock.cell + 1e-6;
+    let found = simulate(&mut stock, &path, &body, &shank, true, tol).unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    let k = |z: f64| ((z - stock.z0) / stock.cell) as usize;
+    assert!((stock.inner[k(-10.0)] - 5.0).abs() < 1e-9 && (stock.radius[k(-10.0)] - 21.0).abs() < 1e-9);
+    assert!((stock.inner[k(-18.5)] - 1.5 * 59f64.to_radians().tan()).abs() < 0.05, "{}", stock.inner[k(-18.5)]);
+    assert_eq!(stock.inner[k(-25.0)], 0.0);
+    let blind = crate::turn_profile::turned_profile(&[ring(&[
+        (0.0, -20.0),
+        (0.0, -5.0),
+        (-20.0, -5.0),
+        (-20.0, 5.0),
+        (0.0, 5.0),
+        (0.0, 20.0),
+        (-50.0, 20.0),
+        (-50.0, -20.0),
+    ])])
+    .unwrap();
+    // (The bar is not yet turned to Ø 40: what is left is over the outside, not in the hole.)
+    assert!(gouge(&stock, &blind, tol).is_none());
+    // A rapid down the hole the drill made is free; one deeper, into the solid, is found.
+    let mut again = stock.clone();
+    let rapid = Toolpath { start: p(0.0, 0.0, 2.0), moves: vec![Move::Rapid { to: p(0.0, 0.0, -10.0) }, Move::Rapid { to: p(0.0, 0.0, -24.0) }] };
+    let found = simulate(&mut again, &rapid, &body, &shank, true, tol).unwrap();
+    assert!(found.len() == 1 && found[0].move_index == 1 && found[0].kind == TurnFindingKind::RapidIntoBar, "{found:?}");
+    let mut big = TurnedStock::bar(-60.0, 1.0, 21.0).unwrap();
+    let (body12, shank12) = Envelope::drill(12.0, 118f64.to_radians(), 40.0, 12.0, 80.0, big.cell);
+    simulate(&mut big, &path, &body12, &shank12, true, tol).unwrap();
+    let (_, depth) = gouge(&big, &blind, tol).unwrap();
+    assert!((depth - 1.0).abs() < 1e-6, "{depth}");
 }

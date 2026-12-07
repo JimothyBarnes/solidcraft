@@ -46,8 +46,8 @@ pub struct ReadSettings {
     /// Read as a lathe's control reads (decision 0078 of the CAM work, `research/gcode-lathe.md` §1-5, 12): X a diameter
     /// (the toolpath's X is the radius), I a radius, arcs in G18 from the start; T turns the turret and takes its offset,
     /// with no M6; G50 S the top speed, G96 S a constant surface speed and G97 S an rpm; G98 and G99 feed a minute and a
-    /// revolution; `G53 X…`, `G53 Z…` and `G28 U0 W0` go home. Its turning, facing and threading cycles (G70-G76, G90,
-    /// G92, G94, G32) and Y are refused by name.
+    /// revolution; `G53 X…`, `G53 Z…` and `G28 U0 W0` go home; G32 is a threading pass, F its lead (decision 0082). Its
+    /// turning, facing and threading cycles (G70-G76, G90, G92, G94) and Y are refused by name.
     pub lathe: bool,
 }
 
@@ -233,11 +233,12 @@ fn g_group(code: i64) -> Option<u8> {
     })
 }
 
-/// The group of a lathe's own G code (`research/gcode-lathe.md` §3, 7): G50 (the top speed) is of no group; G96 and G97
-/// are the spindle's mode; the cycles are known only to be refused by name.
+/// The group of a lathe's own G code (`research/gcode-lathe.md` §3, 7): G50 (the top speed) is of no group; G32 (a
+/// threading pass) is a motion; G96 and G97 are the spindle's mode; the cycles are known only to be refused by name.
 fn lathe_g_group(code: i64) -> Option<u8> {
     match code {
-        500 | 320 | 700 | 710 | 720 | 730 | 740 | 750 | 760 => Some(0),
+        320 => Some(1),
+        500 | 700 | 710 | 720 | 730 | 740 | 750 | 760 => Some(0),
         960 | 970 => Some(14),
         _ => None,
     }
@@ -277,6 +278,8 @@ enum Motion {
     Rapid,
     Linear,
     Arc(ArcDirection),
+    /// A lathe's threading pass (G32): the slide synchronised to the spindle, F the lead.
+    Thread,
     /// A drilling cycle ([`Machine::cycle`]).
     Cycle,
     Cancelled,
@@ -647,6 +650,8 @@ impl Machine {
                 10 => Motion::Linear,
                 20 => Motion::Arc(ArcDirection::Clockwise),
                 30 => Motion::Arc(ArcDirection::CounterClockwise),
+                // Known only to a lathe's control (`lathe_g_group`); a mill's refuses it as a code it does not know.
+                320 => Motion::Thread,
                 730 | 810 | 820 | 830 | 840 | 850 | 890 => Motion::Cycle,
                 _ => continue,
             };
@@ -699,6 +704,13 @@ impl Machine {
                     let feed = self.cutting_feed()?;
                     self.push(Move::Linear { to: target, feed });
                 }
+                Motion::Thread => {
+                    if self.per_rev != Some(true) {
+                        return Err("a threading pass (G32) with feeds a minute: its F is the lead, a revolution's (G99)".into());
+                    }
+                    let lead = self.cutting_feed()?;
+                    self.push(Move::Thread { to: target, lead });
+                }
                 Motion::Arc(direction) => {
                     let feed = self.cutting_feed()?;
                     let center = self.arc_center(direction, target, [word('I'), word('J'), word('K')], word('R'), &len)?;
@@ -725,7 +737,6 @@ impl Machine {
         for &g in gs {
             let refused = match g {
                 700..=760 => Some("canned turning cycles (G70-G76)"),
-                320 => Some("threading (G32)"),
                 900 | 910 | 920 | 940 => Some("G90, G92 and G94: on a lathe they are turning, threading and facing cycles"),
                 810..=890 => Some("drilling cycles on a lathe"),
                 430 | 490 => Some("tool length offsets (a lathe's T word takes its offset)"),

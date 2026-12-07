@@ -21,6 +21,8 @@ pub const MAX_SPINDLE_RPM: f64 = 200_000.0;
 pub const MAX_SURFACE_SPEED: f64 = 10_000.0;
 /// The longest dwell accepted, in seconds.
 pub const MAX_DWELL_SECONDS: f64 = 3_600.0;
+/// The longest lead a threading pass may have, mm a revolution.
+pub const MAX_LEAD: f64 = 100.0;
 /// The highest tool number accepted.
 pub const MAX_TOOL_NUMBER: u32 = 99_999;
 /// How far the start and end of an arc may differ in distance from its centre in a millimetre
@@ -137,13 +139,16 @@ pub enum Move {
     /// height `r`, rapid across at the current height to above `to`, rapid down to `r`, cut to
     /// `to` as `cycle` says at `feed`, then rapid up to `retract` (`r` or above).
     Drill { to: Vec3, r: f64, retract: f64, cycle: DrillCycle, feed: f64 },
+    /// A threading pass on a lathe (decision 0082 of the CAM work): a straight move to `to` with the slide synchronised to the
+    /// spindle, `lead` mm along it each revolution (G32), the spindle at a constant speed.
+    Thread { to: Vec3, lead: f64 },
 }
 
 impl Move {
     /// Where the tool is after this move, from `from`.
     pub fn end(&self, from: Vec3) -> Vec3 {
         match *self {
-            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } => to,
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Arc { to, .. } | Move::Thread { to, .. } => to,
             Move::Drill { to, retract, .. } => Vec3 { x: to.x, y: to.y, z: retract },
             _ => from,
         }
@@ -355,7 +360,8 @@ impl Toolpath {
     /// back as the index of the first move kept at or after it, which is the result's length
     /// when none is.
     pub fn without_needless_changes_marked(&self, marks: &[usize]) -> (Toolpath, Vec<usize>) {
-        let moves_tool = |m: &Move| matches!(m, Move::Rapid { .. } | Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. });
+        let moves_tool =
+            |m: &Move| matches!(m, Move::Rapid { .. } | Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. } | Move::Thread { .. });
         // Each move kept, with its index in this toolpath.
         let mut moves: Vec<(usize, Move)> = Vec::with_capacity(self.moves.len());
         let (mut tool, mut spindle, mut coolant): (Option<u32>, Option<(f64, SpindleDirection)>, Option<Coolant>) = (None, None, None);
@@ -436,6 +442,10 @@ impl Toolpath {
                 Move::Drill { cycle: DrillCycle::Tap { pitch }, feed, .. } => {
                     cycle::check_tap(pitch, feed, spindle).map_err(|reason| Error::BadMove { index, reason })?;
                 }
+                Move::Thread { .. } if spindle.is_none() => {
+                    let reason = "a threading pass needs the spindle turning at a constant speed (G97) before it".to_string();
+                    return Err(Error::BadMove { index, reason });
+                }
                 _ => {}
             }
         }
@@ -475,6 +485,14 @@ impl Toolpath {
                 check_point(to)?;
                 check_feed(feed)?;
                 cycle::check(from, to, r, retract, cycle)
+            }
+            Move::Thread { to, lead } => {
+                check_point(to)?;
+                if lead > 0.0 && lead <= MAX_LEAD {
+                    Ok(())
+                } else {
+                    Err(format!("a thread's lead must be above 0 and at most {MAX_LEAD} mm, not {lead}"))
+                }
             }
         }
     }
@@ -545,7 +563,7 @@ impl Toolpath {
         for (index, (from, m)) in path.walk().enumerate() {
             // How long this move is, and its arc when it is one.
             let (len, arc) = match *m {
-                Move::Rapid { to } | Move::Linear { to, .. } => (distance(from, to), None),
+                Move::Rapid { to } | Move::Linear { to, .. } | Move::Thread { to, .. } => (distance(from, to), None),
                 Move::Arc { to, center, plane, direction, .. } => {
                     let arc = ArcGeom::new(from, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
                     (arc.length(), Some(arc))
@@ -555,7 +573,7 @@ impl Toolpath {
             if done + len <= along {
                 // Made whole.
                 match *m {
-                    Move::Linear { feed, .. } | Move::Arc { feed, .. } => minutes += len / feed,
+                    Move::Linear { feed, .. } | Move::Arc { feed, .. } | Move::Thread { lead: feed, .. } => minutes += len / feed,
                     Move::Dwell { seconds } => minutes += seconds / 60.0,
                     Move::ToolChange { tool: number } => tool = Some(number),
                     _ => {}
@@ -577,6 +595,11 @@ impl Toolpath {
                         at = lerp(from, to, t);
                         moves.push(Move::Linear { to: at, feed });
                         minutes += t * len / feed;
+                    }
+                    (Move::Thread { to, lead }, _) => {
+                        at = lerp(from, to, t);
+                        moves.push(Move::Thread { to: at, lead });
+                        minutes += t * len / lead;
                     }
                     (Move::Arc { center, plane, direction, feed, .. }, Some(arc)) => {
                         at = arc.point(t);
@@ -621,6 +644,7 @@ impl Toolpath {
                     let down = to.x == from.x && to.y == from.y && to.z < from.z;
                     add(if down { Drawn::Plunge } else { Drawn::Cut }, from, to);
                 }
+                Move::Thread { to, .. } => add(Drawn::Cut, from, to),
                 Move::Arc { to, center, plane, direction, .. } => {
                     let arc = ArcGeom::new(from, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
                     // A chord over an angle a strays r (1 - cos(a / 2)) from its arc.
@@ -671,6 +695,13 @@ impl Toolpath {
                     for p in arc.extremes() {
                         include(p, &mut s);
                     }
+                    include(to, &mut s);
+                }
+                Move::Thread { to, lead } => {
+                    // A lead every revolution, whatever the feeds are in.
+                    let len = distance(from, to);
+                    s.feed_length += len;
+                    s.feed_minutes += spindle.minutes(len, lead, from.x, to.x);
                     include(to, &mut s);
                 }
                 Move::Dwell { seconds } => s.dwell_minutes += seconds / 60.0,

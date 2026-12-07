@@ -81,6 +81,8 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurnFace(_)) => "turn_face",
         Some(Dialog::TurnProfile(_)) => "turn_profile",
         Some(Dialog::TurnGroove(_)) => "turn_groove",
+        Some(Dialog::TurnThread(_)) => "turn_thread",
+        Some(Dialog::TurnDrill(_)) => "turn_drill",
         Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
@@ -129,6 +131,20 @@ fn turn_groove_form(h: &mut Harness) -> &mut TurnGrooveForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnGroove(form)) => form,
         _ => panic!("Groove or Part-off on a lathe is not open"),
+    }
+}
+
+fn turn_thread_form(h: &mut Harness) -> &mut TurnThreadForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurnThread(form)) => form,
+        _ => panic!("Thread on a lathe is not open"),
+    }
+}
+
+fn turn_drill_form(h: &mut Harness) -> &mut TurnDrillForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurnDrill(form)) => form,
+        _ => panic!("Drill on a lathe is not open"),
     }
 }
 
@@ -7951,6 +7967,91 @@ fn groove_and_part_off_on_a_lathe_come_from_the_turning_panels_menu() {
     let kinds: Vec<&str> = ops.as_array().unwrap().iter().filter_map(|o| o["operation"]["kind"].as_str()).collect();
     assert_eq!(kinds, ["turn_groove", "turn_part_off"]);
     assert_eq!(ops[1]["operation"]["turn_part_off"]["chamfer"], json!(0.5), "{ops}");
+}
+
+#[test]
+fn thread_on_a_lathe_comes_from_the_turning_panels_menu_and_takes_the_models_thread() {
+    // Decision 0082 of the CAM work. An M10 thread 15 long on the front Ø 10 of a stepped shaft on the ST-10; T9 a 60° thread
+    // insert. Thread from the Turning panel's menu: the model's thread picked, 8 passes to the minor diameter 8.160; Create,
+    // kept with the model's thread by its feature.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 20, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 10, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
+    h.app.run("solid.thread", json!({"face": [5, 0, 45], "designation": "M10", "length": 15})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    let zeros = json!({"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
+                       "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0});
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 9, "name": "Thread 60°", "kind": "turning", "geometry": zeros, "flutes": 1,
+        "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 9, "diameter_offset": 9, "coolant": "flood",
+        "cutting_data": [{"material": "any", "surface_speed": 120.0, "chip_load": 0.1, "plunge_factor": 1.0, "ramp_factor": 1.0}],
+        "overrides": {"rpm": null, "feed": null},
+        "turning": {"kind": "thread", "side": "outside", "hand": "right",
+                    "thread": {"angle": 60.0, "nose_radius": 0.1, "min_pitch": 0.5, "max_pitch": 3.0},
+                    "holder": {"cutting_edge_angle": 90.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}}}}),
+        )
+        .unwrap();
+    h.frames(2);
+    panel_menu(&mut h, "TURNING", "cam.op.turn_thread");
+    assert_eq!(open(&h), "turn_thread");
+    h.frames(3);
+    let form = turn_thread_form(&mut h);
+    assert!(form.missing().is_none() && form.thread == 0, "the model's thread");
+    assert!(h.widget("8").is_some(), "eight passes");
+    assert!(h.widget("8.160 mm").is_some(), "the minor diameter");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    assert_eq!(ops[0]["operation"]["kind"], json!("turn_thread"), "{ops}");
+    assert!(ops[0]["operation"]["turn_thread"]["feature"].is_u64(), "{ops}");
+}
+
+#[test]
+fn drill_on_a_lathe_comes_from_the_turning_panels_menu_and_drills_the_models_hole() {
+    // Decision 0083 of the CAM work. The stepped shaft with a Ø 10 hole 20 deep on its axis, on the ST-10; T3 a Ø 10 drill.
+    // Drill from the Turning panel's menu: to the model's hole, its tip at Z -20; Create, kept without a Z of its own.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 10, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}))
+        .unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 3, "name": "10 mm drill", "kind": "drill",
+        "geometry": {"diameter": 10.0, "corner_radius": 0.0, "flute_length": 40.0, "shoulder_length": 0.0, "overall_length": 90.0,
+                     "shank_diameter": 10.0, "tip_angle": 118f64.to_radians(), "tip_diameter": 0.0, "thread_pitch": 0.0},
+        "flutes": 2, "holder": {"stick_out": 50.0, "segments": []}, "length_offset": 3, "diameter_offset": 3, "coolant": "flood",
+        "cutting_data": [{"material": "any", "surface_speed": 80.0, "chip_load": 0.1, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null}}}),
+        )
+        .unwrap();
+    h.frames(2);
+    panel_menu(&mut h, "TURNING", "cam.op.turn_drill");
+    assert_eq!(open(&h), "turn_drill");
+    h.frames(3);
+    let form = turn_drill_form(&mut h);
+    assert!(form.missing().is_none() && form.to_hole, "to the model's hole");
+    assert!((form.tip_z + 20.0).abs() < 1e-6, "its tip at the hole's bottom: {}", form.tip_z);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    assert_eq!(ops[0]["operation"]["kind"], json!("turn_drill"), "{ops}");
+    assert!(ops[0]["operation"]["turn_drill"]["tip_z"].is_null(), "{ops}");
 }
 
 #[test]

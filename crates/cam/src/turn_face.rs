@@ -28,7 +28,7 @@ pub const DEFAULT_TURN_CLEARANCE: f64 = 2.0;
 pub const DEFAULT_TOP_SPEED: f64 = 3000.0;
 /// The surface speed and feed a revolution for a tool with no cutting data: start values for steel with a coated carbide
 /// insert (`research/turning.md` §9).
-const START_SURFACE_SPEED: f64 = 200.0;
+pub(crate) const START_SURFACE_SPEED: f64 = 200.0;
 const START_FEED_PER_REV: f64 = 0.2;
 /// The most passes one facing may take.
 pub const MAX_TURN_FACE_PASSES: usize = 1_000;

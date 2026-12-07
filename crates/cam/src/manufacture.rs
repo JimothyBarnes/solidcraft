@@ -165,6 +165,10 @@ pub enum OperationKind {
     TurnGroove { turn_groove: crate::turn_groove::TurnGrooveOp },
     /// On a lathe: the part parted off the bar at its back with a blade (decision 0081).
     TurnPartOff { turn_part_off: crate::turn_groove::TurnPartOffOp },
+    /// On a lathe: an outside thread cut with a thread insert in passes synchronised to the spindle (decision 0082).
+    TurnThread { turn_thread: crate::turn_thread::TurnThreadOp },
+    /// On a lathe: a drill on the spindle's axis (decision 0083).
+    TurnDrill { turn_drill: crate::turn_drill::TurnDrillOp },
 }
 
 impl OperationKind {
@@ -177,6 +181,8 @@ impl OperationKind {
                 | OperationKind::TurnFinish { .. }
                 | OperationKind::TurnGroove { .. }
                 | OperationKind::TurnPartOff { .. }
+                | OperationKind::TurnThread { .. }
+                | OperationKind::TurnDrill { .. }
         )
     }
 }
@@ -435,6 +441,8 @@ impl ManufactureData {
                 OperationKind::TurnFinish { turn_finish } => turn_finish.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::TurnGroove { turn_groove } => turn_groove.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::TurnPartOff { turn_part_off } => turn_part_off.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnThread { turn_thread } => turn_thread.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnDrill { turn_drill } => turn_drill.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
             }
         }
         Ok(())

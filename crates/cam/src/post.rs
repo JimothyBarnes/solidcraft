@@ -827,6 +827,11 @@ fn clean_comment(text: &str, comments: &Comments) -> String {
 
 /// `value` with `decimals` places, always with a decimal point (on Fanuc-style controls `X1`
 /// may mean 0.001), `-0` written as `0`.
+/// How many places a thread's lead is written to: 4 in mm, 6 in inches (1/13 in is 0.076923), more than a feed's.
+fn lead_places(units: LengthUnit) -> u8 {
+    if units == LengthUnit::Inch { 6 } else { 4 }
+}
+
 fn format_decimal(value: f64, decimals: u8, strip: bool) -> String {
     let mut s = format!("{:.*}", usize::from(decimals), value);
     if s.starts_with('-') && s.chars().all(|c| matches!(c, '-' | '0' | '.')) {
@@ -1154,7 +1159,7 @@ impl<'a> Writer<'a> {
         if self.lathe {
             let off = |p: Vec3| p.y.abs() > 1e-9;
             let ys = match *m {
-                Move::Rapid { to } | Move::Linear { to, .. } => off(to),
+                Move::Rapid { to } | Move::Linear { to, .. } | Move::Thread { to, .. } => off(to),
                 Move::Arc { to, center, plane, .. } => off(to) || off(center) || plane != Plane::Zx,
                 // A hole first after a tool change is refused below as every post refuses it.
                 Move::Drill { .. } if !first_after_change => return Err(bad("drilling on a lathe's axis is not written yet".into())),
@@ -1231,10 +1236,11 @@ impl<'a> Writer<'a> {
                 self.at = to;
                 self.position_known = true;
             }
-            _ if first_after_change && matches!(m, Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. }) => {
+            _ if first_after_change && matches!(m, Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. } | Move::Thread { .. }) => {
                 return Err(bad("the first move of a program or after a tool change must be a rapid".into()));
             }
             Move::Linear { to, feed } => self.linear(index, to, feed),
+            Move::Thread { to, lead } => self.thread(index, to, lead)?,
             Move::Arc { to, center, plane, direction, feed } => self.arc(index, to, center, plane, direction, feed)?,
             Move::Drill { to, r, retract, cycle, feed } => self.drill(index, to, r, retract, cycle, feed)?,
             Move::Dwell { seconds } => {
@@ -1474,6 +1480,35 @@ impl<'a> Writer<'a> {
         self.at = to;
     }
 
+    /// A threading pass on a lathe (decision 0082 of the CAM work): G32 to `to` with F the lead, under feeds a revolution and
+    /// a constant spindle speed; the lead to more places than a feed, as a thread's lead must be exact.
+    fn thread(&mut self, index: usize, to: Vec3, lead: f64) -> Result<()> {
+        let bad = |reason: &str| Err(Error::BadMove { index, reason: reason.to_string() });
+        if !self.lathe {
+            return bad("a threading pass (G32) is a lathe's: a mill's post does not write it");
+        }
+        if self.per_rev != Some(true) {
+            return bad("a threading pass needs feeds a revolution (G99) in force: its F is the lead");
+        }
+        let axes = self.axis_words(to, false);
+        if axes.is_empty() {
+            self.notes.push(format!("move {index}: a threading pass too short to write was left out"));
+            self.at = to;
+            return Ok(());
+        }
+        let text = format_decimal(self.ctx.units.from_mm(lead), lead_places(self.ctx.units), self.post.numbers.strip_trailing_zeros);
+        let mut words: Vec<String> = self.motion_word("G32").into_iter().collect();
+        words.extend(axes);
+        if self.post.modal.repeat_feed || self.feed.as_deref() != Some(text.as_str()) {
+            words.push(format!("F{text}"));
+            self.feed = Some(text);
+        }
+        self.emit(words.join(" "));
+        self.written.push(Move::Thread { to, lead });
+        self.at = to;
+        Ok(())
+    }
+
     fn arc(&mut self, index: usize, to: Vec3, center: Vec3, plane: Plane, direction: ArcDirection, feed: f64) -> Result<()> {
         let geom = ArcGeom::new(self.at, to, center, plane, direction).map_err(|reason| Error::BadMove { index, reason })?;
         let (_, _, w0) = plane.split(self.at);
@@ -1650,6 +1685,10 @@ fn compare(written: &Toolpath, read: &Toolpath, tol: f64, w: &Writer<'_>) -> Res
                     && lengths.is_some_and(|(x, y)| (x.length() - y.length()).abs() <= 8.0 * tol)
             }
             (Move::Dwell { seconds: s }, Move::Dwell { seconds: t }) => (s - t).abs() <= dwell_tol,
+            (Move::Thread { to: p, lead: f }, Move::Thread { to: q, lead: g }) => {
+                let lead_tol = 0.5 * w.ctx.units.to_mm(10f64.powi(-i32::from(lead_places(w.ctx.units)))) + 1e-9;
+                near(p, q, tol) && (f - g).abs() <= lead_tol
+            }
             (Move::Drill { to: p, r: r1, retract: t1, cycle: c1, feed: f }, Move::Drill { to: q, r: r2, retract: t2, cycle: c2, feed: g }) => {
                 let same_cycle = match (c1, c2) {
                     (DrillCycle::Drill { dwell: a }, DrillCycle::Drill { dwell: b }) => (a - b).abs() <= dwell_tol,

@@ -1,0 +1,80 @@
+{
+    "en": {
+        "cmd.cam_op_turn_drill": "Drill (Turning)",
+        "help.cam.op.turn_drill": "Drills on the spindle's axis on a lathe with one of the design's drills, the work turning at a constant speed. Choose a turning setup and a drill; it drills the model's hole on the axis, or to a Z you type.",
+        "manufacture.help_turn_drill_dwell": "How long the drill stays at the bottom of the hole, to clean it. None unless typed.",
+        "manufacture.help_turn_drill_speed": "How fast the work turns past the drill's edge at its diameter. The spindle runs at the one speed this gives, under the top speed.",
+        "manufacture.help_turn_drill_to_hole": "Drill to the depth of the model's hole on the spindle's axis: its bottom, or past the part's back for a hole through.",
+        "manufacture.no_axis_drill": "No drill: make one with New Tool (a drill, a spot drill or a reamer).",
+        "manufacture.turn_drill_dwell": "Dwell at the bottom",
+        "manufacture.turn_drill_full_at": "Full Ø at Z",
+        "manufacture.turn_drill_note": "The drill is held on the spindle's axis (X 0) in the turret; the spindle runs at a constant speed (G97). Check the drill's offset puts it on the center line: off it, it drills oversize.",
+        "manufacture.turn_drill_tip_z": "Tip at Z",
+        "manufacture.turn_drill_to_hole": "To the model's hole"
+    },
+    "ar": {
+        "cmd.cam_op_turn_drill": "ثقب (خراطة)",
+        "help.cam.op.turn_drill": "يثقب على محور العمود في المخرطة بأحد مثاقب التصميم، والقطعة تدور بسرعة ثابتة. اختر إعداد خراطة ومثقبًا؛ يثقب ثقب النموذج على المحور، أو حتى Z تكتبه.",
+        "manufacture.help_turn_drill_dwell": "مدة بقاء المثقب في قاع الثقب لتنظيفه. لا شيء ما لم يُكتب.",
+        "manufacture.help_turn_drill_speed": "سرعة مرور القطعة عند حدّ المثقب على قطره. يدور العمود بالسرعة الواحدة الناتجة، تحت السرعة القصوى.",
+        "manufacture.help_turn_drill_to_hole": "الثقب حتى عمق ثقب النموذج على محور العمود: قاعه، أو بعد مؤخرة القطعة لثقب نافذ.",
+        "manufacture.no_axis_drill": "لا يوجد مثقب: أنشئ واحدًا بأداة جديدة (مثقب أو مثقب تمركز أو موسّع).",
+        "manufacture.turn_drill_dwell": "التوقف في القاع",
+        "manufacture.turn_drill_full_at": "Ø الكامل عند Z",
+        "manufacture.turn_drill_note": "يُثبَّت المثقب على محور العمود (X 0) في البرج؛ ويدور العمود بسرعة ثابتة (G97). تحقق من أن إزاحة المثقب تضعه على خط المركز: إن انحرف ثقب أكبر من المقاس.",
+        "manufacture.turn_drill_tip_z": "الرأس عند Z",
+        "manufacture.turn_drill_to_hole": "حتى ثقب النموذج"
+    },
+    "he": {
+        "cmd.cam_op_turn_drill": "קידוח (חריטה)",
+        "help.cam.op.turn_drill": "קודח על ציר הסיבוב במחרטה באחד ממקדחי התכנון, כשהחלק מסתובב במהירות קבועה. בחר הגדרת חריטה ומקדח; הוא קודח את חור המודל על הציר, או עד Z שתקליד.",
+        "manufacture.help_turn_drill_dwell": "כמה זמן המקדח נשאר בתחתית החור כדי לנקות אותה. אין אלא אם הוקלד.",
+        "manufacture.help_turn_drill_speed": "כמה מהר החלק עובר מול קצה המקדח בקוטרו. הציר מסתובב במהירות האחת שמתקבלת, מתחת למהירות המרבית.",
+        "manufacture.help_turn_drill_to_hole": "לקדוח לעומק חור המודל על ציר הסיבוב: תחתיתו, או מעבר לגב החלק לחור עובר.",
+        "manufacture.no_axis_drill": "אין מקדח: צור אחד עם כלי חדש (מקדח, מקדח מרכוז או מרחיב).",
+        "manufacture.turn_drill_dwell": "השהיה בתחתית",
+        "manufacture.turn_drill_full_at": "Ø מלא ב-Z",
+        "manufacture.turn_drill_note": "המקדח מוחזק על ציר הסיבוב (X 0) בצריח; הציר מסתובב במהירות קבועה (G97). ודא שהיסט המקדח מציב אותו על קו המרכז: מחוץ לו הוא קודח גדול מדי.",
+        "manufacture.turn_drill_tip_z": "קצה ב-Z",
+        "manufacture.turn_drill_to_hole": "עד חור המודל"
+    },
+    "ja": {
+        "cmd.cam_op_turn_drill": "穴あけ (旋削)",
+        "help.cam.op.turn_drill": "旋盤の主軸の軸上で、設計のドリルの一つを使い、一定回転で回るワークに穴をあけます。旋削セットアップとドリルを選びます。モデルの軸上の穴、または入力した Z まであけます。",
+        "manufacture.help_turn_drill_dwell": "穴の底でドリルが留まる時間 (底を整えるため)。入力しなければなし。",
+        "manufacture.help_turn_drill_speed": "ドリルの径でワークが刃を通過する速さ。主軸はこれで決まる一定回転数 (最高回転数以下) で回ります。",
+        "manufacture.help_turn_drill_to_hole": "主軸の軸上にあるモデルの穴の深さまであけます: その底まで、貫通穴なら部品の後端の先まで。",
+        "manufacture.no_axis_drill": "ドリルがありません: 新しい工具で作成してください (ドリル、センタードリル、リーマ)。",
+        "manufacture.turn_drill_dwell": "底でのドウェル",
+        "manufacture.turn_drill_full_at": "全径の Z",
+        "manufacture.turn_drill_note": "ドリルはタレットで主軸の軸上 (X 0) に保持され、主軸は一定回転 (G97) で回ります。ドリルのオフセットが中心線上にあるか確認してください。ずれると穴が大きくなります。",
+        "manufacture.turn_drill_tip_z": "先端の Z",
+        "manufacture.turn_drill_to_hole": "モデルの穴まで"
+    },
+    "vi": {
+        "cmd.cam_op_turn_drill": "Khoan (Tiện)",
+        "help.cam.op.turn_drill": "Khoan trên trục chính của máy tiện bằng một mũi khoan của thiết kế, phôi quay ở tốc độ không đổi. Chọn một thiết lập tiện và một mũi khoan; khoan lỗ của mô hình trên trục, hoặc tới Z bạn nhập.",
+        "manufacture.help_turn_drill_dwell": "Thời gian mũi khoan dừng ở đáy lỗ để làm sạch đáy. Không có nếu không nhập.",
+        "manufacture.help_turn_drill_speed": "Tốc độ phôi chạy qua lưỡi khoan tại đường kính của nó. Trục chính quay ở một tốc độ tính ra từ đó, dưới tốc độ tối đa.",
+        "manufacture.help_turn_drill_to_hole": "Khoan tới độ sâu của lỗ mô hình trên trục chính: tới đáy, hoặc quá mặt sau của chi tiết với lỗ thông.",
+        "manufacture.no_axis_drill": "Không có mũi khoan: tạo một mũi bằng Dao mới (mũi khoan, mũi khoan tâm hoặc mũi doa).",
+        "manufacture.turn_drill_dwell": "Dừng ở đáy",
+        "manufacture.turn_drill_full_at": "Đủ Ø tại Z",
+        "manufacture.turn_drill_note": "Mũi khoan được giữ trên trục chính (X 0) trong đài dao; trục chính quay ở tốc độ không đổi (G97). Kiểm tra bù dao đặt mũi khoan đúng đường tâm: lệch tâm sẽ khoan rộng hơn.",
+        "manufacture.turn_drill_tip_z": "Mũi tại Z",
+        "manufacture.turn_drill_to_hole": "Tới lỗ của mô hình"
+    },
+    "zh": {
+        "cmd.cam_op_turn_drill": "钻孔 (车削)",
+        "help.cam.op.turn_drill": "在车床主轴轴线上用设计中的一把钻头钻孔，工件以恒定转速旋转。选择车削设置和钻头；钻模型轴线上的孔，或钻到输入的 Z。",
+        "manufacture.help_turn_drill_dwell": "钻头在孔底停留的时间，用于修光孔底。未输入时没有。",
+        "manufacture.help_turn_drill_speed": "工件在钻头直径处经过刃口的速度。主轴以由此得出的恒定转速旋转，不超过最高转速。",
+        "manufacture.help_turn_drill_to_hole": "钻到模型在主轴轴线上的孔深: 孔底，通孔则钻过零件后端。",
+        "manufacture.no_axis_drill": "没有钻头: 请用新建刀具创建一把 (钻头、中心钻或铰刀)。",
+        "manufacture.turn_drill_dwell": "孔底停留",
+        "manufacture.turn_drill_full_at": "全径 Z",
+        "manufacture.turn_drill_note": "钻头在刀塔中位于主轴轴线 (X 0)；主轴以恒定转速 (G97) 旋转。请检查钻头的偏置使其位于中心线上: 偏离会钻大。",
+        "manufacture.turn_drill_tip_z": "钻尖 Z",
+        "manufacture.turn_drill_to_hole": "到模型的孔"
+    }
+}
