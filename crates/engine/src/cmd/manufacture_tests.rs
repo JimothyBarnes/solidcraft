@@ -528,7 +528,7 @@ fn a_form_previews_an_operation_before_it_is_made() {
         (
             "cam.post",
             json!({"setup": "setup-1", "post": "rs274"}),
-            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning face operation",
+            "not a command that adds a drill, face, contour, bore, pocket, slot, engrave, thread, chamfer or turning operation",
         ),
     ] {
         let said = why(&s, command, params.clone());
@@ -6671,4 +6671,39 @@ fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
     run(&mut s, "cam.setup.create", json!({}));
     let said = refused(&mut s, "cam.post", json!({"setup": "setup-2", "post": "haas_lathe"}));
     assert!(said.contains("choose a mill's post") || said.contains("no operations"), "{said}");
+}
+
+/// Decision 0079: Rough and Finish on a lathe, from the model's own profile. A shaft Ø 25 for 20 mm at the front and Ø 40 for
+/// 30 behind, on the ST-10 in a Ø 42 bar; T5 a CNMG in a 95° holder. Rough cuts the small step in passes to X 12.7 that stop
+/// 0.1 before the shoulder; Finish runs along X 12.5, up the shoulder at Z -20 and along X 20; both post with a lathe's post
+/// and read back, the finish's corners as arcs in G18.
+#[test]
+fn rough_and_finish_on_a_lathe_follow_the_models_profile_and_post() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_rough").iter().map(|t| t.number).collect::<Vec<_>>(), vec![5]);
+    run(&mut s, "cam.op.turn_rough", json!({"setup": "setup-1", "tool": 5}));
+    run(&mut s, "cam.op.turn_finish", json!({"setup": "setup-1", "tool": 5}));
+    let rough = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let passes: Vec<(f64, f64)> =
+        rough["numbers"]["passes"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect();
+    let want = [19.0, 17.0, 15.0, 13.0, 12.7];
+    assert_eq!(passes.len(), want.len(), "{passes:?}");
+    for ((x, z), w) in passes.iter().zip(want) {
+        assert!((x - w).abs() < 1e-6 && (z + 19.9).abs() < 1e-3, "{passes:?}");
+    }
+    let finish = run(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
+    let moves = finish["toolpath"]["moves"].as_array().unwrap();
+    let on = |x: f64| moves.iter().any(|m| m["kind"] == "linear" && (m["to"][0].as_f64().unwrap() - x).abs() < 1e-9);
+    assert!(on(12.5) && on(20.0), "{finish}");
+    assert!(moves.iter().filter(|m| m["kind"] == "arc").count() >= 2, "the corners round");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        let text = posted["text"].as_str().unwrap();
+        assert!(text.lines().any(|l| l.starts_with("G2 ") || l.starts_with("G3 ")), "{post}: arcs\n{text}");
+        assert!(text.lines().any(|l| l.contains("X25.")) && text.lines().any(|l| l.contains("X40.")), "{post}: the diameters\n{text}");
+    }
 }

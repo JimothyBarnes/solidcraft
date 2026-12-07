@@ -157,12 +157,16 @@ pub enum OperationKind {
     Thread { thread: ThreadOp },
     /// On a lathe: the bar's end faced down to the part's front face, in passes across it to past the axis (decision 0078).
     TurnFace { turn_face: crate::turn_face::TurnFaceOp },
+    /// On a lathe: the outside roughed down to the part's profile in passes along Z (decision 0079).
+    TurnRough { turn_rough: crate::turn_rough::TurnRoughOp },
+    /// On a lathe: one pass along the part's profile, the nose compensated (decision 0079).
+    TurnFinish { turn_finish: crate::turn_finish::TurnFinishOp },
 }
 
 impl OperationKind {
     /// Whether it is cut on a lathe, in a turning setup (decision 0078 of the CAM work), rather than on a mill.
     pub fn turns(&self) -> bool {
-        matches!(self, OperationKind::TurnFace { .. })
+        matches!(self, OperationKind::TurnFace { .. } | OperationKind::TurnRough { .. } | OperationKind::TurnFinish { .. })
     }
 }
 
@@ -416,6 +420,8 @@ impl ManufactureData {
                 OperationKind::Engrave { engrave } => engrave.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Thread { thread } => thread.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::TurnFace { turn_face } => turn_face.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnRough { turn_rough } => turn_rough.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnFinish { turn_finish } => turn_finish.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
             }
         }
         Ok(())

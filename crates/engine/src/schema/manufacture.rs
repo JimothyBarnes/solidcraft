@@ -492,6 +492,12 @@ pub struct CamOpEditParams {
     /// Face on a lathe's parameters, whole, as `cam.op.turn_face` takes them.
     #[serde(default)]
     pub turn_face: Option<Value>,
+    /// Rough on a lathe's parameters, whole, as `cam.op.turn_rough` takes them.
+    #[serde(default)]
+    pub turn_rough: Option<Value>,
+    /// Finish on a lathe's parameters, whole, as `cam.op.turn_finish` takes them.
+    #[serde(default)]
+    pub turn_finish: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -573,6 +579,39 @@ pub struct CamOpTurnFaceParams {
     /// feed_per_rev?: mm (default the tool's)}`; every field has a default.
     #[serde(default)]
     pub turn_face: Option<Value>,
+}
+
+/// Add Rough (outside) on a lathe to a turning setup (decision 0079 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnRoughParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's turning insert that cuts outside.
+    pub tool: u32,
+    /// `{depth?: mm a side (default 2), leave_x?: mm on the diameters, a radius (0.2), leave_z?: mm on the faces (0.1),
+    /// pull_off?: mm at 45° (0.5), clearance?: mm above the bar and before its face (2), stop_z?: Z (the part's back),
+    /// profile_pass?: bool (true), top_speed?, surface_speed?, feed_per_rev?}`; every field has a default.
+    #[serde(default)]
+    pub turn_rough: Option<Value>,
+}
+
+/// Add Finish (outside) on a lathe to a turning setup (decision 0079 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnFinishParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's turning insert that cuts outside.
+    pub tool: u32,
+    /// `{clearance?: mm (2), pull_off?: mm at 45° (0.5), stop_z?: Z (the part's back), top_speed?, surface_speed?,
+    /// feed_per_rev?}`; every field has a default.
+    #[serde(default)]
+    pub turn_finish: Option<Value>,
 }
 
 /// Add a contour operation to a setup (decision 0013 of the CAM work).
