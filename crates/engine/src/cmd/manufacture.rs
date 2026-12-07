@@ -3076,7 +3076,8 @@ pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]
             continue;
         };
         let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
-        let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, tolerance).map_err(|e| e.to_string())?;
+        let inside = turning.side == solidcraft_cam::TurningSide::Inside;
+        let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, inside, tolerance).map_err(|e| e.to_string())?;
         findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
         // A threading pass leaves the bar's radius (the crests stay): checked against the root of the model's thread where it
         // has one, else of the thread it cuts across that, and the part elsewhere (decision 0082).

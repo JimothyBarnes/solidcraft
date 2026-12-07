@@ -17,13 +17,15 @@ pub const MAX_TURN_CELLS: usize = 200_000;
 /// The most steps one move is walked in.
 const MAX_STEPS: usize = 200_000;
 
-/// The bar: its radius at the middle of each cell along Z, mm; nothing beyond its ends.
+/// The bar: its radius at the middle of each cell along Z, and the radius of the hole drilled or bored in it there (0: solid
+/// to the axis; decision 0083), mm; nothing beyond its ends. Where the radius is no more than the hole's, nothing is left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnedStock {
     /// Where the first cell begins, along Z, and how long each is, mm.
     pub z0: f64,
     pub cell: f64,
     pub radius: Vec<f64>,
+    pub inner: Vec<f64>,
 }
 
 impl TurnedStock {
@@ -35,7 +37,7 @@ impl TurnedStock {
         }
         let cell = TURN_CELL.max(length / MAX_TURN_CELLS as f64);
         let count = (length / cell).ceil().max(1.0) as usize;
-        Ok(TurnedStock { z0: z_min, cell, radius: vec![radius; count] })
+        Ok(TurnedStock { z0: z_min, cell, radius: vec![radius; count], inner: vec![0.0; count] })
     }
 
     /// The middle of cell `k`, along Z.
@@ -58,12 +60,14 @@ impl TurnedStock {
 /// How many steps an outline is read in to a cell: a cell is read at its middle's own place against the tip, to an eighth.
 const READS_A_CELL: f64 = 8.0;
 
-/// An outline read as its lowest X along Z from the tip, in steps an eighth of a cell: `lows[k]` is at `(first + k) step`.
+/// An outline read as its lowest and highest X along Z from the tip, in steps an eighth of a cell: `lows[k]` and `highs[k]`
+/// are at `(first + k) step`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Envelope {
     step: f64,
     first: i64,
     lows: Vec<f64>,
+    highs: Vec<f64>,
 }
 
 impl Envelope {
@@ -72,31 +76,50 @@ impl Envelope {
         let step = cell / READS_A_CELL;
         let (lo, hi) = outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
         if !(lo.is_finite() && hi.is_finite() && step > 0.0) {
-            return Envelope { step: 1.0, first: 0, lows: Vec::new() };
+            return Envelope { step: 1.0, first: 0, lows: Vec::new(), highs: Vec::new() };
         }
         let (first, last) = ((lo / step).floor() as i64, (hi / step).ceil() as i64);
-        let lows = (first..=last)
-            .map(|k| {
-                let z = k as f64 * step;
-                let n = outline.len();
-                (0..n)
-                    .filter_map(|i| {
-                        let (a, b) = (outline[i], outline[(i + 1) % n]);
-                        if (a.z - z) * (b.z - z) > 0.0 || a.z == b.z {
-                            return None;
-                        }
-                        Some(a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z))
-                    })
-                    .fold(f64::INFINITY, f64::min)
+        let crossings = |k: i64| {
+            let z = k as f64 * step;
+            let n = outline.len();
+            (0..n).filter_map(move |i| {
+                let (a, b) = (outline[i], outline[(i + 1) % n]);
+                if (a.z - z) * (b.z - z) > 0.0 || a.z == b.z {
+                    return None;
+                }
+                Some(a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z))
             })
-            .collect();
-        Envelope { step, first, lows }
+        };
+        let lows = (first..=last).map(|k| crossings(k).fold(f64::INFINITY, f64::min)).collect();
+        let highs = (first..=last).map(|k| crossings(k).fold(f64::NEG_INFINITY, f64::max)).collect();
+        Envelope { step, first, lows, highs }
+    }
+
+    /// A drill on the axis (decision 0083): its point, `diameter` across at `tip_angle` degrees, its body to `flutes` from the
+    /// tip, as its insert; its shank `shank` across from there to `length`, as its holder. The tip at the origin, pointing
+    /// toward the chuck (the body toward +Z).
+    pub fn drill(diameter: f64, tip_angle: f64, flutes: f64, shank: f64, length: f64, cell: f64) -> (Envelope, Envelope) {
+        let r = 0.5 * diameter.max(0.0);
+        let half = (0.5 * if tip_angle > 0.0 && tip_angle < 180.0 { tip_angle } else { 180.0 }).to_radians();
+        let point = if half < 0.5 * std::f64::consts::PI - 1e-9 { r / half.tan() } else { 0.0 };
+        let flutes = flutes.max(point + 1e-3);
+        let body = [Zx { z: 0.0, x: 0.0 }, Zx { z: point, x: r }, Zx { z: flutes, x: r }, Zx { z: flutes, x: -r }, Zx { z: point, x: -r }];
+        let s = 0.5 * shank.max(0.0);
+        let held =
+            [Zx { z: flutes, x: s }, Zx { z: length.max(flutes + 1e-3), x: s }, Zx { z: length.max(flutes + 1e-3), x: -s }, Zx { z: flutes, x: -s }];
+        (Envelope::of(&body, cell), Envelope::of(&held, cell))
     }
 
     /// The outline's lowest X at `z` from the tip; infinite where it does not reach.
     fn low(&self, z: f64) -> f64 {
         let k = (z / self.step).round() as i64 - self.first;
         usize::try_from(k).ok().and_then(|k| self.lows.get(k).copied()).unwrap_or(f64::INFINITY)
+    }
+
+    /// The outline's highest X at `z` from the tip; minus infinity where it does not reach.
+    fn high(&self, z: f64) -> f64 {
+        let k = (z / self.step).round() as i64 - self.first;
+        usize::try_from(k).ok().and_then(|k| self.highs.get(k).copied()).unwrap_or(f64::NEG_INFINITY)
     }
 
     /// The bar's cells the outline covers with its tip at `tip_z`: from the first to the last, maybe past the bar's ends.
@@ -135,7 +158,14 @@ pub fn envelopes(tool: &TurningTool, stock: &TurnedStock) -> (Envelope, Envelope
 /// Runs `path` over `stock` with the insert `insert` and the holder `holder` (their [`Envelope`]s): feed moves cut, rapids
 /// only look. Things deeper than `tolerance` are found, one a move and kind. A threading pass leaves the bar's radius as it is
 /// (a helix is not a radius: the crests stay) and has its holder checked; [`thread_below`] checks how deep it goes.
-pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, holder: &Envelope, tolerance: f64) -> Result<Vec<TurnFinding>> {
+pub fn simulate(
+    stock: &mut TurnedStock,
+    path: &Toolpath,
+    insert: &Envelope,
+    holder: &Envelope,
+    inside: bool,
+    tolerance: f64,
+) -> Result<Vec<TurnFinding>> {
     let mut found = Vec::new();
     for (index, (from, m)) in path.walk().enumerate() {
         let points: Vec<Zx> = match *m {
@@ -159,7 +189,7 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
         for tip in points {
             if rapid {
                 if !seen[0]
-                    && let Some((at, depth)) = into(stock, insert, tip, tolerance)
+                    && let Some((at, depth)) = into(stock, insert, tip, inside, tolerance)
                 {
                     found.push(TurnFinding { kind: TurnFindingKind::RapidIntoBar, move_index: index, at, depth });
                     seen[0] = true;
@@ -167,13 +197,13 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
                 continue;
             }
             if !seen[1]
-                && let Some((at, depth)) = into(stock, holder, tip, tolerance)
+                && let Some((at, depth)) = into(stock, holder, tip, inside, tolerance)
             {
                 found.push(TurnFinding { kind: TurnFindingKind::HolderInBar, move_index: index, at, depth });
                 seen[1] = true;
             }
             if !threading {
-                cut(stock, insert, tip);
+                cut(stock, insert, tip, inside);
             }
         }
     }
@@ -215,11 +245,22 @@ fn steps(a: Zx, b: Zx, cell: f64) -> Result<usize> {
     Ok(n as usize)
 }
 
-/// The bar no higher than `outline` placed with its tip at `tip`, and never below the axis: each cell read at its middle.
-fn cut(stock: &mut TurnedStock, outline: &Envelope, tip: Zx) {
+/// The bar cut by `outline` placed with its tip at `tip`, each cell read at its middle: from outside, no higher than the
+/// outline's lowest point, and never below the axis; from inside (a drill, a boring bar), its hole opened to the outline's
+/// highest point.
+fn cut(stock: &mut TurnedStock, outline: &Envelope, tip: Zx, inside: bool) {
     for j in outline.cells(stock, tip.z) {
         let Ok(j) = usize::try_from(j) else { continue };
         let Some(z) = (j < stock.radius.len()).then(|| stock.z_of(j)) else { continue };
+        if inside {
+            let high = outline.high(z - tip.z);
+            if let Some(h) = stock.inner.get_mut(j)
+                && high.is_finite()
+            {
+                *h = h.max(tip.x + high);
+            }
+            continue;
+        }
         let low = outline.low(z - tip.z);
         if let Some(r) = stock.radius.get_mut(j)
             && low.is_finite()
@@ -229,36 +270,51 @@ fn cut(stock: &mut TurnedStock, outline: &Envelope, tip: Zx) {
     }
 }
 
-/// How deep `outline` with its tip at `tip` comes into the bar, and where, when deeper than `tolerance`.
-fn into(stock: &TurnedStock, outline: &Envelope, tip: Zx, tolerance: f64) -> Option<(Zx, f64)> {
+/// How deep `outline` with its tip at `tip` comes into the bar, and where, when deeper than `tolerance`. From outside, its
+/// lowest point below the bar's radius; from inside, its highest above the hole's, or its lowest past the hole's other side.
+fn into(stock: &TurnedStock, outline: &Envelope, tip: Zx, inside: bool, tolerance: f64) -> Option<(Zx, f64)> {
     let mut deepest: Option<(Zx, f64)> = None;
     for j in outline.cells(stock, tip.z) {
         let Ok(j) = usize::try_from(j) else { continue };
-        let Some(&r) = stock.radius.get(j) else { continue };
-        // Nothing there (faced off), or the bar is the solid from -r to r about the axis: the tool past the axis is no deeper
-        // than all of it.
-        if r <= tolerance {
+        let (Some(&r), Some(&hole)) = (stock.radius.get(j), stock.inner.get(j)) else { continue };
+        // Nothing there: faced off, parted, or bored out.
+        if r <= hole + tolerance || r <= tolerance {
             continue;
         }
         let z = stock.z_of(j);
-        let low = outline.low(z - tip.z);
-        let depth = r - (tip.x + low).max(-r);
-        if low.is_finite() && depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
-            deepest = Some((Zx { z, x: tip.x + low }, depth));
+        let (low, high) = (outline.low(z - tip.z), outline.high(z - tip.z));
+        if !(low.is_finite() && high.is_finite()) {
+            continue;
+        }
+        let (depth, x) = if inside {
+            // Into the wall above, or past the axis into the wall on the other side (the solid, when there is no hole).
+            let up = (tip.x + high).min(r) - hole;
+            let across = if hole > 0.0 { (-hole - (tip.x + low)).min(r - hole) } else { f64::NEG_INFINITY };
+            if up >= across { (up, tip.x + high) } else { (across, tip.x + low) }
+        } else {
+            // A solid bar is from -r to r about the axis: the tool past the axis is no deeper than all of it; a bar with a
+            // hole is no deeper than its wall.
+            (r - (tip.x + low).max(if hole > 0.0 { hole } else { -r }), tip.x + low)
+        };
+        if depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
+            deepest = Some((Zx { z, x }, depth));
         }
     }
     deepest
 }
 
-/// Where the bar was cut below `profile`'s outside radius by more than `tolerance`: the deepest place and how deep.
+/// Where the bar was cut past `profile` by more than `tolerance`, below its outside radius or past its inside (its hole, or
+/// the axis where it has none): the deepest place and how deep.
 pub fn gouge(stock: &TurnedStock, profile: &TurnedProfile, tolerance: f64) -> Option<(Zx, f64)> {
     let mut deepest: Option<(Zx, f64)> = None;
-    for (k, &r) in stock.radius.iter().enumerate() {
+    for (k, (&r, &hole)) in stock.radius.iter().zip(&stock.inner).enumerate() {
         let z = stock.z_of(k);
         let Some(p) = profile.radius_at(z) else { continue };
-        let depth = p - r;
-        if depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
-            deepest = Some((Zx { z, x: r }, depth));
+        let inside = profile.inside_at(z).unwrap_or(0.0);
+        for (depth, x) in [(p - r, r), (hole - inside, hole)] {
+            if depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
+                deepest = Some((Zx { z, x }, depth));
+            }
         }
     }
     deepest
@@ -269,7 +325,7 @@ pub fn gouge(stock: &TurnedStock, profile: &TurnedProfile, tolerance: f64) -> Op
 /// shoulder's face is as thick as it is along Z, not as the shoulder is tall).
 pub fn left(stock: &TurnedStock, profile: &TurnedProfile, stop: f64) -> Option<(Zx, f64)> {
     let part: Vec<Option<f64>> = (0..stock.radius.len()).map(|k| profile.radius_at(stock.z_of(k))).collect();
-    let mut most: Option<(Zx, f64)> = None;
+    let mut most: Option<(Zx, f64)> = left_inside(stock, profile, stop);
     for (k, &r) in stock.radius.iter().enumerate() {
         let z = stock.z_of(k);
         let Some(p) = part[k].filter(|_| z >= stop) else { continue };
@@ -289,6 +345,40 @@ pub fn left(stock: &TurnedStock, profile: &TurnedProfile, stop: f64) -> Option<(
         }
         if most.is_none_or(|(_, m)| over > m) {
             most = Some((Zx { z, x: r }, over));
+        }
+    }
+    most
+}
+
+/// [`left`] in the part's hole: how far the hole's wall is from the part's inside, the least over the places near it (stock
+/// left on the hole's bottom is as thick as it is along Z).
+fn left_inside(stock: &TurnedStock, profile: &TurnedProfile, stop: f64) -> Option<(Zx, f64)> {
+    if profile.inside.is_empty() {
+        return None;
+    }
+    // The part's inside radius at each cell on the part: its hole's, or the axis where it is solid.
+    let part: Vec<Option<f64>> =
+        (0..stock.inner.len()).map(|k| profile.radius_at(stock.z_of(k)).map(|_| profile.inside_at(stock.z_of(k)).unwrap_or(0.0))).collect();
+    let mut most: Option<(Zx, f64)> = None;
+    for (k, &hole) in stock.inner.iter().enumerate() {
+        let z = stock.z_of(k);
+        let Some(p) = part[k].filter(|p| z >= stop && *p > 0.0) else { continue };
+        let mut under = p - hole;
+        if under > 0.0 {
+            for j in 1..=stock.inner.len() {
+                let dz = j as f64 * stock.cell;
+                if dz >= under {
+                    break;
+                }
+                for i in [k.checked_add(j), k.checked_sub(j)].into_iter().flatten() {
+                    if let Some(q) = part.get(i).copied().flatten() {
+                        under = under.min(dz.hypot((q - hole).max(0.0)));
+                    }
+                }
+            }
+        }
+        if most.is_none_or(|(_, m)| under > m) {
+            most = Some((Zx { z, x: hole }, under));
         }
     }
     most

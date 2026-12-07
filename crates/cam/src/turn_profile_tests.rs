@@ -51,7 +51,7 @@ fn a_roughing_pass_stops_at_the_shoulder_less_what_is_left_and_runs_along_its_la
 }
 
 #[test]
-fn a_rounded_and_chamfered_profile_keeps_its_arcs_and_a_hollow_or_crooked_one_is_refused() {
+fn a_rounded_and_chamfered_profile_keeps_its_arcs_and_a_crooked_one_is_refused() {
     // A Ø 20 pin, its front edge chamfered 1 × 45° and its back corner a quarter round of 2 into a Ø 30 collar.
     let mut segs = vec![
         Seg2::Line { a: v(0.0, -9.0), b: v(0.0, 9.0) },
@@ -71,9 +71,12 @@ fn a_rounded_and_chamfered_profile_keeps_its_arcs_and_a_hollow_or_crooked_one_is
     let p = turned_profile(&[Loop2 { segs }]).unwrap();
     assert_eq!(p.outside.len(), 5, "{:?}", p.outside);
     assert!(matches!(p.outside[2], Seg2::Arc { radius, .. } if radius == 2.0));
-    // Bored through: two rings, neither across the axis.
+    // Bored through: two rings, neither across the axis: since decision 0083 a profile with its inside, a tube Ø 10 inside.
     let tube = [ring(&[(0.0, 5.0), (0.0, 10.0), (-20.0, 10.0), (-20.0, 5.0)]), ring(&[(0.0, -10.0), (0.0, -5.0), (-20.0, -5.0), (-20.0, -10.0)])];
-    assert!(turned_profile(&tube).unwrap_err().to_string().contains("Bore on a lathe"));
+    let p = turned_profile(&tube).unwrap();
+    assert!(p.through && p.inside_at(-10.0) == Some(5.0), "{p:?}");
+    // Nothing above the axis on either side is refused.
+    assert!(turned_profile(&[ring(&[(0.0, -10.0), (0.0, -5.0), (-20.0, -5.0), (-20.0, -10.0)])]).is_err());
     // Nothing, or two parts across the axis.
     assert!(turned_profile(&[]).is_err());
     assert!(turned_profile(&[stepped(), stepped()]).is_err());
@@ -122,4 +125,43 @@ fn a_shaft_in_pieces_that_touch_face_to_face_is_one_profile() {
     }
     let apart = ring(&[(-21.0, -20.0), (-50.0, -20.0), (-50.0, 20.0), (-21.0, 20.0)]);
     assert!(turned_profile(&[front, apart]).is_err());
+}
+
+#[test]
+fn a_hole_on_the_axis_is_the_profiles_inside_blind_or_through() {
+    // Decision 0083: the Ø 25 / Ø 40 shaft with a Ø 10 hole 20 deep from the front: its inside from the front face's inner
+    // corner (Z 0, X 5) along the wall to Z -20, then down its flat bottom to the axis; the outside as before.
+    let blind = ring(&[
+        (0.0, -12.5),
+        (0.0, -5.0),
+        (-20.0, -5.0),
+        (-20.0, 5.0),
+        (0.0, 5.0),
+        (0.0, 12.5),
+        (-20.0, 12.5),
+        (-20.0, 20.0),
+        (-50.0, 20.0),
+        (-50.0, -20.0),
+        (-20.0, -20.0),
+        (-20.0, -12.5),
+    ]);
+    let p = turned_profile(&[blind]).unwrap();
+    let whole = turned_profile(&[stepped()]).unwrap();
+    assert_eq!((p.front, p.back, p.through), (0.0, -50.0, false));
+    assert_eq!(p.outside, whole.outside);
+    let ends: Vec<(Vec2, Vec2)> = p.inside.iter().map(|s| (s.start(), s.end())).collect();
+    assert_eq!(ends, vec![(v(0.0, 5.0), v(-20.0, 5.0)), (v(-20.0, 5.0), v(-20.0, 0.0))]);
+    assert_eq!((p.inside_at(-10.0), p.inside_at(-30.0), p.hole_end()), (Some(5.0), None, Some(-20.0)));
+    // An outside tool's obstacle is still the part as if solid to the axis.
+    assert!(p.region.outer.contains(v(-10.0, 2.0)) && p.region.outer.contains(v(-30.0, 19.0)));
+    // Bored through: one ring each side of the axis; the inside runs from the front to the back face's inner corner.
+    let upper = ring(&[(0.0, 5.0), (0.0, 12.5), (-20.0, 12.5), (-20.0, 20.0), (-50.0, 20.0), (-50.0, 5.0)]);
+    let lower = ring(&[(0.0, -5.0), (-50.0, -5.0), (-50.0, -20.0), (-20.0, -20.0), (-20.0, -12.5), (0.0, -12.5)]);
+    let p = turned_profile(&[upper, lower]).unwrap();
+    assert_eq!((p.front, p.back, p.through), (0.0, -50.0, true));
+    assert_eq!(p.outside, whole.outside);
+    let ends: Vec<(Vec2, Vec2)> = p.inside.iter().map(|s| (s.start(), s.end())).collect();
+    assert_eq!(ends, vec![(v(0.0, 5.0), v(-50.0, 5.0))]);
+    assert_eq!((p.inside_at(-49.0), p.hole_end()), (Some(5.0), Some(-50.0)));
+    assert_eq!((whole.inside_at(-10.0), whole.hole_end()), (None, None), "solid to the axis");
 }
