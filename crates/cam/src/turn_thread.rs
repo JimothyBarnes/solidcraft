@@ -265,7 +265,10 @@ impl TurnThreadOp {
         if (profile.angle - t.angle).abs() > 0.5 {
             warnings.push(Warning {
                 about: About::Tool,
-                text: format!("the insert's angle ({:.1}°) is not the thread's ({:.1}°): its flanks will not be the thread's", profile.angle, t.angle),
+                text: format!(
+                    "the insert's angle ({:.1}°) is not the thread's ({:.1}°): its flanks will not be the thread's",
+                    profile.angle, t.angle
+                ),
             });
         }
         if t.pitch < profile.min_pitch - 1e-9 || t.pitch > profile.max_pitch + 1e-9 {
@@ -302,7 +305,9 @@ impl TurnThreadOp {
         if top_speed > machine_top + 1e-9 {
             warnings.push(Warning {
                 about: About::Tool,
-                text: format!("the top speed ({top_speed:.0} rev/min) is above the machine's ({machine_top:.0} rev/min): the control holds it at its own"),
+                text: format!(
+                    "the top speed ({top_speed:.0} rev/min) is above the machine's ({machine_top:.0} rev/min): the control holds it at its own"
+                ),
             });
         }
         let rpm = (1000.0 * surface_speed / (std::f64::consts::PI * t.major)).min(top_speed).round().max(1.0);

@@ -6881,7 +6881,8 @@ fn a_thread_on_a_lathe_cuts_the_models_thread_in_passes_posted_as_g32() {
     // Typed with a major 0.2 smaller over the model's thread, so 0.1 mm deeper on a side: below the model's root, found.
     run(&mut s, "cam.op.edit", json!({"id": "op-3", "turn_thread": {"major": 9.8, "pitch": 1.5, "z_start": 0.0, "z_end": -15.0}}));
     let deeper = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
-    let below: Vec<f64> = deeper.findings.iter().filter(|(op, f)| op == "Thread 3" && f.kind == solidcraft_cam::TurnFindingKind::Gouge).map(|(_, f)| f.depth).collect();
+    let below: Vec<f64> =
+        deeper.findings.iter().filter(|(op, f)| op == "Thread 3" && f.kind == solidcraft_cam::TurnFindingKind::Gouge).map(|(_, f)| f.depth).collect();
     // The last pass 0.1 below, the one before it 0.04 (4.9 - 0.920 × √(7/8) is 4.039, under 4.080).
     let deepest = below.iter().copied().fold(0.0, f64::max);
     assert!((deepest - 0.1).abs() < 0.03 && below.len() >= 2, "{:?}", deeper.findings);

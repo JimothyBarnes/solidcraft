@@ -37,8 +37,8 @@ pub(crate) use heights::Seen;
 pub(crate) use turn_face::TurnFaceForm;
 pub(crate) use turn_groove::TurnGrooveForm;
 pub(crate) use turn_profile::TurnProfileForm;
-pub(crate) use turn_thread::TurnThreadForm;
 pub(crate) use turn_sim::TurnSimForm;
+pub(crate) use turn_thread::TurnThreadForm;
 pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM

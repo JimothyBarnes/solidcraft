@@ -246,8 +246,8 @@ impl TurnThreadForm {
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
         let mut thread_labels: Vec<&str> = self.threads.iter().map(|t| t.label.as_str()).collect();
         thread_labels.push(tr("manufacture.thread_typed"));
-        let hands: Vec<&str> = HANDS.iter().map(|k| tr(k)).collect();
-        let infeeds: Vec<&str> = INFEEDS.iter().map(|(_, k)| tr(k)).collect();
+        let hands: Vec<&str> = HANDS.iter().map(|k| tr(*k)).collect();
+        let infeeds: Vec<&str> = INFEEDS.iter().map(|(_, k)| tr(*k)).collect();
         let missing = self.missing();
         let ready = missing.is_none() && self.worked.result.is_ok();
         let time = self.worked.get().map(|(_, preview)| minutes_seconds(preview.cut_minutes));
@@ -303,17 +303,27 @@ impl TurnThreadForm {
                         form_tabs::group(ui, "manufacture.group_what_to_cut");
                         helped(ui, "manufacture.help_setup", |ui| match (&self.editing, setup_labels.first()) {
                             (Some(_), Some(label)) => ui_kit::value_row(ui, tr("manufacture.field_setup"), label),
-                            _ => ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_turn_thread_setup", &mut self.setup, &setup_labels),
+                            _ => {
+                                ui_kit::choice_row(ui, tr("manufacture.field_setup"), "manufacture_turn_thread_setup", &mut self.setup, &setup_labels)
+                            }
                         });
                         helped(ui, "manufacture.help_turn_thread_which", |ui| {
-                            ui_kit::choice_row(ui, tr("manufacture.turn_thread_which"), "manufacture_turn_thread_which", &mut self.thread, &thread_labels)
+                            ui_kit::choice_row(
+                                ui,
+                                tr("manufacture.turn_thread_which"),
+                                "manufacture_turn_thread_which",
+                                &mut self.thread,
+                                &thread_labels,
+                            )
                         });
                         if typed {
                             helped(ui, "manufacture.help_thread_diameter", |ui| {
                                 ui_kit::row(ui, tr("manufacture.thread_diameter"), |ui| ui_kit::length_field(ui, &mut self.major, units, decimals))
                             });
                             helped(ui, "manufacture.help_turn_thread_pitch", |ui| {
-                                ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| ui_kit::length_field(ui, &mut self.pitch, units, decimals.max(4)))
+                                ui_kit::row(ui, tr("manufacture.tool_thread_pitch"), |ui| {
+                                    ui_kit::length_field(ui, &mut self.pitch, units, decimals.max(4))
+                                })
                             });
                             helped(ui, "manufacture.help_turn_thread_span", |ui| {
                                 ui_kit::row(ui, tr("manufacture.thread_z_start"), |ui| ui_kit::length_field(ui, &mut self.z_start, units, decimals))
@@ -332,7 +342,9 @@ impl TurnThreadForm {
                             ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 0..=200, ""))
                         });
                         helped(ui, "manufacture.help_thread_spring_passes", |ui| {
-                            ui_kit::row(ui, tr("manufacture.thread_spring_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.spring_passes, 0..=20, ""))
+                            ui_kit::row(ui, tr("manufacture.thread_spring_passes"), |ui| {
+                                ui_kit::whole_number_field(ui, &mut self.spring_passes, 0..=20, "")
+                            })
                         });
                         helped(ui, "manufacture.help_thread_infeed", |ui| {
                             ui_kit::choice_row(ui, tr("manufacture.thread_infeed"), "manufacture_turn_thread_infeed", &mut self.infeed, &infeeds)
@@ -344,7 +356,9 @@ impl TurnThreadForm {
                             ui_kit::row(ui, tr("manufacture.thread_run_in"), |ui| ui_kit::number_field(ui, &mut self.run_in, 0.5..=100.0, 0.5, ""))
                         });
                         helped(ui, "manufacture.help_thread_pull_out", |ui| {
-                            ui_kit::row(ui, tr("manufacture.thread_pull_out"), |ui| ui_kit::number_field(ui, &mut self.pull_out, 0.0..=100.0, 0.5, ""))
+                            ui_kit::row(ui, tr("manufacture.thread_pull_out"), |ui| {
+                                ui_kit::number_field(ui, &mut self.pull_out, 0.0..=100.0, 0.5, "")
+                            })
                         });
                         helped(ui, "manufacture.help_turn_clearance", |ui| {
                             ui_kit::row(ui, tr("manufacture.turn_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals))

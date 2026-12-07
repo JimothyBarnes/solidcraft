@@ -154,7 +154,15 @@ fn a_radial_or_typed_thread_and_one_of_two_starts() {
     let pitch = 25.4 / 13.0;
     assert!(close(0.5 * (12.7 - ThreadToCut::minor_by_rule(12.7, pitch, 60.0)) / 25.4, 0.0472, 5e-5));
     // Typed, two starts: the lead 3 mm, F3; the second start's passes a pitch further back, from 4 leads (12 mm) before.
-    let typed = TurnThreadOp { major: Some(10.0), pitch: Some(1.5), z_start: Some(0.0), z_end: Some(-15.0), starts: Some(2), infeed: Some(Infeed::Radial), ..TurnThreadOp::default() };
+    let typed = TurnThreadOp {
+        major: Some(10.0),
+        pitch: Some(1.5),
+        z_start: Some(0.0),
+        z_end: Some(-15.0),
+        starts: Some(2),
+        infeed: Some(Infeed::Radial),
+        ..TurnThreadOp::default()
+    };
     let t = typed.typed(60.0).unwrap();
     assert_eq!((t.lead(), t.starts), (3.0, 2));
     let done = typed.toolpath(None, &insert60(), &placed(), &t).unwrap();

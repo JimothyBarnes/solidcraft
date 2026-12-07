@@ -609,9 +609,10 @@ pub struct TurnedThread {
 
 /// The outside threads of `setup`'s bodies on its spindle's axis (placed at `p`), in timeline order.
 fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Result<Vec<TurnedThread>, String> {
-    let names: Vec<String> = with_bodies(s, "cam.op.turn_thread", setup, |bodies| Ok(bodies.iter().map(|b| b.name.clone()).collect())).map_err(said)?;
+    let names: Vec<String> =
+        with_bodies(s, "cam.op.turn_thread", setup, |bodies| Ok(bodies.iter().map(|b| b.name.clone()).collect())).map_err(said)?;
     let world = s.world_state().map_err(|e| e.to_string())?;
-    let dot = |a: [f64; 3], b: solidcraft_cam::Vec3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
+    let dot = |a: [f64; 3], b: solidcraft_kernel::api::Vec3| a[0] * b.x + a[1] * b.y + a[2] * b.z;
     let mut out = Vec::new();
     for t in world.threads.iter().filter(|t| !t.internal && names.contains(&t.body)) {
         let axis = [t.axis.x, t.axis.y, t.axis.z];
@@ -639,12 +640,16 @@ fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Res
             if angle < 45.0 || groove.as_ref().is_ok_and(|g| (g.flank_lo - g.flank_hi).abs() > 1e-6) {
                 return Err(format!("{}: a V insert does not cut its form (Acme, trapezoidal, square, buttress come later)", t.designation));
             }
-            // The face the thread is on is the major diameter the lathe turns; the root the thread service's, at the middle
-            // of the class's tolerances where it gives one, else by the rule for its angle.
+            // The face the thread is on is the major diameter the lathe turns. A 60° or 55° thread is cut to its external
+            // root, 17/24 of its sharp V deep at 60° (ISO 965's d3, Haas's chart); the thread service's groove is the basic
+            // profile's, 5/8 deep, which a turned thread goes past. Another V angle is cut to the service's root.
             let major = if t.radius > 0.0 { 2.0 * t.radius } else { t.major_diameter };
-            let minor = groove.map(|g| 2.0 * g.root_r).ok().filter(|m| *m > 0.0 && *m < major).unwrap_or_else(|| {
-                solidcraft_cam::ThreadToCut::minor_by_rule(major, t.pitch, angle)
-            });
+            let by_rule = (angle - 60.0).abs() < 0.5 || (angle - 55.0).abs() < 0.5;
+            let minor = groove
+                .map(|g| 2.0 * g.root_r)
+                .ok()
+                .filter(|m| !by_rule && *m > 0.0 && *m < major)
+                .unwrap_or_else(|| solidcraft_cam::ThreadToCut::minor_by_rule(major, t.pitch, angle));
             Ok(solidcraft_cam::ThreadToCut {
                 major,
                 minor,
@@ -662,17 +667,28 @@ fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Res
 }
 
 /// The thread a Thread on a lathe cuts: the one it types; else its model thread, or the setup's only one when it names none.
-fn thread_to_cut(s: &Session, setup: &Setup, p: &Placement, op: &solidcraft_cam::TurnThreadOp) -> std::result::Result<solidcraft_cam::ThreadToCut, String> {
+fn thread_to_cut(
+    s: &Session,
+    setup: &Setup,
+    p: &Placement,
+    op: &solidcraft_cam::TurnThreadOp,
+) -> std::result::Result<solidcraft_cam::ThreadToCut, String> {
     if let Some(typed) = op.typed(60.0) {
         return Ok(typed);
     }
     let threads = turned_threads(s, setup, p)?;
     let picked = match op.feature {
-        Some(id) => threads.into_iter().find(|t| t.feature == id).ok_or_else(|| format!("the setup's bodies have no outside thread {id} on the spindle's axis"))?,
+        Some(id) => threads
+            .into_iter()
+            .find(|t| t.feature == id)
+            .ok_or_else(|| format!("the setup's bodies have no outside thread {id} on the spindle's axis"))?,
         None => match <[TurnedThread; 1]>::try_from(threads) {
             Ok([one]) => one,
             Err(many) if many.is_empty() => {
-                return Err("the setup's bodies have no outside thread on the spindle's axis: add one (a Thread on the shaft's face), or type the thread".into());
+                return Err(
+                    "the setup's bodies have no outside thread on the spindle's axis: add one (a Thread on the shaft's face), or type the thread"
+                        .into(),
+                );
             }
             Err(_) => return Err("the setup's bodies have more than one outside thread on the spindle's axis: choose one".into()),
         },

@@ -488,7 +488,11 @@ impl Toolpath {
             }
             Move::Thread { to, lead } => {
                 check_point(to)?;
-                if lead > 0.0 && lead <= MAX_LEAD { Ok(()) } else { Err(format!("a thread's lead must be above 0 and at most {MAX_LEAD} mm, not {lead}")) }
+                if lead > 0.0 && lead <= MAX_LEAD {
+                    Ok(())
+                } else {
+                    Err(format!("a thread's lead must be above 0 and at most {MAX_LEAD} mm, not {lead}"))
+                }
             }
         }
     }
