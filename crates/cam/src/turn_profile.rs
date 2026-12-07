@@ -1,0 +1,296 @@
+//! The part's turned profile (decision 0079 of the CAM work): the half of its section through the spindle's axis, as the lathe
+//! sees it, and the boundary the tool's imaginary tip keeps to beside it.
+//!
+//! Points are [`Vec2`]s with `x` along the axis (the lathe's Z, + toward the free end) and `y` from it (the lathe's X, a
+//! radius). The section comes from the model's exact faces (decision 0076): lines and arcs.
+
+use std::f64::consts::{PI, TAU};
+
+use solidcraft_geom::{Loop2Geom, Seg2Geom};
+use solidcraft_kernel_api::{Loop2, Region2, Seg2, Vec2};
+
+use crate::offset::offset_region;
+use crate::{Error, Result};
+
+/// How near the axis a point is on it, mm.
+const ON_AXIS: f64 = 1e-6;
+/// How far a pass's level is taken above a boundary it runs along, so that touching it is not stopping at it, mm.
+const TOUCH: f64 = 1e-6;
+
+/// A part turned about the axis, as its profile has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnedProfile {
+    /// What is turned: the outline from the front face's outer corner to the back face's, the faces left out, front first.
+    pub outside: Vec<Seg2>,
+    /// The part as the tool must not cut into it: the half section closed along the axis, its back face replaced by its last
+    /// diameter carried on past the back (the bar beyond the part is left for holding and parting off, not turned below it).
+    pub region: Region2,
+    /// Where its front and back faces are along the axis, mm.
+    pub front: f64,
+    pub back: f64,
+}
+
+/// The profile of a part whose section through the axis has the rings `rings` (each face's rings, outer first, as a section
+/// reads them; the whole section, both sides of the axis). One ring must cross the axis: a part that is bored through, with
+/// no ring that does, is for boring, which comes later.
+pub fn turned_profile(rings: &[Loop2]) -> Result<TurnedProfile> {
+    let bad = |m: &str| Err(Error::BadValue(m.into()));
+    let crossing = |ring: &&Loop2| {
+        let ys = ring.segs.iter().flat_map(|s| [s.start().y, s.end().y, s.mid().y]);
+        let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
+        lo < -ON_AXIS && hi > ON_AXIS
+    };
+    let mut crossing_rings = rings.iter().filter(crossing);
+    let Some(ring) = crossing_rings.next() else {
+        return bad("the part's section does not cross the spindle's axis: a part bored through is turned with Bore on a lathe, which comes later");
+    };
+    if crossing_rings.next().is_some() {
+        return bad("the section has more than one piece across the axis: one turned part at a time");
+    }
+    let ring = ring.ccw();
+    // The pieces of the ring above the axis, each segment split where it crosses it.
+    let mut pieces: Vec<(Seg2, bool)> = Vec::new();
+    for seg in &ring.segs {
+        for piece in split_at_axis(seg) {
+            let above = piece.mid().y > ON_AXIS;
+            pieces.push((piece, above));
+        }
+    }
+    // One run of them above the axis, from where the ring crosses it going up (the front) to where it comes down (the back).
+    let n = pieces.len();
+    let first = (0..n).find(|&k| !pieces[k].1 && pieces[(k + 1) % n].1).map(|k| (k + 1) % n);
+    let Some(first) = first else { return bad("the section does not reach above the axis") };
+    let run: Vec<Seg2> = (0..n).map(|k| pieces[(first + k) % n].clone()).take_while(|p| p.1).map(|p| p.0).collect();
+    if pieces.iter().filter(|p| p.1).count() != run.len() {
+        return bad("the section crosses the axis more than twice: one turned part at a time, solid about its axis");
+    }
+    let (Some(start), Some(end)) = (run.first().map(Seg2Geom::start), run.last().map(Seg2Geom::end)) else {
+        return bad("the section does not reach above the axis");
+    };
+    if !(start.x > end.x) {
+        return bad("the section's front is not toward the free end (+Z)");
+    }
+    let (front, back) = (start.x, end.x);
+    // The faces at either end, left out of what is turned.
+    let on_face = |s: &Seg2, at: f64| (s.start().x - at).abs() <= 1e-6 && (s.end().x - at).abs() <= 1e-6;
+    let lead = run.iter().take_while(|s| on_face(s, front)).count();
+    let trail = run.iter().rev().take_while(|s| on_face(s, back)).count();
+    if lead + trail >= run.len() {
+        return bad("the section has no outside between its front and back faces");
+    }
+    let outside: Vec<Seg2> = run[lead..run.len() - trail].to_vec();
+    // The obstacle: the front face, the outside, the last diameter carried past the back, down to the axis and back along it.
+    let last = outside.last().map_or(end, Seg2Geom::end);
+    let beyond = (front - back).abs().max(10.0);
+    let past = Vec2 { x: back - beyond, y: last.y };
+    let foot = Vec2 { x: past.x, y: 0.0 };
+    let mut segs: Vec<Seg2> = run[..lead].to_vec();
+    segs.extend(outside.iter().cloned());
+    segs.push(Seg2::Line { a: last, b: past });
+    segs.push(Seg2::Line { a: past, b: foot });
+    // (A front that comes to a point on the axis, a cone or a ball, has no front face: the outside starts there.)
+    segs.push(Seg2::Line { a: foot, b: Vec2 { x: front, y: 0.0 } });
+    let region = Region2 { outer: Loop2 { segs }, holes: Vec::new() };
+    Ok(TurnedProfile { outside, region, front, back })
+}
+
+/// `seg` in pieces that each lie on one side of the axis (y = 0).
+fn split_at_axis(seg: &Seg2) -> Vec<Seg2> {
+    match *seg {
+        Seg2::Line { a, b } if (a.y < -ON_AXIS && b.y > ON_AXIS) || (a.y > ON_AXIS && b.y < -ON_AXIS) => {
+            let t = a.y / (a.y - b.y);
+            let m = Vec2 { x: a.x + (b.x - a.x) * t, y: 0.0 };
+            vec![Seg2::Line { a, b: m }, Seg2::Line { a: m, b }]
+        }
+        Seg2::Arc { center, radius, start, sweep } if radius > 0.0 => {
+            // Where the circle meets the axis, as fractions of the sweep strictly inside it.
+            let s = -center.y / radius;
+            if !(-1.0..=1.0).contains(&s) {
+                return vec![seg.clone()];
+            }
+            let mut cuts: Vec<f64> = [s.asin(), PI - s.asin()]
+                .into_iter()
+                .map(|angle| {
+                    let along = if sweep >= 0.0 { (angle - start).rem_euclid(TAU) } else { (start - angle).rem_euclid(TAU) };
+                    along / sweep.abs()
+                })
+                .filter(|t| *t > 1e-9 && *t < 1.0 - 1e-9)
+                .collect();
+            cuts.sort_by(f64::total_cmp);
+            cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+            let mut out = Vec::new();
+            let mut from = 0.0;
+            for t in cuts.into_iter().chain([1.0]) {
+                out.push(Seg2::Arc { center, radius, start: start + sweep * from, sweep: sweep * (t - from) });
+                from = t;
+            }
+            out
+        }
+        _ => vec![seg.clone()],
+    }
+}
+
+/// The boundary the imaginary tip of an outside tool with a nose of radius `nose` (tip direction 3) keeps to beside
+/// `profile`, with `leave_x` mm left on its diameters (a radius) and `leave_z` on its faces: the part grown by the nose, the
+/// path of the nose's centre, moved out by what is left (as a lathe's roughing cycle moves it) and back to the tip.
+pub fn tip_boundary(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64) -> Result<Vec<Region2>> {
+    if !(nose >= 0.0 && leave_x >= 0.0 && leave_z >= 0.0) || ![nose, leave_x, leave_z].iter().all(|v| v.is_finite()) {
+        return Err(Error::BadValue("the nose radius and what is left must be finite and 0 or more".into()));
+    }
+    let grown = if nose > 0.0 { offset_region(&profile.region, -nose)? } else { vec![profile.region.clone()] };
+    let by = Vec2 { x: leave_z - nose, y: leave_x - nose };
+    Ok(grown.iter().map(|r| moved(r, by)).collect())
+}
+
+/// The path of the imaginary tip of an outside tool (tip direction 3, nose `nose`) along `profile`'s outside, `leave_x` and
+/// `leave_z` mm off it: from the front face's outer corner (the tip touching the face there) round the corner and along the
+/// outside to `stop` (a Z), where it is cut off. It lies on [`tip_boundary`]'s boundary: the nose's centre `nose` from the
+/// part, the arcs round its outer corners and the trims at its inner ones as the part's offset has them.
+pub fn tip_path(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64, stop: f64) -> Result<Vec<Seg2>> {
+    let bad = |m: String| Err(Error::BadValue(m));
+    if !stop.is_finite() {
+        return bad("the Z to stop at must be finite".into());
+    }
+    let boundary = tip_boundary(profile, nose, leave_x, leave_z)?;
+    let by = Vec2 { x: leave_z - nose, y: leave_x - nose };
+    let Some(top) = profile.outside.first().map(Seg2Geom::start) else { return bad("the profile has no outside".into()) };
+    if top.y <= ON_AXIS {
+        return bad("a front that comes to a point on the axis is not turned yet: give the part a front face".into());
+    }
+    // Where the grown front face meets its corner's arc, moved as the boundary is: the tip at the face's corner.
+    let start = Vec2 { x: profile.front + nose + by.x, y: top.y + by.y };
+    let Some(outer) = boundary.iter().map(|r| &r.outer).find(|l| l.segs.iter().any(|s| near(s.start(), start))) else {
+        return bad("the part's offset has no corner where its front face meets its outside".into());
+    };
+    let n = outer.segs.len();
+    let Some(first) = outer.segs.iter().position(|s| near(s.start(), start)) else {
+        return bad("the part's offset has no corner where its front face meets its outside".into());
+    };
+    let mut path = Vec::new();
+    for k in 0..n {
+        let seg = &outer.segs[(first + k) % n];
+        let (a, b) = (seg.start(), seg.end());
+        if a.x <= stop + 1e-9 {
+            break;
+        }
+        if b.x >= stop - 1e-9 && !(seg_min_x(seg) < stop - 1e-9) {
+            path.push(seg.clone());
+            continue;
+        }
+        // It runs past the stop: up to it, and no further.
+        path.extend(cut_at_x(seg, stop));
+        break;
+    }
+    if path.is_empty() {
+        return bad(format!("nothing of the outside lies before Z {stop:.3}"));
+    }
+    Ok(path)
+}
+
+fn near(a: Vec2, b: Vec2) -> bool {
+    (a.x - b.x).abs() <= 1e-4 && (a.y - b.y).abs() <= 1e-4
+}
+
+/// The least x `seg` reaches.
+fn seg_min_x(seg: &Seg2) -> f64 {
+    match *seg {
+        Seg2::Arc { center, radius, start, sweep } => {
+            let mut lo = seg.start().x.min(seg.end().x);
+            let along = if sweep >= 0.0 { (PI - start).rem_euclid(TAU) } else { (start - PI).rem_euclid(TAU) };
+            if along <= sweep.abs() {
+                lo = lo.min(center.x - radius);
+            }
+            lo
+        }
+        _ => seg.start().x.min(seg.end().x),
+    }
+}
+
+/// `seg` from its start to where it first comes to x = `at`.
+fn cut_at_x(seg: &Seg2, at: f64) -> Option<Seg2> {
+    match *seg {
+        Seg2::Line { a, b } => {
+            if (b.x - a.x).abs() < 1e-12 {
+                return None;
+            }
+            let t = ((at - a.x) / (b.x - a.x)).clamp(0.0, 1.0);
+            Some(Seg2::Line { a, b: Vec2 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t } })
+        }
+        Seg2::Arc { center, radius, start, sweep } if radius > 0.0 => {
+            let c = ((at - center.x) / radius).clamp(-1.0, 1.0);
+            let t = [c.acos(), -c.acos()]
+                .into_iter()
+                .map(|angle| {
+                    let along = if sweep >= 0.0 { (angle - start).rem_euclid(TAU) } else { (start - angle).rem_euclid(TAU) };
+                    along / sweep.abs()
+                })
+                .filter(|t| (0.0..=1.0).contains(t))
+                .reduce(f64::min)?;
+            Some(Seg2::Arc { center, radius, start, sweep: sweep * t })
+        }
+        _ => None,
+    }
+}
+
+/// `region` moved by `by`.
+fn moved(region: &Region2, by: Vec2) -> Region2 {
+    let shift = |p: Vec2| Vec2 { x: p.x + by.x, y: p.y + by.y };
+    let ring = |l: &Loop2| Loop2 {
+        segs: l
+            .segs
+            .iter()
+            .map(|s| match *s {
+                Seg2::Line { a, b } => Seg2::Line { a: shift(a), b: shift(b) },
+                Seg2::Arc { center, radius, start, sweep } => Seg2::Arc { center: shift(center), radius, start, sweep },
+                ref other => other.clone(),
+            })
+            .collect(),
+    };
+    Region2 { outer: ring(&region.outer), holes: region.holes.iter().map(ring).collect() }
+}
+
+/// Where a pass at the level `x` (the tip's distance from the axis), coming from `z_from` toward the chuck, first meets
+/// `boundary`: the greatest Z at or before `z_from` where it crosses it, or `None` where it meets nothing. Running along the
+/// boundary at its own height is not meeting it.
+pub fn pass_end(boundary: &[Region2], x: f64, z_from: f64) -> Option<f64> {
+    let level = x + TOUCH;
+    boundary
+        .iter()
+        .flat_map(Region2::loops)
+        .flat_map(|l| l.segs.iter())
+        .flat_map(|s| crossings(s, level))
+        .filter(|z| *z <= z_from + 1e-9)
+        .reduce(f64::max)
+}
+
+/// Where `seg` crosses the line y = `level`: the x of each crossing.
+fn crossings(seg: &Seg2, level: f64) -> Vec<f64> {
+    match *seg {
+        Seg2::Line { a, b } => {
+            if (a.y - level) * (b.y - level) > 0.0 || a.y == b.y {
+                return Vec::new();
+            }
+            let t = (level - a.y) / (b.y - a.y);
+            vec![a.x + (b.x - a.x) * t]
+        }
+        Seg2::Arc { center, radius, start, sweep } if radius > 0.0 => {
+            let s = (level - center.y) / radius;
+            if !(-1.0..=1.0).contains(&s) {
+                return Vec::new();
+            }
+            [s.asin(), PI - s.asin()]
+                .into_iter()
+                .filter(|&angle| {
+                    let along = if sweep >= 0.0 { (angle - start).rem_euclid(TAU) } else { (start - angle).rem_euclid(TAU) };
+                    along <= sweep.abs() + 1e-12
+                })
+                .map(|angle| center.x + radius * angle.cos())
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+#[path = "turn_profile_tests.rs"]
+mod tests;

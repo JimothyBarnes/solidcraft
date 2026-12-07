@@ -44,6 +44,7 @@ mod thread;
 mod tool;
 mod toolpath;
 mod turn_face;
+mod turn_profile;
 mod turning_tool;
 mod units;
 mod warning;
