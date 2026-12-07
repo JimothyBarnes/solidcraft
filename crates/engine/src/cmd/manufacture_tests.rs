@@ -6707,3 +6707,36 @@ fn rough_and_finish_on_a_lathe_follow_the_models_profile_and_post() {
         assert!(text.lines().any(|l| l.contains("X25.")) && text.lines().any(|l| l.contains("X40.")), "{post}: the diameters\n{text}");
     }
 }
+
+/// Decision 0080: a turning setup simulated as the bar's radius along the axis. The stepped shaft faced, roughed and
+/// finished: nothing found, nothing cut below the part; after Rough 0.2 left over the diameters, after Finish no more than the
+/// nose rounds into the shoulder's corner. A rapid sent through the bar is found, and the program says each.
+#[test]
+fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    for op in ["cam.op.turn_face", "cam.op.turn_rough", "cam.op.turn_finish"] {
+        run(&mut s, op, json!({"setup": "setup-1", "tool": 5}));
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none() && sim.notes.is_empty(), "{:?} {:?} {:?}", sim.findings, sim.gouge, sim.notes);
+    let tol = sim.stock.cell + 1e-3;
+    let close = |a: f64, b: f64| (a - b).abs() <= tol;
+    assert!(close(sim.stock.radius_at(-10.0), 12.5) && close(sim.stock.radius_at(-35.0), 20.0), "{} {}", sim.stock.radius_at(-10.0), sim.stock.radius_at(-35.0));
+    assert_eq!(sim.stock.radius_at(0.5), 0.0, "faced");
+    let after: Vec<f64> = sim.left.iter().map(|(_, left)| left.map_or(f64::NAN, |(_, most)| most)).collect();
+    assert_eq!(after.len(), 3);
+    assert!(after[2] <= 25.4 / 32.0 + tol, "after Finish: {after:?}");
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_lathe"}));
+    let notes: Vec<&str> = posted["notes"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(notes.iter().any(|n| n.contains("most stock left over the part")), "{notes:?}");
+    assert!(posted["warnings"].as_array().unwrap().is_empty(), "{posted}");
+    // A hand-made rapid through the bar, after the facing.
+    run(&mut s, "cam.op.manual", json!({"setup": "setup-1", "tool": 5, "toolpath": {"start": [23.0, 0.0, 3.0], "moves": [
+        {"kind": "tool_change", "tool": 5}, {"kind": "rapid", "to": [5.0, 0.0, -10.0]}]}}));
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.iter().any(|(_, f)| f.kind == solidcraft_cam::TurnFindingKind::RapidIntoBar), "{:?}", sim.findings);
+}

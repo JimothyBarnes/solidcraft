@@ -208,14 +208,19 @@ pub(crate) fn draw(app: &SolveApp, sc: &mut GpuScene) {
         }
         _ => None,
     };
+    // A turning setup's simulation: its bar drawn round as it is left (decision 0080 of the CAM work), in place of the stock.
+    let turned = matches!(form, Some(Shown::Turned(_)));
+    if let Some(Shown::Turned(sim)) = form {
+        turned_bar(sc, sim);
+    }
     let mut left = MAX_PIECES;
     // An operation its form is changing is drawn as the form would leave it, not as it is.
     let changing = app.manufacture_workspace.dialog.as_ref().and_then(|dialog| dialog.edited_operation());
     with_view(app, |view| {
         if let Ok(Some(view)) = view {
-            placed(sc, &view.placement, simulated.is_none());
+            placed(sc, &view.placement, simulated.is_none() && !turned);
             // The stock as it is left is the picture of the toolpaths: they are not drawn over it.
-            for operation in view.operations.iter().filter(|operation| Some(operation.id.as_str()) != changing && simulated.is_none()) {
+            for operation in view.operations.iter().filter(|operation| Some(operation.id.as_str()) != changing && simulated.is_none() && !turned) {
                 // Its eye in the browser is off.
                 if !super::toolpath_visible(app, &operation.id) {
                     continue;
@@ -288,6 +293,54 @@ fn bar(sc: &mut GpuScene, p: &Placement, sides: bool, fill: crate::gpu::PaletteI
         sc.guide_line(b0, b1, edge, 1.2);
         if k % (BAR_SEGMENTS / 4) == 0 {
             sc.guide_line(a0, b0, edge, 1.2);
+        }
+    }
+}
+
+/// A turning simulation's bar as it is left: its radius along the axis, swept round, its ends closed to the axis. Runs of one
+/// radius are drawn as one piece; a long bar of many radii is drawn at a coarser step.
+fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
+    let t = Tokens::get();
+    let (fill, edge) = (sc.color(c4(t.construction_plane)), sc.color(c4(t.construction_geom)));
+    let stock = &sim.stock;
+    // The outline (z, r) from the bar's back to its front: a point where the radius changes, one at each end of a run.
+    let step = (stock.radius.len() / 4000).max(1);
+    let mut points: Vec<(f64, f64)> = vec![(stock.z0, 0.0)];
+    let mut k = 0;
+    while k < stock.radius.len() {
+        let r = stock.radius[k];
+        let mut end = k + step;
+        while end < stock.radius.len() && (stock.radius[end] - r).abs() < 1e-3 {
+            end += step;
+        }
+        let end = end.min(stock.radius.len());
+        points.push((stock.z0 + k as f64 * stock.cell, r));
+        points.push((stock.z0 + end as f64 * stock.cell, r));
+        k = end;
+    }
+    points.push((stock.z0 + stock.radius.len() as f64 * stock.cell, 0.0));
+    revolved(sc, &sim.placement, &points, fill, edge);
+}
+
+/// The surface swept by the outline `points` ((z, r) in the WCS, the axis its Z) about the axis: guide triangles `fill`
+/// and, where it bends, circles `edge`.
+fn revolved(sc: &mut GpuScene, p: &Placement, points: &[(f64, f64)], fill: crate::gpu::PaletteIndex, edge: crate::gpu::PaletteIndex) {
+    let at = |k: usize, (z, r): (f64, f64)| {
+        let a = std::f64::consts::TAU * k as f64 / BAR_SEGMENTS as f64;
+        on_model(p, r * a.cos(), r * a.sin(), z)
+    };
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a.1 <= 0.0 && b.1 <= 0.0 {
+            continue;
+        }
+        for k in 0..BAR_SEGMENTS {
+            for corner in [at(k, a), at(k + 1, a), at(k + 1, b), at(k, a), at(k + 1, b), at(k, b)] {
+                sc.guide_tri(corner, fill);
+            }
+            if b.1 > 0.0 {
+                sc.guide_line(at(k, b), at(k + 1, b), edge, 1.0);
+            }
         }
     }
 }

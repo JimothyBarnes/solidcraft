@@ -281,7 +281,7 @@ pub use manufacture::{
     manufacture_measure, manufacture_opening_at, manufacture_openings, manufacture_playback, manufacture_playback_of, manufacture_pocket_at,
     manufacture_pockets, manufacture_preview, manufacture_program, manufacture_rim_at, manufacture_rims, manufacture_rims_with,
     manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at, manufacture_slots, manufacture_thread_size,
-    manufacture_tool_rows, manufacture_tool_shape, manufacture_tools, manufacture_view, read_insert_code, thinned,
+    manufacture_tool_rows, manufacture_tool_shape, manufacture_tools, manufacture_turn_simulation, turn_finding_said, TurnSimulated, manufacture_view, read_insert_code, thinned,
 };
 mod shaft_spline;
 pub(crate) use clipboard::component_path_form;

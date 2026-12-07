@@ -2798,7 +2798,7 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
     // A bar turned on a lathe is simulated as it turns, round (decision 0078 of the CAM work: P2's step 5); a block milled
     // from it would be wrong, not a picture of what the lathe does.
     if setup.kind == solidcraft_cam::SetupKind::Turning {
-        return Err(format!("{} turns on a lathe: Simulate does not simulate turning yet (its toolpaths are drawn, and post)", setup.name));
+        return Err(format!("{} turns on a lathe: its simulation is the bar's radius along the axis (Simulate's window, Post Process), not cam.simulate's milling stock", setup.name));
     }
     let (taken, _) = taken(setup, only)?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
@@ -2824,6 +2824,73 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
 /// The operations of `setup` a simulation or a program takes (decision 0074 of the CAM work): those `only` names, in the
 /// setup's order, or every one not suppressed where it names none; and what to say of a suppressed one it names. An id the
 /// setup does not have is refused.
+/// A turning setup simulated (decision 0080 of the CAM work): the bar as its operations leave it, what was found, and what
+/// each operation leaves over the part's profile.
+#[derive(Clone, Debug)]
+pub struct TurnSimulated {
+    pub placement: Placement,
+    pub stock: solidcraft_cam::TurnedStock,
+    /// Each thing found, with its operation's name.
+    pub findings: Vec<(String, solidcraft_cam::TurnFinding)>,
+    /// After each operation, its name and the most stock left over the part's profile, and where.
+    pub left: Vec<(String, Option<(solidcraft_cam::Zx, f64)>)>,
+    /// The deepest cut below the part's profile, if there is one.
+    pub gouge: Option<(solidcraft_cam::Zx, f64)>,
+    /// What could not be simulated, and why.
+    pub notes: Vec<String>,
+}
+
+/// A turning setup's simulation, of its operations `only` where given: the bar from its stock, each operation's toolpath
+/// swept with its insert, and what that finds. Why not, for a setup that mills or a part with no turned profile.
+pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]>) -> std::result::Result<TurnSimulated, String> {
+    const CMD: &str = "cam.simulate";
+    let d = manufacture_data(&s.doc)?;
+    let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
+    if setup.kind != SetupKind::Turning {
+        return Err(format!("{} mills: it is simulated as a milling setup", setup.name));
+    }
+    let (taken, _) = taken(setup, only)?;
+    let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
+    let profile = turned_profile_of(s, CMD, setup, &placement)?;
+    let radius = 0.5 * (placement.stock.max.x - placement.stock.min.x);
+    let mut stock = solidcraft_cam::TurnedStock::bar(placement.stock.min.z, placement.stock.max.z, radius).map_err(|e| e.to_string())?;
+    // A cell and a micron's rounding, as the milling simulation's tolerance is its cell's.
+    let tolerance = stock.cell + 1e-3;
+    let (mut placed, mut at) = (Some(placement), None);
+    let (mut findings, mut left, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for op in taken {
+        let worked = match work(s, CMD, &d, setup, op, at, &mut placed) {
+            Ok(worked) => worked,
+            Err(e) => {
+                notes.push(format!("{}: not simulated: {}", op.name, said(e)));
+                at = None;
+                continue;
+            }
+        };
+        at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
+        let Some(turning) = d.tool(op.tool).ok().and_then(|t| t.turning.as_ref()) else {
+            notes.push(format!("{}: not simulated: its tool is not a lathe's", op.name));
+            continue;
+        };
+        let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
+        let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, tolerance).map_err(|e| e.to_string())?;
+        findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
+        left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, profile.back)));
+    }
+    let gouge = solidcraft_cam::turn_gouge(&stock, &profile, tolerance);
+    Ok(TurnSimulated { placement, stock, findings, left, gouge, notes })
+}
+
+/// A thing a turning simulation found, said as a program's notes say things (mm, the WCS's Z and X as a radius).
+pub fn turn_finding_said(operation: &str, f: &solidcraft_cam::TurnFinding) -> String {
+    let what = match f.kind {
+        solidcraft_cam::TurnFindingKind::RapidIntoBar => "a rapid into the bar",
+        solidcraft_cam::TurnFindingKind::HolderInBar => "the holder in the bar",
+        solidcraft_cam::TurnFindingKind::Gouge => "a cut below the part",
+    };
+    format!("{operation}, move {}: {what} at Z {:.3} X {:.3}, {:.3} mm deep", f.move_index, f.at.z, f.at.x, f.depth)
+}
+
 fn taken<'a>(setup: &'a Setup, only: Option<&[String]>) -> std::result::Result<(Vec<&'a Operation>, Vec<String>), String> {
     if let Some(missing) = only.into_iter().flatten().find(|id| !setup.operations.iter().any(|op| op.id == **id)) {
         return Err(format!("setup '{}' has no operation '{missing}'", setup.id));
@@ -3628,9 +3695,20 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
     let (found, spots) = if turning {
-        // The revolved simulation is a later step of turning (decision 0078 of the CAM work): said every time.
-        let said = "Turning is not simulated yet: read the program, and prove it on the machine first (graphics, single block, an air cut)";
-        (vec![said.to_string()], Vec::new())
+        // The bar as its radius along the axis (decision 0080 of the CAM work): what it finds is to be checked, what each
+        // operation leaves is said.
+        match manufacture_turn_simulation(s, &p.setup, p.operations.as_deref()) {
+            Ok(sim) => {
+                let mut found: Vec<String> = sim.findings.iter().map(|(op, f)| turn_finding_said(op, f)).collect();
+                found.extend(sim.gouge.map(|(at, depth)| format!("the bar cut below the part at Z {:.3} X {:.3}, {depth:.3} mm deep", at.z, at.x)));
+                found.extend(sim.notes);
+                notes.extend(sim.left.iter().filter_map(|(op, left)| {
+                    left.map(|(at, most)| format!("after {op}, the most stock left over the part: {most:.3} mm at Z {:.3}", at.z))
+                }));
+                (found, Vec::new())
+            }
+            Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+        }
     } else {
         match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
             Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),

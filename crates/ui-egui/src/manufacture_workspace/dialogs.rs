@@ -36,6 +36,7 @@ pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
 pub(crate) use turn_face::TurnFaceForm;
 pub(crate) use turn_profile::TurnProfileForm;
+pub(crate) use turn_sim::TurnSimForm;
 pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
@@ -70,6 +71,7 @@ mod slot;
 mod thread;
 mod turn_face;
 mod turn_profile;
+mod turn_sim;
 mod turning_tool;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
@@ -102,6 +104,8 @@ pub(crate) enum Dialog {
     TurnFace(TurnFaceForm),
     /// Rough or Finish on a lathe (decision 0079 of the CAM work).
     TurnProfile(TurnProfileForm),
+    /// Simulate on a turning setup: the bar as its radius along the axis (decision 0080 of the CAM work).
+    TurnSim(TurnSimForm),
     Simulate(SimForm),
     Post(PostForm),
     Posted(Posted),
@@ -241,6 +245,8 @@ pub(crate) enum Shown<'a> {
     /// with the tool where it is then, in place of the stock box; and the place of the finding
     /// clicked, in the setup's WCS (decision 0068 of the CAM work).
     Stock(&'a Simulated, Option<&'a ToolAt>, Option<solidcraft_kernel::api::Vec3>),
+    /// A turning setup's simulation: its bar as the operations leave it, drawn round in place of the stock (decision 0080).
+    Turned(&'a solidcraft_engine::cmd::TurnSimulated),
 }
 
 impl Dialog {
@@ -325,6 +331,7 @@ impl Dialog {
             Dialog::Thread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnFace(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnProfile(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::TurnSim(form) => form.worked.get().map(|(key, sim)| (key, Shown::Turned(sim))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
                 // The scene is built again when the mark moves, as when the stock does.
@@ -4225,6 +4232,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         "cam.op.face" | "cam.op.turn_face" if turning => Dialog::TurnFace(TurnFaceForm::new(app)),
         "cam.op.turn_face" => Dialog::TurnFace(TurnFaceForm::new(app)),
         "cam.op.turn_rough" => Dialog::TurnProfile(TurnProfileForm::new(app, true)),
+        "cam.simulate" if turning => Dialog::TurnSim(TurnSimForm::new(app)),
         "cam.op.turn_finish" => Dialog::TurnProfile(TurnProfileForm::new(app, false)),
         "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
         "cam.tool.create" => Dialog::Tool(ToolForm::new(app)),
@@ -4342,6 +4350,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::Thread(form) => form.show(app, ctx, &units, decimals).map(Dialog::Thread),
         Dialog::TurnFace(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnFace),
         Dialog::TurnProfile(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnProfile),
+        Dialog::TurnSim(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnSim),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),
         Dialog::Posted(done) => done.show(ctx).map(Dialog::Posted),
