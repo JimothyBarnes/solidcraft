@@ -114,7 +114,7 @@ pub use turning_tool::{
     read_insert_code, thinned,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
-pub use warning::{About, Warning, rest_warning};
+pub use warning::{About, LOOSE, Warning, rest_warning};
 
 /// Why a toolpath or a value was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

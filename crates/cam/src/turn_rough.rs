@@ -151,7 +151,9 @@ impl TurnRoughOp {
         }
         let mut warnings = s.warnings.clone();
         let mut notes = s.notes.clone();
-        warnings.extend(falls(profile, stop));
+        // A fall toward the chuck is left for a tool that reaches (a groove for a blade): said; what is left at the end of
+        // the setup is the simulation's to check (decision 0080).
+        notes.extend(falls(profile, stop));
         // The last pass along the profile at what is left, from the front face's corner to the stop.
         let profile_pass = self.profile_pass.unwrap_or(true);
         if profile_pass {
@@ -190,8 +192,8 @@ fn lowest(seg: &Seg2) -> f64 {
 }
 
 /// Where the profile falls toward the chuck before `stop` (a groove, an undercut): roughing passes stop at the wall before
-/// it, and what is below is left for a tool that can reach it. One warning a fall.
-fn falls(profile: &TurnedProfile, stop: f64) -> Vec<Warning> {
+/// it, and what is below is left for a tool that can reach it. One note a fall.
+fn falls(profile: &TurnedProfile, stop: f64) -> Vec<String> {
     let mut out = Vec::new();
     let mut high = f64::NEG_INFINITY;
     for seg in &profile.outside {
@@ -201,14 +203,11 @@ fn falls(profile: &TurnedProfile, stop: f64) -> Vec<Warning> {
         }
         high = high.max(a.y);
         if b.y < high - 1e-6 && b.x < a.x {
-            out.push(Warning {
-                about: About::Passes,
-                text: format!(
-                    "the part's profile falls toward the chuck at Z {:.3}: the passes along Z stop at the wall before it, and leave {:.3} mm below for a tool that can reach",
-                    a.x,
-                    high - b.y
-                ),
-            });
+            out.push(format!(
+                "the part's profile falls toward the chuck at Z {:.3}: the passes along Z stop at the wall before it, and leave {:.3} mm below for a tool that can reach",
+                a.x,
+                high - b.y
+            ));
             high = b.y.max(high);
         }
     }

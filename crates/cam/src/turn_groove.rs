@@ -198,21 +198,22 @@ impl TurnGrooveOp {
             }
             let gaps = gaps as usize;
             let zs: Vec<f64> = (0..=gaps).map(|k| if gaps == 0 { g.back } else { g.back + span * k as f64 / gaps as f64 }).collect();
-            for &z in &zs {
+            for (k, &z) in zs.iter().enumerate() {
                 moves.push(Move::Rapid { to: at(x_out, z) });
                 moves.push(Move::Rapid { to: at(g.top + clear, z) });
                 plunge(&mut moves, at, g.top + clear, g.floor, z, f, self.peck);
                 if let Some(seconds) = self.dwell.filter(|d| *d > 0.0) {
                     moves.push(Move::Dwell { seconds });
                 }
-                moves.push(Move::Rapid { to: at(x_out, z) });
                 plunges.push((z, g.floor));
+                // After the last of more than one, it stays at the floor for the pass along it.
+                if k + 1 < zs.len() || zs.len() == 1 {
+                    moves.push(Move::Rapid { to: at(x_out, z) });
+                }
             }
-            // Along the floor between the walls, where there was more than one plunge.
+            // Along the floor from the last plunge to the first, where there was more than one.
             if zs.len() > 1 {
-                let (last, first) = (zs[zs.len() - 1], zs[0]);
-                moves.push(Move::Rapid { to: at(g.top + clear, last) });
-                moves.push(Move::Linear { to: at(g.floor, last), feed: f });
+                let first = zs[0];
                 moves.push(Move::Linear { to: at(g.floor, first), feed: f });
                 moves.push(Move::Rapid { to: at(x_out, first) });
             }
@@ -309,7 +310,7 @@ impl TurnPartOffOp {
         let mut warnings = s.warnings.clone();
         warnings.push(Warning {
             about: About::Holding,
-            text: "the part comes off the bar at the end of this operation: catch it, or stop short of the centre".into(),
+            text: "the part comes off the bar at the end of this operation: catch it, or stop short of the center".into(),
         });
         Ok(TurnGrooved {
             toolpath,

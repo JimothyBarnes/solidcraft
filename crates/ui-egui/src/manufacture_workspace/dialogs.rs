@@ -642,7 +642,8 @@ fn worded(ui: &egui::Ui, warning: &Warning) -> String {
 /// [`worded`] where no form is open (the browser's marks): in `units`.
 pub(super) fn worded_in(units: &str, warning: &Warning) -> String {
     match warning.about {
-        About::Holding => tr("manufacture.contour_loose").to_string(),
+        // The milling one; Part-off's on a lathe says its own.
+        About::Holding if warning.text == solidcraft_engine::cmd::MANUFACTURE_LOOSE => tr("manufacture.contour_loose").to_string(),
         _ => in_units_of(units, &warning.text),
     }
 }

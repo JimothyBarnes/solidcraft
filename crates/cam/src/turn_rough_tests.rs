@@ -167,8 +167,8 @@ fn a_fall_toward_the_chuck_is_said_and_not_followed_past_what_the_tool_can() {
     // fell from and on along the Ø 40 and its 0.2 to the back.
     let grooved = grooved();
     let r = TurnRoughOp::default().toolpath(None, &cnmg(), &placed(1.0), &grooved).unwrap();
-    assert!(r.warnings.iter().any(|w| w.text.contains("falls toward the chuck at Z -30.000") && w.text.contains("3.000 mm")), "{:?}", r.warnings);
-    assert!(!r.warnings.iter().any(|w| w.text.contains("stops there")), "{:?}", r.warnings);
+    assert!(r.notes.iter().any(|n| n.contains("falls toward the chuck at Z -30.000") && n.contains("3.000 mm")), "{:?}", r.notes);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
     assert!(r.notes.iter().any(|n| n.contains("goes over the fall")), "{:?}", r.notes);
     let (over_groove, behind) = lowest_cuts(&r.toolpath, (-34.0, -31.0), -36.0);
     assert!(over_groove >= 20.2 - 1e-6, "into the groove: {over_groove}");

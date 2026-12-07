@@ -7942,6 +7942,9 @@ fn groove_and_part_off_on_a_lathe_come_from_the_turning_panels_menu() {
     form.chamfer = 0.5;
     h.frames(3);
     assert!(h.widget("1").is_some(), "one plunge");
+    // Its warning (listed under every tab) is its own, that the part comes off the bar, not a milling cut's that nothing
+    // holds the part.
+    assert!(h.widget(tr("manufacture.contour_loose")).is_none(), "the milling words for a lathe's part-off");
     press(&mut h, "Create");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     let ops = data(&mut h)["setups"][0]["operations"].clone();
