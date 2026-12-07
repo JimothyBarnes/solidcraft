@@ -43,6 +43,7 @@ mod slot;
 mod thread;
 mod tool;
 mod toolpath;
+mod turn_drill;
 mod turn_face;
 mod turn_finish;
 mod turn_groove;
@@ -101,6 +102,7 @@ pub use toolpath::{
     ARC_RADIUS_TOLERANCE, ARC_RADIUS_TOLERANCE_INCH, ArcDirection, Coolant, Drawn, MAX_DWELL_SECONDS, MAX_FEED, MAX_MOVES, MAX_SPINDLE_RPM,
     MAX_TOOL_NUMBER, Move, Partway, Plane, SpindleDirection, Stats, Toolpath,
 };
+pub use turn_drill::{HoleOnAxis, TurnDrillOp, TurnDrilled, point_length as drill_point_length};
 pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
 pub use turn_finish::{TurnFinishOp, TurnFinished};
 pub use turn_groove::{GROOVE_OVERLAP, Groove, PART_OFF_SLOW_FEED, PART_OFF_SLOW_FROM, TurnGrooveOp, TurnGrooved, TurnPartOffOp, grooves};
