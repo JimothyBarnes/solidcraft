@@ -47,7 +47,13 @@ fn bar(diameter: f64) -> Tool {
             insert: Some(Insert { shape: InsertShape::C, inscribed: 6.35, thickness: 2.38, nose_radius: 0.4, clearance: 7.0 }),
             blade: None,
             thread: None,
-            holder: TurningHolder { cutting_edge_angle: 95.0, shank_width: diameter, shank_height: diameter, length: 150.0, overhang: 40.0 },
+            holder: TurningHolder {
+                cutting_edge_angle: 95.0,
+                shank_width: diameter,
+                shank_height: diameter,
+                length: 150.0,
+                overhang: 0.6 * diameter,
+            },
         }),
     }
 }

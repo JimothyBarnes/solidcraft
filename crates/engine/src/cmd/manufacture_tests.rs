@@ -6923,13 +6923,13 @@ fn a_drill_on_a_lathe_drills_the_models_hole_on_the_axis() {
     assert!(sim.gouge.is_some_and(|(_, depth)| (depth - 1.0).abs() < 0.03), "{:?}", sim.gouge);
 }
 
-/// A boring bar: a CCMT with a 0.4 nose in a Ø 8 bar, cutting inside, as T6.
+/// A boring bar: a CCMT with a 0.4 nose in a Ø 8 bar, its tip 5 above the bar's axis, cutting inside, as T6.
 fn bar8() -> Value {
     let mut t = cnmg432();
     (t["number"], t["name"], t["length_offset"], t["diameter_offset"]) = (json!(6), json!("Boring bar Ø 8"), json!(6), json!(6));
     t["turning"] = json!({"kind": "insert", "side": "inside", "hand": "right",
         "insert": {"shape": "C", "inscribed": 6.35, "thickness": 2.38, "nose_radius": 0.4, "clearance": 7.0},
-        "holder": {"cutting_edge_angle": 95.0, "shank_width": 8.0, "shank_height": 8.0, "length": 150.0, "overhang": 40.0}});
+        "holder": {"cutting_edge_angle": 95.0, "shank_width": 8.0, "shank_height": 8.0, "length": 150.0, "overhang": 5.0}});
     t
 }
 

@@ -251,7 +251,9 @@ impl TurnBoreForm {
                         let from = ui_kit::checkbox(ui, tr("manufacture.turn_bore_from_drills"), &mut self.from_drills);
                         ui_kit::BackingTooltipExt::backing_on_hover_text(from, tr("manufacture.help_turn_bore_from_drills"));
                         if !self.from_drills {
-                            ui_kit::row(ui, tr("manufacture.turn_bore_start"), |ui| ui_kit::length_field(ui, &mut self.start_diameter, units, decimals));
+                            ui_kit::row(ui, tr("manufacture.turn_bore_start"), |ui| {
+                                ui_kit::length_field(ui, &mut self.start_diameter, units, decimals)
+                            });
                         }
                         said(ui, tr("manufacture.turn_bore_note"));
                     }
@@ -281,10 +283,11 @@ impl TurnBoreForm {
                     Tab::Heights => {}
                 });
                 form_tabs::below(ui, |ui| {
-                    let facts: Vec<(&str, &str)> = [(tr("manufacture.face_time"), time.as_deref()), (tr("manufacture.turn_face_passes"), passes.as_deref())]
-                        .into_iter()
-                        .filter_map(|(name, value)| value.map(|value| (name, value)))
-                        .collect();
+                    let facts: Vec<(&str, &str)> =
+                        [(tr("manufacture.face_time"), time.as_deref()), (tr("manufacture.turn_face_passes"), passes.as_deref())]
+                            .into_iter()
+                            .filter_map(|(name, value)| value.map(|value| (name, value)))
+                            .collect();
                     form_tabs::strip(ui, &mut tab, &warnings, &facts, self.worked.working());
                     for note in self.worked.get().map(|(_, preview)| preview.notes.as_slice()).unwrap_or_default() {
                         let note = super::in_units(ui, note);

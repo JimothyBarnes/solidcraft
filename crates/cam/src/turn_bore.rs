@@ -111,7 +111,14 @@ impl TurnBoreOp {
     /// The toolpath from `start` (where the tool is; `None` for its waiting point) for `tool` in a turning setup placed at
     /// `placement`, boring `profile`'s hole from the one `drilled` (a diameter: the largest the setup's drills leave before
     /// it), unless the operation gives its own.
-    pub fn toolpath(&self, start: Option<Vec3>, tool: &Tool, placement: &Placement, profile: &TurnedProfile, drilled: Option<f64>) -> Result<TurnBored> {
+    pub fn toolpath(
+        &self,
+        start: Option<Vec3>,
+        tool: &Tool,
+        placement: &Placement,
+        profile: &TurnedProfile,
+        drilled: Option<f64>,
+    ) -> Result<TurnBored> {
         self.validate(tool)?;
         let bad = |m: String| Err(Error::BadValue(m));
         if !placement.round {
