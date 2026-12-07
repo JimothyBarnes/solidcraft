@@ -49,6 +49,7 @@ mod turn_groove;
 mod turn_profile;
 mod turn_rough;
 mod turn_sim;
+mod turn_thread;
 mod turning_tool;
 mod units;
 mod warning;
@@ -103,11 +104,15 @@ pub use toolpath::{
 pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
 pub use turn_finish::{TurnFinishOp, TurnFinished};
 pub use turn_groove::{GROOVE_OVERLAP, Groove, PART_OFF_SLOW_FEED, PART_OFF_SLOW_FROM, TurnGrooveOp, TurnGrooved, TurnPartOffOp, grooves};
+pub use turn_thread::{
+    DEPTH_55, DEPTH_60, Infeed, MIN_LAST_PASS, PULL_OUT_LEADS, RUN_IN_LEADS, THREAD_FEED_CHECK, ThreadToCut, TurnThreadOp, TurnThreaded, pass_depths,
+    passes_for,
+};
 pub use turn_profile::{TurnedProfile, turned_profile};
 pub use turn_rough::{DEFAULT_LEAVE_X, DEFAULT_LEAVE_Z, DEFAULT_PULL_OFF, DEFAULT_ROUGH_DEPTH, TurnRoughOp, TurnRoughed};
 pub use turn_sim::{
     Envelope, MAX_TURN_CELLS, TURN_CELL, TurnFinding, TurnFindingKind, TurnedStock, envelopes, gouge as turn_gouge, left as turn_left,
-    simulate as simulate_turning,
+    simulate as simulate_turning, thread_below as turn_thread_below,
 };
 pub use turning_tool::{
     Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,

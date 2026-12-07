@@ -504,6 +504,9 @@ pub struct CamOpEditParams {
     /// Part-off on a lathe's parameters, whole, as `cam.op.turn_part_off` takes them.
     #[serde(default)]
     pub turn_part_off: Option<Value>,
+    /// Thread on a lathe's parameters, whole, as `cam.op.turn_thread` takes them.
+    #[serde(default)]
+    pub turn_thread: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -650,6 +653,23 @@ pub struct CamOpTurnPartOffParams {
     /// top_speed?, surface_speed?, feed_per_rev?}`.
     #[serde(default)]
     pub turn_part_off: Option<Value>,
+}
+
+/// Add Thread (outside) on a lathe to a turning setup (decision 0082 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnThreadParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a lathe's thread insert that cuts outside.
+    pub tool: u32,
+    /// `{feature?: the model's Thread feature id, or major?, pitch?, z_start?, z_end?, left_hand?, starts? typed; passes?,
+    /// first_depth?, spring_passes?, infeed?: flank|radial, pull_out?, run_in? (leads), clearance?, surface_speed?,
+    /// top_speed?}`.
+    #[serde(default)]
+    pub turn_thread: Option<Value>,
 }
 
 /// Add a contour operation to a setup (decision 0013 of the CAM work).

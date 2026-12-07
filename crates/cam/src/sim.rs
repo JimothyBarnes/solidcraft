@@ -853,6 +853,9 @@ impl Simulation {
                             found.slack = 0.0;
                         }
                     }
+                    Move::Thread { .. } => {
+                        return Err(Error::BadMove { index, reason: "a threading pass is a lathe's: the milling simulation does not run it".into() });
+                    }
                     _ => {}
                 }
                 at = step.end(at);

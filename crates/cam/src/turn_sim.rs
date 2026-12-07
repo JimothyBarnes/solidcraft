@@ -133,12 +133,13 @@ pub fn envelopes(tool: &TurningTool, stock: &TurnedStock) -> (Envelope, Envelope
 }
 
 /// Runs `path` over `stock` with the insert `insert` and the holder `holder` (their [`Envelope`]s): feed moves cut, rapids
-/// only look. Things deeper than `tolerance` are found, one a move and kind.
+/// only look. Things deeper than `tolerance` are found, one a move and kind. A threading pass leaves the bar's radius as it is
+/// (a helix is not a radius: the crests stay) and has its holder checked; [`thread_below`] checks how deep it goes.
 pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, holder: &Envelope, tolerance: f64) -> Result<Vec<TurnFinding>> {
     let mut found = Vec::new();
     for (index, (from, m)) in path.walk().enumerate() {
         let points: Vec<Zx> = match *m {
-            Move::Rapid { to } | Move::Linear { to, .. } => {
+            Move::Rapid { to } | Move::Linear { to, .. } | Move::Thread { to, .. } => {
                 let steps = steps(Zx { z: from.z, x: from.x }, Zx { z: to.z, x: to.x }, stock.cell)?;
                 (0..=steps)
                     .map(|k| k as f64 / steps as f64)
@@ -153,6 +154,7 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
             _ => continue,
         };
         let rapid = matches!(m, Move::Rapid { .. });
+        let threading = matches!(m, Move::Thread { .. });
         let mut seen = [false; 2];
         for tip in points {
             if rapid {
@@ -170,7 +172,35 @@ pub fn simulate(stock: &mut TurnedStock, path: &Toolpath, insert: &Envelope, hol
                 found.push(TurnFinding { kind: TurnFindingKind::HolderInBar, move_index: index, at, depth });
                 seen[1] = true;
             }
-            cut(stock, insert, tip);
+            if !threading {
+                cut(stock, insert, tip);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Each threading pass of `path` checked against `floor`, the least distance from the axis its tip may come to at a Z (the
+/// thread's minor radius across the thread, the part's radius elsewhere; `None` where there is no part): a pass deeper than
+/// that by more than `tolerance` is a cut below the part, found once a pass, where it is deepest (decision 0082 of the CAM
+/// work).
+pub fn thread_below(path: &Toolpath, floor: impl Fn(f64) -> Option<f64>, tolerance: f64, cell: f64) -> Result<Vec<TurnFinding>> {
+    let mut found = Vec::new();
+    for (index, (from, m)) in path.walk().enumerate() {
+        let Move::Thread { to, .. } = *m else { continue };
+        let n = steps(Zx { z: from.z, x: from.x }, Zx { z: to.z, x: to.x }, cell)?;
+        let mut deepest: Option<(Zx, f64)> = None;
+        for k in 0..=n {
+            let t = k as f64 / n as f64;
+            let tip = Zx { z: from.z + (to.z - from.z) * t, x: from.x + (to.x - from.x) * t };
+            let Some(least) = floor(tip.z) else { continue };
+            let depth = least - tip.x;
+            if depth > tolerance && deepest.is_none_or(|(_, d)| depth > d) {
+                deepest = Some((tip, depth));
+            }
+        }
+        if let Some((at, depth)) = deepest {
+            found.push(TurnFinding { kind: TurnFindingKind::Gouge, move_index: index, at, depth });
         }
     }
     Ok(found)

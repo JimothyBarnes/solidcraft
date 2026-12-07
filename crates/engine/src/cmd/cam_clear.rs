@@ -496,7 +496,7 @@ fn below_shadows(reading: &Reading, path: &[(Vec2, Vec2)], along: &Along, z: f64
 pub(super) fn first_way(toolpath: &Toolpath) -> Option<Vec3> {
     let first = toolpath.moves.iter().find_map(|m| match *m {
         Move::Rapid { to } => Some(Some(to)),
-        Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. } => Some(None),
+        Move::Linear { .. } | Move::Arc { .. } | Move::Drill { .. } | Move::Thread { .. } => Some(None),
         _ => None,
     });
     first.flatten().filter(|to| *to != toolpath.start)
