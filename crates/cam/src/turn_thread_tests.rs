@@ -135,9 +135,11 @@ fn m10_is_cut_in_eight_passes_of_the_same_chip_area_to_its_minor_diameter() {
     let (_, x, moves) = &p[0];
     assert!(close(moves[0].1.z, -13.5, 1e-9) && close(moves[0].1.x, *x, 1e-9));
     assert!(close(moves[1].1.z, -15.0, 1e-9) && close(moves[1].1.x, x + 1.5, 1e-9));
-    // A constant speed: 120 m/min at Ø 10 is 3820 rev/min, under the 3000 top speed: 3000; a 1.5 mm lead a revolution.
-    assert_eq!(done.rpm, 3000.0);
-    assert!(done.toolpath.moves.contains(&Move::Spindle { rpm: 3000.0, direction: SpindleDirection::Clockwise }));
+    // A constant speed: 120 m/min at Ø 10 is 3820 rev/min, 3000 under the top speed, held to 2116 so the slide moves no more
+    // than 3175 mm/min (125 in/min) at a 1.5 mm lead a revolution, said.
+    assert_eq!(done.rpm, 2116.0);
+    assert!(done.toolpath.moves.contains(&Move::Spindle { rpm: 2116.0, direction: SpindleDirection::Clockwise }));
+    assert!(done.notes.iter().any(|n| n.contains("held at 2116")) && done.warnings.is_empty(), "{:?} {:?}", done.notes, done.warnings);
     assert!(done.toolpath.moves.iter().all(|m| !matches!(m, Move::Thread { lead, .. } if *lead != 1.5)));
     // Its time is its threading length at 1.5 mm a revolution and 3000 rev/min.
     let s = done.toolpath.stats().unwrap();
@@ -194,9 +196,10 @@ fn a_thread_says_what_does_not_fit_and_refuses_what_cannot_be() {
     let coarse = ThreadToCut { pitch: 4.0, minor: ThreadToCut::minor_by_rule(10.0, 4.0, 60.0), ..m10() };
     let done = TurnThreadOp::default().toolpath(None, &insert60(), &placed(), &coarse).unwrap();
     assert!(done.warnings.iter().any(|w| w.text.contains("outside what the insert cuts")), "{:?}", done.warnings);
-    // A fast slide is to be checked: a 6 mm lead at 3000 rev/min is 18 000 mm/min.
+    // A speed typed that moves the slide fast is to be checked: 120 m/min typed, 3000 rev/min, a 6 mm lead is 18 000 mm/min.
     let fast = ThreadToCut { pitch: 3.0, starts: 2, minor: ThreadToCut::minor_by_rule(10.0, 3.0, 60.0), ..m10() };
-    let done = TurnThreadOp::default().toolpath(None, &insert60(), &placed(), &fast).unwrap();
+    let typed = TurnThreadOp { surface_speed: Some(120.0), ..TurnThreadOp::default() };
+    let done = typed.toolpath(None, &insert60(), &placed(), &fast).unwrap();
     assert!(done.warnings.iter().any(|w| w.text.contains("may not hold the lead")), "{:?}", done.warnings);
     // What cannot be cut: no depth, backwards, hostile numbers, a turning insert.
     for bad in [

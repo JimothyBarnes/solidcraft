@@ -310,15 +310,25 @@ impl TurnThreadOp {
                 ),
             });
         }
-        let rpm = (1000.0 * surface_speed / (std::f64::consts::PI * t.major)).min(top_speed).round().max(1.0);
-        let feed = rpm * lead;
-        if feed > THREAD_FEED_CHECK {
-            warnings.push(Warning {
-                about: About::Tool,
-                text: format!(
-                    "the slide moves {feed:.0} mm/min threading ({rpm:.0} rev/min, a {lead:.3} mm lead): above about {THREAD_FEED_CHECK:.0} mm/min (125 in/min) a lathe may not hold the lead; check your machine's, or slow the spindle"
-                ),
-            });
+        // The slide moves a lead each revolution: by default the spindle is held so it moves no faster than the check, said;
+        // a speed typed is the machinist's, warned of above it.
+        let mut rpm = (1000.0 * surface_speed / (std::f64::consts::PI * t.major)).min(top_speed).round().max(1.0);
+        let held = (THREAD_FEED_CHECK / lead).floor().max(1.0);
+        if rpm > held {
+            if self.surface_speed.is_none() && self.top_speed.is_none() {
+                notes.push(format!(
+                    "the spindle is held at {held:.0} rev/min so the slide moves no faster than {THREAD_FEED_CHECK:.0} mm/min (125 in/min) threading a {lead:.3} mm lead; type a speed to go faster where the machine can"
+                ));
+                rpm = held;
+            } else {
+                let feed = rpm * lead;
+                warnings.push(Warning {
+                    about: About::Tool,
+                    text: format!(
+                        "the slide moves {feed:.0} mm/min threading ({rpm:.0} rev/min, a {lead:.3} mm lead): above about {THREAD_FEED_CHECK:.0} mm/min (125 in/min) a lathe may not hold the lead; check your machine's, or slow the spindle"
+                    ),
+                });
+            }
         }
         let direction = if turning.hand == Hand::Left { SpindleDirection::CounterClockwise } else { SpindleDirection::Clockwise };
         // Which way it cuts: toward the chuck, a left-hand thread away from it.

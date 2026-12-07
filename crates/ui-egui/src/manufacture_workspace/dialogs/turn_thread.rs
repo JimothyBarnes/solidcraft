@@ -49,6 +49,8 @@ pub(crate) struct TurnThreadForm {
     pub surface_speed: f64,
     pub typed_top_speed: bool,
     pub typed_surface_speed: bool,
+    /// Whether the passes were typed: until then the form shows the number the pitch gives.
+    pub typed_passes: bool,
     pub(super) worked: Worked<OperationPreview>,
     drawn_setup: Option<usize>,
     threads_of: Option<usize>,
@@ -85,6 +87,7 @@ impl TurnThreadForm {
             surface_speed: 0.0,
             typed_top_speed: false,
             typed_surface_speed: false,
+            typed_passes: false,
             worked: Worked::new(),
             drawn_setup: None,
             threads_of: None,
@@ -130,7 +133,7 @@ impl TurnThreadForm {
         form.z_end = number("z_end").unwrap_or(form.z_end);
         form.hand = usize::from(base["left_hand"].as_bool().unwrap_or(false));
         form.starts = whole("starts").unwrap_or(1);
-        form.passes = whole("passes").unwrap_or(0);
+        (form.passes, form.typed_passes) = whole("passes").map_or((0, false), |n| (n, true));
         form.spring_passes = whole("spring_passes").unwrap_or(0);
         form.infeed = INFEEDS.iter().position(|i| Some(i.0) == base["infeed"].as_str()).unwrap_or(0);
         form.run_in = number("run_in").unwrap_or(RUN_IN);
@@ -180,7 +183,7 @@ impl TurnThreadForm {
         }
         set(&mut own, "left_hand", (typed && self.hand == 1).then_some(json!(true)));
         set(&mut own, "starts", (typed && self.starts > 1).then_some(json!(self.starts)));
-        set(&mut own, "passes", (self.passes > 0).then_some(json!(self.passes)));
+        set(&mut own, "passes", (self.typed_passes && self.passes > 0).then_some(json!(self.passes)));
         set(&mut own, "spring_passes", (self.spring_passes > 0).then_some(json!(self.spring_passes)));
         set(&mut own, "infeed", (self.infeed == 1).then_some(json!("radial")));
         own["run_in"] = json!(self.run_in);
@@ -213,6 +216,13 @@ impl TurnThreadForm {
             if !self.typed_surface_speed {
                 self.surface_speed = number("surface_speed").unwrap_or(self.surface_speed);
             }
+            // The passes the pitch gives, its spring passes left out.
+            if !self.typed_passes
+                && let Some(depths) = preview.numbers.get("depths").and_then(Value::as_array)
+            {
+                let main = depths.len().saturating_sub(self.spring_passes as usize);
+                self.passes = u32::try_from(main).unwrap_or(self.passes);
+            }
         }
     }
 
@@ -244,7 +254,10 @@ impl TurnThreadForm {
         let setup_labels: Vec<&str> = self.setups.iter().map(|s| s.label.as_str()).collect();
         let tool_labels = tool_labels(&self.tools);
         let tool_labels: Vec<&str> = tool_labels.iter().map(String::as_str).collect();
-        let mut thread_labels: Vec<&str> = self.threads.iter().map(|t| t.label.as_str()).collect();
+        let span = |z: f64| format_length(z, units, decimals);
+        let thread_names: Vec<String> =
+            self.threads.iter().map(|t| format!("{} (Z {} to {})", t.designation, span(t.span.0), span(t.span.1))).collect();
+        let mut thread_labels: Vec<&str> = thread_names.iter().map(String::as_str).collect();
         thread_labels.push(tr("manufacture.thread_typed"));
         let hands: Vec<&str> = HANDS.iter().map(|k| tr(*k)).collect();
         let infeeds: Vec<&str> = INFEEDS.iter().map(|(_, k)| tr(*k)).collect();
@@ -338,9 +351,10 @@ impl TurnThreadForm {
                     }
                     Tab::Passes => {
                         form_tabs::group(ui, "manufacture.group_cutting");
-                        helped(ui, "manufacture.help_turn_thread_passes", |ui| {
-                            ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 0..=200, ""))
-                        });
+                        self.typed_passes |= helped(ui, "manufacture.help_turn_thread_passes", |ui| {
+                            ui_kit::row(ui, tr("manufacture.thread_passes"), |ui| ui_kit::whole_number_field(ui, &mut self.passes, 1..=200, ""))
+                        })
+                        .changed();
                         helped(ui, "manufacture.help_thread_spring_passes", |ui| {
                             ui_kit::row(ui, tr("manufacture.thread_spring_passes"), |ui| {
                                 ui_kit::whole_number_field(ui, &mut self.spring_passes, 0..=20, "")

@@ -6860,7 +6860,7 @@ fn a_thread_on_a_lathe_cuts_the_models_thread_in_passes_posted_as_g32() {
     run(&mut s, "cam.tool.create", json!({"tool": thread60()}));
     assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_thread").iter().map(|t| t.number).collect::<Vec<_>>(), vec![9]);
     let threads = crate::cmd::manufacture_turn_threads(&s, "setup-1");
-    assert!(threads.len() == 1 && threads[0].label.starts_with("M10"), "{threads:?}");
+    assert!(threads.len() == 1 && threads[0].designation == "M10" && (threads[0].span.1 + 15.0).abs() < 1e-6, "{threads:?}");
     for op in ["cam.op.turn_rough", "cam.op.turn_finish"] {
         run(&mut s, op, json!({"setup": "setup-1", "tool": 5}));
     }
@@ -6874,7 +6874,7 @@ fn a_thread_on_a_lathe_cuts_the_models_thread_in_passes_posted_as_g32() {
         let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
         let text = posted["text"].as_str().unwrap();
         assert!(text.contains("G32") && text.contains("F1.5"), "{post}: {text}");
-        assert!(text.lines().any(|l| l.contains("G97") && l.contains("S3000")), "{post}: a constant speed");
+        assert!(text.lines().any(|l| l.contains("G97") && l.contains("S2116")), "{post}: a constant speed, the slide held to 125 in/min");
     }
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);

@@ -603,7 +603,9 @@ const OUTLINES_KEPT: usize = 16;
 #[derive(Clone, Debug)]
 pub struct TurnedThread {
     pub feature: u64,
-    pub label: String,
+    /// Its designation, and where it starts and ends along the setup's Z, mm.
+    pub designation: String,
+    pub span: (f64, f64),
     pub thread: std::result::Result<solidcraft_cam::ThreadToCut, String>,
 }
 
@@ -625,8 +627,6 @@ fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Res
         }
         let z0 = dot(rel, p.z_axis);
         let (za, zb) = (z0 + along * t.start, z0 + along * t.end);
-        let span = format!("Z {:.3} to {:.3}", za.max(zb), za.min(zb));
-        let label = format!("{} ({span})", t.designation);
         let thread = (|| {
             if t.hand == solidcraft_doc::thread_forms::ThreadHand::Both {
                 return Err(format!("{}: a right- and a left-hand thread crossing is not cut on a lathe", t.designation));
@@ -661,7 +661,7 @@ fn turned_threads(s: &Session, setup: &Setup, p: &Placement) -> std::result::Res
                 z_end: za.min(zb),
             })
         })();
-        out.push(TurnedThread { feature: t.feature, label, thread });
+        out.push(TurnedThread { feature: t.feature, designation: t.designation.clone(), span: (za.max(zb), za.min(zb)), thread });
     }
     Ok(out)
 }
