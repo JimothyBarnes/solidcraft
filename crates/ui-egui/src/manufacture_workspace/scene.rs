@@ -307,8 +307,13 @@ fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
     let (standing, to_size, cut_into) = (sc.color(c4(t.construction_geom)), sc.color(c4(t.figure_ok)), sc.color(c4(t.interference)));
     let edge = sc.color(c4(t.construction_geom));
     let stock = &sim.stock;
-    let kind = |k: usize| {
+    // The bar's radius at a cell; none where its hole has opened it right out (decision 0083).
+    let solid = |k: usize| {
         let r = stock.radius.get(k).copied().unwrap_or(0.0);
+        if r <= stock.inner.get(k).copied().unwrap_or(0.0) + TO_SIZE { 0.0 } else { r }
+    };
+    let kind = |k: usize| {
+        let r = solid(k);
         match sim.part.get(k).copied().flatten() {
             Some(part) if r < part - TO_SIZE => Left::CutInto,
             Some(part) if r > part + TO_SIZE => Left::Standing,
@@ -327,9 +332,9 @@ fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
     let mut runs: Vec<(f64, f64, f64, Left)> = Vec::new();
     let mut k = 0;
     while k < stock.radius.len() {
-        let (r, left) = (stock.radius[k], kind(k));
+        let (r, left) = (solid(k), kind(k));
         let mut end = k + step;
-        while end < stock.radius.len() && (stock.radius[end] - r).abs() < 1e-3 && kind(end) == left {
+        while end < stock.radius.len() && (solid(end) - r).abs() < 1e-3 && kind(end) == left {
             end += step;
         }
         let end = end.min(stock.radius.len());
@@ -351,9 +356,11 @@ fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
         }
         before = Some((r, left));
     }
-    // The bar's front face, to the axis.
+    // The bar's front face, to the axis or to its hole there.
     if let Some(&(_, to, r, left)) = runs.last() {
-        revolved(sc, p, &[(to, out(r)), (to, 0.0)], colour(left), edge);
+        let hole = stock.inner.last().copied().unwrap_or(0.0);
+        let hole = if hole > TO_SIZE && hole < r { hole - TO_SIZE } else { 0.0 };
+        revolved(sc, p, &[(to, out(r)), (to, hole)], colour(left), edge);
     }
 }
 
