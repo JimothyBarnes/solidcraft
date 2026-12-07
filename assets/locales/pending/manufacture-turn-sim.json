@@ -1,0 +1,50 @@
+{
+    "en": {
+        "manufacture.group_turn_found": "Found",
+        "manufacture.group_turn_left": "Left over the part",
+        "manufacture.turn_sim_gouge": "The bar is cut below the part at Z {z}, {depth} deep.",
+        "manufacture.turn_sim_left": "{left} at Z {z}",
+        "manufacture.turn_sim_note": "The bar as the setup's operations leave it, read as its radius along the spindle's axis. Prove every program on the machine first.",
+        "manufacture.turn_sim_nothing": "Nothing found: no rapid into the bar, no holder in it, no cut below the part."
+    },
+    "ar": {
+        "manufacture.group_turn_found": "ما وُجد",
+        "manufacture.group_turn_left": "المتبقي على القطعة",
+        "manufacture.turn_sim_gouge": "العمود مقطوع تحت القطعة عند Z {z}، بعمق {depth}.",
+        "manufacture.turn_sim_left": "{left} عند Z {z}",
+        "manufacture.turn_sim_note": "العمود كما تتركه عمليات الإعداد، مقروءًا كنصف قطره على طول محور العمود الدوار. جرّب كل برنامج على الآلة أولًا.",
+        "manufacture.turn_sim_nothing": "لم يُعثر على شيء: لا حركة سريعة داخل العمود، ولا حامل فيه، ولا قطع تحت القطعة."
+    },
+    "he": {
+        "manufacture.group_turn_found": "נמצא",
+        "manufacture.group_turn_left": "נשאר על החלק",
+        "manufacture.turn_sim_gouge": "המוט נחתך מתחת לחלק ב-Z {z}, בעומק {depth}.",
+        "manufacture.turn_sim_left": "{left} ב-Z {z}",
+        "manufacture.turn_sim_note": "המוט כפי שפעולות ההגדרה משאירות אותו, נקרא כרדיוס שלו לאורך ציר הציר. בדוק כל תוכנית על המכונה תחילה.",
+        "manufacture.turn_sim_nothing": "לא נמצא דבר: אין תנועה מהירה לתוך המוט, אין מחזיק בתוכו, אין חיתוך מתחת לחלק."
+    },
+    "ja": {
+        "manufacture.group_turn_found": "検出",
+        "manufacture.group_turn_left": "部品上の残り",
+        "manufacture.turn_sim_gouge": "Z {z} でバーが部品より {depth} 深く削られています。",
+        "manufacture.turn_sim_left": "Z {z} で {left}",
+        "manufacture.turn_sim_note": "セットアップの加工が残すバーを、主軸軸線に沿った半径として読んだものです。すべてのプログラムをまず機械で確認してください。",
+        "manufacture.turn_sim_nothing": "検出なし: バーへの早送りなし、ホルダの干渉なし、部品より深い切削なし。"
+    },
+    "vi": {
+        "manufacture.group_turn_found": "Phát hiện",
+        "manufacture.group_turn_left": "Còn lại trên chi tiết",
+        "manufacture.turn_sim_gouge": "Thanh bị cắt sâu hơn chi tiết tại Z {z}, sâu {depth}.",
+        "manufacture.turn_sim_left": "{left} tại Z {z}",
+        "manufacture.turn_sim_note": "Thanh như các nguyên công của thiết lập để lại, đọc theo bán kính dọc trục chính. Hãy chạy thử mọi chương trình trên máy trước.",
+        "manufacture.turn_sim_nothing": "Không phát hiện gì: không có chạy nhanh vào thanh, không có cán dao trong thanh, không cắt sâu hơn chi tiết."
+    },
+    "zh": {
+        "manufacture.group_turn_found": "发现",
+        "manufacture.group_turn_left": "零件上的余量",
+        "manufacture.turn_sim_gouge": "棒料在 Z {z} 处被车到零件以下, 深 {depth}。",
+        "manufacture.turn_sim_left": "Z {z} 处 {left}",
+        "manufacture.turn_sim_note": "设置的各工序加工后的棒料, 以沿主轴轴线的半径读出。每个程序都请先在机床上验证。",
+        "manufacture.turn_sim_nothing": "未发现问题: 没有快速移动进入棒料, 没有刀杆碰到棒料, 没有车到零件以下。"
+    }
+}

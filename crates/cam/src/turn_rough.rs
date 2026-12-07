@@ -150,19 +150,26 @@ impl TurnRoughOp {
             passes.push((x, end));
         }
         let mut warnings = s.warnings.clone();
-        warnings.extend(falls(profile, stop));
+        let mut notes = s.notes.clone();
+        // A fall toward the chuck is left for a tool that reaches (a groove for a blade): said; what is left at the end of
+        // the setup is the simulation's to check (decision 0080).
+        notes.extend(falls(profile, stop));
         // The last pass along the profile at what is left, from the front face's corner to the stop.
         let profile_pass = self.profile_pass.unwrap_or(true);
         if profile_pass {
             let path = tip_path(profile, nose, leave_x, leave_z, stop)?;
-            let (path, cut_short) = followable(&path, turning.trailing_edge_angle());
-            warnings.extend(cut_short.map(|z| Warning {
+            let followed = followable(&path, turning.trailing_edge_angle());
+            let angle = turning.trailing_edge_angle().unwrap_or(0.0);
+            warnings.extend(followed.stopped.map(|z| Warning {
                 about: About::Passes,
                 text: format!(
-                    "the profile falls toward the chuck at Z {z:.3} more steeply than the tool's trailing edge ({:.1}°) can follow: the pass along it stops there",
-                    turning.trailing_edge_angle().unwrap_or(0.0)
+                    "the profile falls toward the chuck at Z {z:.3} more steeply than the tool's trailing edge ({angle:.1}°) can follow: the pass along it stops there"
                 ),
             }));
+            notes.extend(followed.bridged.iter().map(|(from, to, _)| {
+                format!("the pass along the profile goes over the fall from Z {from:.3} to Z {to:.3}, too steep for the tool's trailing edge ({angle:.1}°)")
+            }));
+            let path = followed.path;
             if let (Some(first), Some(last)) = (path.first().map(Seg2Geom::start), path.last().map(Seg2Geom::end)) {
                 moves.push(Move::Rapid { to: at(first.y, z_start) });
                 moves.push(Move::Linear { to: at(first.y, first.x), feed: f });
@@ -175,16 +182,7 @@ impl TurnRoughOp {
         moves.extend(ending(tool));
         let toolpath = Toolpath { start: start.unwrap_or(at(x_out, z_start)), moves };
         toolpath.validate()?;
-        Ok(TurnRoughed {
-            toolpath,
-            passes,
-            profile_pass,
-            surface_speed: s.surface_speed,
-            top_speed: s.top_speed,
-            feed_per_rev: f,
-            warnings,
-            notes: s.notes,
-        })
+        Ok(TurnRoughed { toolpath, passes, profile_pass, surface_speed: s.surface_speed, top_speed: s.top_speed, feed_per_rev: f, warnings, notes })
     }
 }
 
@@ -194,8 +192,8 @@ fn lowest(seg: &Seg2) -> f64 {
 }
 
 /// Where the profile falls toward the chuck before `stop` (a groove, an undercut): roughing passes stop at the wall before
-/// it, and what is below is left for a tool that can reach it. One warning a fall.
-fn falls(profile: &TurnedProfile, stop: f64) -> Vec<Warning> {
+/// it, and what is below is left for a tool that can reach it. One note a fall.
+fn falls(profile: &TurnedProfile, stop: f64) -> Vec<String> {
     let mut out = Vec::new();
     let mut high = f64::NEG_INFINITY;
     for seg in &profile.outside {
@@ -205,25 +203,34 @@ fn falls(profile: &TurnedProfile, stop: f64) -> Vec<Warning> {
         }
         high = high.max(a.y);
         if b.y < high - 1e-6 && b.x < a.x {
-            out.push(Warning {
-                about: About::Passes,
-                text: format!(
-                    "the part's profile falls toward the chuck at Z {:.3}: the passes along Z stop at the wall before it, and leave {:.3} mm below for a tool that can reach",
-                    a.x,
-                    high - b.y
-                ),
-            });
+            out.push(format!(
+                "the part's profile falls toward the chuck at Z {:.3}: the passes along Z stop at the wall before it, and leave {:.3} mm below for a tool that can reach",
+                a.x,
+                high - b.y
+            ));
             high = b.y.max(high);
         }
     }
     out
 }
 
-/// `path` as far as a tool whose trailing edge leaves the angle `trailing` (degrees, from the -Z direction down) can follow
-/// it, and the Z where it stops when it cannot follow it all: a fall toward the chuck steeper than that would drag the
-/// trailing edge through the part.
-pub(crate) fn followable(path: &[Seg2], trailing: Option<f64>) -> (Vec<Seg2>, Option<f64>) {
-    let Some(limit) = trailing else { return (path.to_vec(), None) };
+/// What of a path a tool can follow (see [`followable`]).
+pub(crate) struct Followed {
+    /// The path as the tool follows it.
+    pub path: Vec<Seg2>,
+    /// The Z where it stops, at a fall toward the chuck that does not come back up.
+    pub stopped: Option<f64>,
+    /// Each fall it passes over, at the level it fell from: the Z it leaves the path at, the Z it comes back to it, and the
+    /// level (the tip's distance from the axis).
+    pub bridged: Vec<(f64, f64, f64)>,
+}
+
+/// `path` as a tool whose trailing edge leaves the angle `trailing` (degrees, from the -Z direction down) can follow it: a
+/// fall toward the chuck steeper than that would drag the trailing edge through the part, so the tool passes over it at the
+/// level it fell from, to where the path comes back up to that level (a groove, left for a blade, as decision 0081 has it),
+/// or stops there when the path does not come back up.
+pub(crate) fn followable(path: &[Seg2], trailing: Option<f64>) -> Followed {
+    let Some(limit) = trailing else { return Followed { path: path.to_vec(), stopped: None, bridged: Vec::new() } };
     let steepest = |seg: &Seg2| {
         (0..8)
             .map(|k| {
@@ -234,13 +241,60 @@ pub(crate) fn followable(path: &[Seg2], trailing: Option<f64>) -> (Vec<Seg2>, Op
             .fold(0.0, f64::max)
     };
     let mut out = Vec::new();
-    for seg in path {
-        if steepest(seg) > limit + 1e-6 {
-            return (out, Some(seg.start().x));
+    let mut bridged = Vec::new();
+    let (mut k, mut rest) = (0, None);
+    while let Some(seg) = rest.take().or_else(|| path.get(k).copied()) {
+        if steepest(&seg) <= limit + 1e-6 {
+            out.push(seg);
+            k += 1;
+            continue;
         }
-        out.push(*seg);
+        let from = seg.start();
+        let Some((j, t)) = comes_back(path, k, &seg, from.y) else {
+            return Followed { path: out, stopped: Some(from.x), bridged };
+        };
+        let back_on = if j == k { seg } else { path[j] };
+        let to = back_on.point_at(t);
+        if from.x - to.x > 1e-9 {
+            out.push(Seg2::Line { a: from, b: Vec2 { x: to.x, y: from.y } });
+        }
+        bridged.push((from.x, to.x, from.y));
+        k = j + 1;
+        // What is left of the segment it comes back on, unless that is nothing.
+        let left = back_on.part(t, 1.0);
+        if left.length() > 1e-6 {
+            (k, rest) = (j, Some(left));
+        }
     }
-    (out, None)
+    Followed { path: out, stopped: None, bridged }
+}
+
+/// Where `path`, from its `k`th segment (`first` in its place), having fallen below `level`, first comes back up to it: the
+/// segment's index and the parameter along it.
+fn comes_back(path: &[Seg2], k: usize, first: &Seg2, level: f64) -> Option<(usize, f64)> {
+    const SAMPLES: u32 = 64;
+    let mut below = false;
+    for (j, &next) in path.iter().enumerate().skip(k) {
+        let seg = if j == k { *first } else { next };
+        let mut before = 0.0;
+        for i in 0..=SAMPLES {
+            let t = f64::from(i) / f64::from(SAMPLES);
+            let y = seg.point_at(t).y;
+            if y < level - 1e-6 {
+                below = true;
+            } else if below && y >= level - 1e-9 {
+                // Between the sample below and this one, where it is at the level.
+                let (mut lo, mut hi) = (before, t);
+                for _ in 0..50 {
+                    let mid = 0.5 * (lo + hi);
+                    if seg.point_at(mid).y >= level - 1e-9 { hi = mid } else { lo = mid }
+                }
+                return Some((j, hi));
+            }
+            before = t;
+        }
+    }
+    None
 }
 
 /// The moves along `path` (the tip's, in the profile's coordinates: x along the axis, y from it) at the feed `feed`.

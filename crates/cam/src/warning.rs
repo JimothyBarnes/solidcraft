@@ -130,9 +130,11 @@ pub(crate) fn peak(tool: &Tool, out: f64, depth: f64) -> Option<Warning> {
 
 /// Round the outside of a part, all the way down and with no tabs.
 pub(crate) fn loose() -> Warning {
-    let text = "nothing holds a part that is cut all the way down: leave tabs, stop above its bottom, or hold it another way";
-    Warning { about: About::Holding, text: text.into() }
+    Warning { about: About::Holding, text: LOOSE.into() }
 }
+
+/// What a milling cut all the way down warns (the app has its own words for it).
+pub const LOOSE: &str = "nothing holds a part that is cut all the way down: leave tabs, stop above its bottom, or hold it another way";
 
 /// Where `tool` goes straight down `depth` into stock after a tab. Whether it cuts at its center
 /// is not among its numbers, so this is said of any tool.

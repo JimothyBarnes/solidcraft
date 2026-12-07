@@ -89,6 +89,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.turn_finish", "Finish (Turning)", crate::checked!("cam.op.turn_finish", op_turn_finish)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnFinishParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a lathe's turning insert that cuts outside, turn_finish?: {clearance?, pull_off?, stop_z?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_groove", "Groove (Turning)", crate::checked!("cam.op.turn_groove", op_turn_groove)).icon("cam_slot").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnGrooveParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's grooving blade that cuts outside, turn_groove?: {peck?, dwell?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_part_off", "Part-off (Turning)", crate::checked!("cam.op.turn_part_off", op_turn_part_off)).icon("cam_slot").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnPartOffParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a lathe's grooving or parting blade, turn_part_off?: {stop_short?, slow_from?, slow_feed?, chamfer?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.contour", "Contour", crate::checked!("cam.op.contour", op_contour)).icon("cam_contour").doc_only()
         .contract(&TypedContract::<CamOpContourParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill, contour?: {top?, bottom?, stepdown?, leave?, direction?: climb | conventional, clear?, lead?: mm (the arcs on to the wall and off it; 0 for none), tabs?: {count, width?, height?}, passes?: how many passes sideways at each level, the furthest from the wall first (outside; default 1), stepover?: mm between them (default 0.4 of the tool's diameter), side?: outside | inside, openings?: [[x, y], …] (inside: a point in each opening to go round), ramp_angle?: radians (inside: default 3 degrees), rpm?, feed?} → id of the new operation: round the outside of the part at its outline (read from the model at the cut's bottom when the toolpath is worked out), the tool going down beside the stock; or, inside, round the inside of each opening's wall (a pocket's, a window's, a round hole's: read from the model where its point is, down to the floor under the point or through the part), the tool going down a ramp along the wall"),
@@ -588,6 +594,14 @@ pub fn manufacture_hole_at(s: &Session, id: &str, at: solidcraft_kernel::api::Ve
 /// its plane. Only outlines that were read are kept, never a refusal.
 static OUTLINES: std::sync::Mutex<Vec<(u64, Vec<solidcraft_kernel::api::Loop2>)>> = std::sync::Mutex::new(Vec::new());
 const OUTLINES_KEPT: usize = 16;
+
+/// A groove's or a part-off's numbers, as an operation's preview gives them.
+fn grooved_numbers(done: &solidcraft_cam::TurnGrooved) -> Value {
+    serde_json::json!({
+        "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev,
+        "plunges": done.plunges.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>()
+    })
+}
 
 /// The profile of the part a turning setup turns (decision 0079 of the CAM work): the section of its bodies through the
 /// spindle's axis, in the plane of the axis and the work offset's X, whose own coordinates are the lathe's Z and X.
@@ -1656,6 +1670,14 @@ fn op_turn_finish(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_finish", "Finish", p)
 }
 
+fn op_turn_groove(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_groove", "Groove", p)
+}
+
+fn op_turn_part_off(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_part_off", "Part-off", p)
+}
+
 fn op_contour(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.contour", "Contour", p)
 }
@@ -1724,6 +1746,22 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => solidcraft_cam::TurnFinishOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::TurnFinish { turn_finish }))
+        }
+        "cam.op.turn_groove" => {
+            let p: crate::schema::manufacture::CamOpTurnGrooveParams = parse(cmd, "parameters", p)?;
+            let turn_groove: solidcraft_cam::TurnGrooveOp = match &p.turn_groove {
+                Some(v) => parse(cmd, "turn_groove", v)?,
+                None => solidcraft_cam::TurnGrooveOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnGroove { turn_groove }))
+        }
+        "cam.op.turn_part_off" => {
+            let p: crate::schema::manufacture::CamOpTurnPartOffParams = parse(cmd, "parameters", p)?;
+            let turn_part_off: solidcraft_cam::TurnPartOffOp = match &p.turn_part_off {
+                Some(v) => parse(cmd, "turn_part_off", v)?,
+                None => solidcraft_cam::TurnPartOffOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnPartOff { turn_part_off }))
         }
         "cam.op.contour" => {
             let p: CamOpContourParams = parse(cmd, "parameters", p)?;
@@ -2227,6 +2265,32 @@ fn worked_out(
             });
             Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
         }
+        OperationKind::TurnGroove { turn_groove } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_groove.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_groove.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            Ok(Worked {
+                numbers: grooved_numbers(&done),
+                toolpath: done.toolpath,
+                warnings: done.warnings,
+                notes: done.notes,
+                into_part: IntoPart::default(),
+            })
+        }
+        OperationKind::TurnPartOff { turn_part_off } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_part_off.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = turn_part_off.toolpath(start, tool, &placement, &profile).map_err(failed)?;
+            Ok(Worked {
+                numbers: grooved_numbers(&done),
+                toolpath: done.toolpath,
+                warnings: done.warnings,
+                notes: done.notes,
+                into_part: IntoPart::default(),
+            })
+        }
         OperationKind::Chamfer { chamfer } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             let levels = Levels::of(op, &placement);
@@ -2310,9 +2374,9 @@ fn worked_out(
 
 // The Manufacture types a view of a setup is made of, for the UI above the engine.
 pub use solidcraft_cam::{
-    About, BUILTIN_MACHINES, Blade, BodyPart, Drawn, Engaged, GENERIC_MILL, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, Machine,
-    MachineKind, Placement, ThreadProfile, ToolShape, TurningHolder, TurningKind, TurningSide, TurningTool, Warning, Zx,
-    machine as manufacture_machine, measure as manufacture_measure, read_insert_code, thinned, thread_size as manufacture_thread_size,
+    About, BUILTIN_MACHINES, Blade, BodyPart, Drawn, Engaged, GENERIC_MILL, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape,
+    LOOSE as MANUFACTURE_LOOSE, Machine, MachineKind, Placement, ThreadProfile, ToolShape, TurningHolder, TurningKind, TurningSide, TurningTool,
+    Warning, Zx, machine as manufacture_machine, measure as manufacture_measure, read_insert_code, thinned, thread_size as manufacture_thread_size,
 };
 
 /// The shape of `tool`, a tool as `cam.tool.create` takes it, for a form to draw before it is made;
@@ -2389,6 +2453,8 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_face" => solidcraft_cam::TurnFaceOp::default().validate(tool).is_ok(),
         "turn_rough" => solidcraft_cam::TurnRoughOp::default().validate(tool).is_ok(),
         "turn_finish" => solidcraft_cam::TurnFinishOp::default().validate(tool).is_ok(),
+        "turn_groove" => solidcraft_cam::TurnGrooveOp::default().validate(tool).is_ok(),
+        "turn_part_off" => solidcraft_cam::TurnPartOffOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078).
@@ -2798,7 +2864,10 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
     // A bar turned on a lathe is simulated as it turns, round (decision 0078 of the CAM work: P2's step 5); a block milled
     // from it would be wrong, not a picture of what the lathe does.
     if setup.kind == solidcraft_cam::SetupKind::Turning {
-        return Err(format!("{} turns on a lathe: Simulate does not simulate turning yet (its toolpaths are drawn, and post)", setup.name));
+        return Err(format!(
+            "{} turns on a lathe: its simulation is the bar's radius along the axis (Simulate's window, Post Process), not cam.simulate's milling stock",
+            setup.name
+        ));
     }
     let (taken, _) = taken(setup, only)?;
     let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
@@ -2824,6 +2893,83 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
 /// The operations of `setup` a simulation or a program takes (decision 0074 of the CAM work): those `only` names, in the
 /// setup's order, or every one not suppressed where it names none; and what to say of a suppressed one it names. An id the
 /// setup does not have is refused.
+/// A turning setup simulated (decision 0080 of the CAM work): the bar as its operations leave it, what was found, and what
+/// each operation leaves over the part's profile.
+#[derive(Clone, Debug)]
+pub struct TurnSimulated {
+    pub placement: Placement,
+    pub stock: solidcraft_cam::TurnedStock,
+    /// The part's radius at each of the stock's cells (at its middle); `None` off the part.
+    pub part: Vec<Option<f64>>,
+    /// Each thing found, with its operation's name.
+    pub findings: Vec<(String, solidcraft_cam::TurnFinding)>,
+    /// After each operation, its name, the most stock left over the part's profile and where, and for a finish what it may
+    /// leave (the tolerance and the fillet its nose leaves in an inside corner, (√2 - 1) of the nose's radius from the
+    /// corner): in a setup with a finish, more than that left at the end is to be checked.
+    pub left: Vec<(String, Option<(solidcraft_cam::Zx, f64)>, Option<f64>)>,
+    /// What counts as a cut where it should be: the simulation's cell and a micron, mm.
+    pub tolerance: f64,
+    /// The deepest cut below the part's profile, if there is one.
+    pub gouge: Option<(solidcraft_cam::Zx, f64)>,
+    /// What could not be simulated, and why.
+    pub notes: Vec<String>,
+}
+
+/// A turning setup's simulation, of its operations `only` where given: the bar from its stock, each operation's toolpath
+/// swept with its insert, and what that finds. Why not, for a setup that mills or a part with no turned profile.
+pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]>) -> std::result::Result<TurnSimulated, String> {
+    const CMD: &str = "cam.simulate";
+    let d = manufacture_data(&s.doc)?;
+    let setup = d.setups.iter().find(|x| x.id == id).ok_or_else(|| format!("the design has no setup '{id}'"))?;
+    if setup.kind != SetupKind::Turning {
+        return Err(format!("{} mills: it is simulated as a milling setup", setup.name));
+    }
+    let (taken, _) = taken(setup, only)?;
+    let placement = cam_origin::place(s, CMD, setup).map_err(said)?.placement;
+    let profile = turned_profile_of(s, CMD, setup, &placement)?;
+    let radius = 0.5 * (placement.stock.max.x - placement.stock.min.x);
+    let mut stock = solidcraft_cam::TurnedStock::bar(placement.stock.min.z, placement.stock.max.z, radius).map_err(|e| e.to_string())?;
+    // A cell and a micron's rounding, as the milling simulation's tolerance is its cell's.
+    let tolerance = stock.cell + 1e-3;
+    let (mut placed, mut at) = (Some(placement), None);
+    let (mut findings, mut left, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for op in taken {
+        let worked = match work(s, CMD, &d, setup, op, at, &mut placed) {
+            Ok(worked) => worked,
+            Err(e) => {
+                notes.push(format!("{}: not simulated: {}", op.name, said(e)));
+                at = None;
+                continue;
+            }
+        };
+        at = Some(worked.toolpath.moves.iter().fold(worked.toolpath.start, |p, m| m.end(p)));
+        let Some(turning) = d.tool(op.tool).ok().and_then(|t| t.turning.as_ref()) else {
+            notes.push(format!("{}: not simulated: its tool is not a lathe's", op.name));
+            continue;
+        };
+        let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
+        let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, tolerance).map_err(|e| e.to_string())?;
+        findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
+        // To the back: a pass along the profile cuts to size as far as there (its nose rounds what is past it).
+        let stop = profile.back;
+        let check = matches!(op.operation, OperationKind::TurnFinish { .. }).then(|| tolerance + 0.42 * turning.nose_radius());
+        left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, stop), check));
+    }
+    let gouge = solidcraft_cam::turn_gouge(&stock, &profile, tolerance);
+    let part = (0..stock.radius.len()).map(|k| profile.radius_at(stock.z_of(k))).collect();
+    Ok(TurnSimulated { placement, stock, part, findings, left, tolerance, gouge, notes })
+}
+
+/// A thing a turning simulation found, said as a program's notes say things (mm, the WCS's Z and X as a radius).
+pub fn turn_finding_said(operation: &str, f: &solidcraft_cam::TurnFinding) -> String {
+    let what = match f.kind {
+        solidcraft_cam::TurnFindingKind::RapidIntoBar => "a rapid into the bar",
+        solidcraft_cam::TurnFindingKind::HolderInBar => "the holder in the bar",
+        solidcraft_cam::TurnFindingKind::Gouge => "a cut below the part",
+    };
+    format!("{operation}, move {}: {what} at Z {:.3} X {:.3}, {:.3} mm deep", f.move_index, f.at.z, f.at.x, f.depth)
+}
+
 fn taken<'a>(setup: &'a Setup, only: Option<&[String]>) -> std::result::Result<(Vec<&'a Operation>, Vec<String>), String> {
     if let Some(missing) = only.into_iter().flatten().find(|id| !setup.operations.iter().any(|op| op.id == **id)) {
         return Err(format!("setup '{}' has no operation '{missing}'", setup.id));
@@ -3145,6 +3291,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnFace { .. } => ("a facing on a lathe", "turn_face"),
         OperationKind::TurnRough { .. } => ("a roughing on a lathe", "turn_rough"),
         OperationKind::TurnFinish { .. } => ("a finish on a lathe", "turn_finish"),
+        OperationKind::TurnGroove { .. } => ("a groove on a lathe", "turn_groove"),
+        OperationKind::TurnPartOff { .. } => ("a part-off on a lathe", "turn_part_off"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3159,6 +3307,8 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_face, "turn_face"),
         (&p.turn_rough, "turn_rough"),
         (&p.turn_finish, "turn_finish"),
+        (&p.turn_groove, "turn_groove"),
+        (&p.turn_part_off, "turn_part_off"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3224,6 +3374,16 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnFinish { turn_finish } => {
             if let Some(v) = &p.turn_finish {
                 *turn_finish = parse(CMD, "turn_finish", v)?;
+            }
+        }
+        OperationKind::TurnGroove { turn_groove } => {
+            if let Some(v) = &p.turn_groove {
+                *turn_groove = parse(CMD, "turn_groove", v)?;
+            }
+        }
+        OperationKind::TurnPartOff { turn_part_off } => {
+            if let Some(v) = &p.turn_part_off {
+                *turn_part_off = parse(CMD, "turn_part_off", v)?;
             }
         }
     }
@@ -3628,9 +3788,34 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
     // Where it can't be, as with no bodies, that is said, and the program is posted as it is.
     let placement = placed.map_or_else(|| cam_origin::place(s, cmd, setup).map(|at| at.placement).map_err(said), Ok);
     let (found, spots) = if turning {
-        // The revolved simulation is a later step of turning (decision 0078 of the CAM work): said every time.
-        let said = "Turning is not simulated yet: read the program, and prove it on the machine first (graphics, single block, an air cut)";
-        (vec![said.to_string()], Vec::new())
+        // The bar as its radius along the axis (decision 0080 of the CAM work): what it finds is to be checked, what each
+        // operation leaves is said.
+        match manufacture_turn_simulation(s, &p.setup, p.operations.as_deref()) {
+            Ok(sim) => {
+                let mut found: Vec<String> = sim.findings.iter().map(|(op, f)| turn_finding_said(op, f)).collect();
+                found.extend(sim.gouge.map(|(at, depth)| format!("the bar cut below the part at Z {:.3} X {:.3}, {depth:.3} mm deep", at.z, at.x)));
+                found.extend(sim.notes);
+                // What each operation leaves is said. In a setup that finishes the part, what is left at its end past what a
+                // finish leaves is to be checked (a groove a finish goes over is the Groove's after it).
+                for (op, left, _) in &sim.left {
+                    let Some((at, most)) = left else { continue };
+                    let said = format!("after {op}, the most stock left over the part: {most:.3} mm at Z {:.3}", at.z);
+                    only_noted.push(said.clone());
+                    notes.push(said);
+                }
+                let beyond = sim.left.iter().filter_map(|(_, _, check)| *check).reduce(f64::max);
+                if let (Some(beyond), Some((last, Some((at, most)), _))) = (beyond, sim.left.last())
+                    && *most > beyond
+                {
+                    notes.push(format!(
+                        "at the end of the setup (after {last}), {most:.3} mm of stock is left over the part at Z {:.3}: more than a finish leaves",
+                        at.z
+                    ));
+                }
+                (found, Vec::new())
+            }
+            Err(why) => (vec![format!("The simulation could not be run: {why}")], Vec::new()),
+        }
     } else {
         match placement.and_then(|placement| Ok((blank_of(s, cmd, setup, &placement, None)?, placement))) {
             Ok((blank, placement)) => Playback::new(placement, blank, cut).found(),

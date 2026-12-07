@@ -6651,9 +6651,9 @@ fn face_on_a_lathe_faces_the_bar_down_to_the_part_in_passes_across_the_axis() {
 
 /// Decision 0078: Face on a lathe posts with a lathe's post, in diameters, its top speed before its surface speed, read back;
 /// a mill's post is refused for the turning setup, as a lathe's is for a milling one, each saying which to choose; and the
-/// program says turning is not simulated yet.
+/// program says what the turning simulation found (decision 0080: since then, simulated).
 #[test]
-fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
+fn a_turning_setups_program_is_a_lathes_and_says_what_its_simulation_found() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 50, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
     run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
@@ -6664,7 +6664,10 @@ fn a_turning_setups_program_is_a_lathes_and_says_it_is_not_simulated_yet() {
         let text = posted["text"].as_str().unwrap();
         let at = |line: &str| text.lines().position(|l| l.starts_with(line)).unwrap_or_else(|| panic!("{post}: no {line}\n{text}"));
         assert!(at("T0505") < at("G99") && at("G50 S3000") + 1 == at("G96 S300 M3") && at("G0 X46.") < at("Z3."), "{post}\n{text}");
-        assert!(posted["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("not simulated yet"))), "{posted}");
+        assert!(
+            posted["notes"].as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("most stock left over the part"))),
+            "{posted}"
+        );
     }
     let said = refused(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_mill"}));
     assert!(said.contains("choose a lathe's post"), "{said}");
@@ -6706,4 +6709,128 @@ fn rough_and_finish_on_a_lathe_follow_the_models_profile_and_post() {
         assert!(text.lines().any(|l| l.starts_with("G2 ") || l.starts_with("G3 ")), "{post}: arcs\n{text}");
         assert!(text.lines().any(|l| l.contains("X25.")) && text.lines().any(|l| l.contains("X40.")), "{post}: the diameters\n{text}");
     }
+}
+
+/// Decision 0080: a turning setup simulated as the bar's radius along the axis. The stepped shaft faced, roughed and
+/// finished: nothing found, nothing cut below the part; after Rough 0.2 left over the diameters, after Finish no more than the
+/// nose rounds into the shoulder's corner. A rapid sent through the bar is found, and the program says each.
+#[test]
+fn a_turning_setup_is_simulated_as_its_bar_and_says_what_it_finds() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    for op in ["cam.op.turn_face", "cam.op.turn_rough", "cam.op.turn_finish"] {
+        run(&mut s, op, json!({"setup": "setup-1", "tool": 5}));
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none() && sim.notes.is_empty(), "{:?} {:?} {:?}", sim.findings, sim.gouge, sim.notes);
+    let tol = sim.stock.cell + 1e-3;
+    let close = |a: f64, b: f64| (a - b).abs() <= tol;
+    assert!(
+        close(sim.stock.radius_at(-10.0), 12.5) && close(sim.stock.radius_at(-35.0), 20.0),
+        "{} {}",
+        sim.stock.radius_at(-10.0),
+        sim.stock.radius_at(-35.0)
+    );
+    assert_eq!(sim.stock.radius_at(0.5), 0.0, "faced");
+    let after: Vec<f64> = sim.left.iter().map(|(_, left, _)| left.map_or(f64::NAN, |(_, most)| most)).collect();
+    // After Rough, what it leaves on the diameters (0.2, the most of what it leaves) and, in the shoulder's inside corner, that
+    // and the fillet its nose leaves there ((√2 - 1) of the nose's radius); after Finish, only the nose's fillet.
+    assert!(after[1] >= 0.2 - tol && after[1] <= 0.2 + 0.42 * 25.4 / 32.0 + tol, "after Rough: {after:?}");
+    assert!(after[2] <= 0.42 * 25.4 / 32.0 + tol, "after Finish: {after:?}");
+    assert_eq!(after.len(), 3);
+    assert!(after[2] <= 25.4 / 32.0 + tol, "after Finish: {after:?}");
+    let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": "haas_lathe"}));
+    let notes: Vec<&str> = posted["notes"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(notes.iter().any(|n| n.contains("most stock left over the part")), "{notes:?}");
+    assert!(posted["warnings"].as_array().unwrap().is_empty(), "{posted}");
+    // A hand-made rapid through the bar, after the facing.
+    run(
+        &mut s,
+        "cam.op.manual",
+        json!({"setup": "setup-1", "tool": 5, "toolpath": {"start": [23.0, 0.0, 3.0], "moves": [
+        {"kind": "tool_change", "tool": 5}, {"kind": "rapid", "to": [5.0, 0.0, -10.0]}]}}),
+    );
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.iter().any(|(_, f)| f.kind == solidcraft_cam::TurnFindingKind::RapidIntoBar), "{:?}", sim.findings);
+}
+
+/// A 3 mm grooving and parting blade with 0.2 mm corners, reaching 25 deep (past a Ø 42 bar's centre), as T7.
+fn blade3() -> Value {
+    let mut t = cnmg432();
+    (t["number"], t["name"], t["length_offset"], t["diameter_offset"]) = (json!(7), json!("Groove 3 mm"), json!(7), json!(7));
+    t["turning"] = json!({"kind": "groove", "side": "outside", "hand": "right",
+        "blade": {"width": 3.0, "depth": 25.0, "corner_radius": 0.2},
+        "holder": {"cutting_edge_angle": 90.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 0.0}});
+    t
+}
+
+/// Decision 0081: Groove and Part-off on a lathe. The stepped shaft with a groove 5 wide and 3 deep in its Ø 40 (Z -30 to
+/// -35 in the WCS); T7 a 3 mm blade. Groove plunges at Z -35 and -33 to its floor at X 17; Part-off plunges at Z -53 to
+/// past the centre by the blade's corner; both post and read back, and the simulation finds nothing wrong with them. (A
+/// blade reaching only 20 could not part the Ø 42 bar: its holder would meet the bar, which the simulation says.)
+#[test]
+fn a_groove_and_a_part_off_on_a_lathe_follow_the_models_groove_and_back() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}));
+    run(&mut s, "solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": blade3()}));
+    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_groove").iter().map(|t| t.number).collect::<Vec<_>>(), vec![7]);
+    run(&mut s, "cam.op.turn_groove", json!({"setup": "setup-1", "tool": 7}));
+    run(&mut s, "cam.op.turn_part_off", json!({"setup": "setup-1", "tool": 7}));
+    let plunges = |id: &str, s: &mut Session| -> Vec<(f64, f64)> {
+        let t = run(s, "cam.op.toolpath", json!({"id": id}));
+        t["numbers"]["plunges"].as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
+    };
+    let groove = plunges("op-1", &mut s);
+    assert!(groove.len() == 2 && (groove[0].0 + 35.0).abs() < 1e-6 && (groove[1].0 + 33.0).abs() < 1e-6, "{groove:?}");
+    assert!(groove.iter().all(|p| (p.1 - 17.0).abs() < 1e-6), "{groove:?}");
+    let part = plunges("op-2", &mut s);
+    assert!(part.len() == 1 && (part[0].0 + 53.0).abs() < 1e-6 && (part[0].1 + 0.201).abs() < 1e-6, "{part:?}");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        assert!(posted["text"].as_str().unwrap().contains("X34."), "{post}: the groove's floor, a diameter");
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+}
+
+/// Decision 0081: a finish goes over a groove it cannot follow, and what is left at the end of the setup is what is checked.
+/// The grooved shaft, T5 a CNMG in a 95° holder and T7 the blade. Rough and Finish alone leave the groove: the program says
+/// the stock left at the end is more than a finish leaves (2.5 mm, in the middle of the groove 5 wide, from its walls). With Groove and Part-off after them, it says no such thing, and
+/// the Finish's note says it went over the groove.
+#[test]
+fn a_finish_goes_over_a_groove_and_what_is_left_at_the_end_is_checked() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}));
+    run(&mut s, "solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    run(&mut s, "cam.tool.create", json!({"tool": blade3()}));
+    for op in ["cam.op.turn_rough", "cam.op.turn_finish"] {
+        run(&mut s, op, json!({"setup": "setup-1", "tool": 5}));
+    }
+    let said = |s: &mut Session, key: &str| -> Vec<String> {
+        let posted = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_lathe"}));
+        posted[key].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_owned).collect()
+    };
+    let warnings = said(&mut s, "warnings");
+    assert!(warnings.iter().any(|w| w.contains("at the end of the setup (after Finish 2)") && w.contains("2.500 mm")), "{warnings:?}");
+    run(&mut s, "cam.op.turn_groove", json!({"setup": "setup-1", "tool": 7}));
+    run(&mut s, "cam.op.turn_part_off", json!({"setup": "setup-1", "tool": 7}));
+    let warnings = said(&mut s, "warnings");
+    assert!(!warnings.iter().any(|w| w.contains("at the end of the setup") || w.contains("stops there")), "{warnings:?}");
+    let finish = run(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
+    assert!(finish["notes"].to_string().contains("goes over the fall"), "{finish}");
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
 }

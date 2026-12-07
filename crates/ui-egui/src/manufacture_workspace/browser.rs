@@ -314,6 +314,7 @@ fn operation_icon(operation: &impl serde::Serialize) -> &'static str {
     match (kept["kind"].as_str().unwrap_or_default(), kept["contour"]["side"].as_str()) {
         ("face" | "turn_face", _) => "cam_face",
         ("turn_rough" | "turn_finish", _) => "cam_contour",
+        ("turn_groove" | "turn_part_off", _) => "cam_slot",
         ("contour", Some("inside")) => "cam_bore",
         ("contour", _) => "cam_contour",
         ("pocket", _) => "cam_pocket",

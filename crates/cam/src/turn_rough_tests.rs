@@ -163,8 +163,44 @@ fn the_profiles_arcs_turn_the_way_they_are_drawn() {
 #[test]
 fn a_fall_toward_the_chuck_is_said_and_not_followed_past_what_the_tool_can() {
     // A groove 3 deep and 5 wide in the Ø 40 behind the shoulder: the passes stop at the wall before it, and the pass along
-    // the profile stops at its steep side (the CNMG in a 95° holder trails at 5°).
-    let grooved = turned_profile(&[ring(&[
+    // the profile cannot follow its steep side (the CNMG in a 95° holder trails at 5°), so it goes over it at the level it
+    // fell from and on along the Ø 40 and its 0.2 to the back.
+    let grooved = grooved();
+    let r = TurnRoughOp::default().toolpath(None, &cnmg(), &placed(1.0), &grooved).unwrap();
+    assert!(r.notes.iter().any(|n| n.contains("falls toward the chuck at Z -30.000") && n.contains("3.000 mm")), "{:?}", r.notes);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert!(r.notes.iter().any(|n| n.contains("goes over the fall")), "{:?}", r.notes);
+    let (over_groove, behind) = lowest_cuts(&r.toolpath, (-34.0, -31.0), -36.0);
+    assert!(over_groove >= 20.2 - 1e-6, "into the groove: {over_groove}");
+    assert!(close(behind, 20.2, 1e-6), "the Ø 40 behind the groove: {behind}");
+}
+
+/// The lowest X of the cutting moves' ends between `span`'s two Zs, and behind `behind`.
+fn lowest_cuts(path: &Toolpath, span: (f64, f64), behind: f64) -> (f64, f64) {
+    let (mut at, mut over, mut back) = (path.start, f64::INFINITY, f64::INFINITY);
+    for m in &path.moves {
+        let to = m.end(at);
+        if matches!(m, Move::Linear { .. } | Move::Arc { .. }) {
+            // Along a cut, at its ends and in between.
+            for k in 0..=16 {
+                let t = f64::from(k) / 16.0;
+                let (z, x) = (at.z + (to.z - at.z) * t, at.x + (to.x - at.x) * t);
+                if z > span.0 && z < span.1 {
+                    over = over.min(x);
+                }
+                if z < behind {
+                    back = back.min(x);
+                }
+            }
+        }
+        at = to;
+    }
+    (over, back)
+}
+
+/// A groove 3 deep and 5 wide in the stepped shaft's Ø 40, Z -30 to -35.
+fn grooved() -> TurnedProfile {
+    turned_profile(&[ring(&[
         (0.0, -12.5),
         (0.0, 12.5),
         (-20.0, 12.5),
@@ -178,10 +214,7 @@ fn a_fall_toward_the_chuck_is_said_and_not_followed_past_what_the_tool_can() {
         (-20.0, -20.0),
         (-20.0, -12.5),
     ])])
-    .unwrap();
-    let r = TurnRoughOp::default().toolpath(None, &cnmg(), &placed(1.0), &grooved).unwrap();
-    assert!(r.warnings.iter().any(|w| w.text.contains("falls toward the chuck at Z -30.000") && w.text.contains("3.000 mm")), "{:?}", r.warnings);
-    assert!(r.warnings.iter().any(|w| w.text.contains("trailing edge")), "{:?}", r.warnings);
+    .unwrap()
 }
 
 #[test]

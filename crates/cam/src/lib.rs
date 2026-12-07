@@ -45,8 +45,10 @@ mod tool;
 mod toolpath;
 mod turn_face;
 mod turn_finish;
+mod turn_groove;
 mod turn_profile;
 mod turn_rough;
+mod turn_sim;
 mod turning_tool;
 mod units;
 mod warning;
@@ -100,14 +102,19 @@ pub use toolpath::{
 };
 pub use turn_face::{DEFAULT_TOP_SPEED, DEFAULT_TURN_CLEARANCE, DEFAULT_TURN_FACE_FINISH, DEFAULT_TURN_FACE_STEP, TurnFaceOp, TurnFaced};
 pub use turn_finish::{TurnFinishOp, TurnFinished};
+pub use turn_groove::{GROOVE_OVERLAP, Groove, PART_OFF_SLOW_FEED, PART_OFF_SLOW_FROM, TurnGrooveOp, TurnGrooved, TurnPartOffOp, grooves};
 pub use turn_profile::{TurnedProfile, turned_profile};
 pub use turn_rough::{DEFAULT_LEAVE_X, DEFAULT_LEAVE_Z, DEFAULT_PULL_OFF, DEFAULT_ROUGH_DEPTH, TurnRoughOp, TurnRoughed};
+pub use turn_sim::{
+    Envelope, MAX_TURN_CELLS, TURN_CELL, TurnFinding, TurnFindingKind, TurnedStock, envelopes, gouge as turn_gouge, left as turn_left,
+    simulate as simulate_turning,
+};
 pub use turning_tool::{
     Blade, Hand, INSERT_SHAPES, Insert, InsertCode, InsertShape, ThreadProfile, TurningHolder, TurningKind, TurningSide, TurningTool, Zx,
     read_insert_code, thinned,
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
-pub use warning::{About, Warning, rest_warning};
+pub use warning::{About, LOOSE, Warning, rest_warning};
 
 /// Why a toolpath or a value was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

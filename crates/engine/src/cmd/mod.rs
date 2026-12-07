@@ -275,13 +275,14 @@ pub use cam_posts::{CamPostEntry, CamPostLibrary, CamPostProperty, MAX_POST_PROP
 pub use cam_tools::manufacture_number_note;
 pub use manufacture::{
     About, BUILTIN_MACHINES, Blade, BodyPart, Drawn, Engaged, Finding, FindingKind, GENERIC_MILL, Hand, INSERT_SHAPES, Insert, InsertCode,
-    InsertShape, Machine, MachineKind, OperationPreview, OperationView, PickedChain, Placement, Playback, PlaybackOperation, ProgramFinding,
-    ProgramPreview, SetupView, Simulated, SimulatedOperation, ThreadProfile, ToolAt, ToolChoice, ToolShape, TurningHolder, TurningKind, TurningSide,
-    TurningTool, Warning, Zx, findings_of, manufacture_chain_at, manufacture_data, manufacture_hole_at, manufacture_holes, manufacture_machine,
-    manufacture_measure, manufacture_opening_at, manufacture_openings, manufacture_playback, manufacture_playback_of, manufacture_pocket_at,
-    manufacture_pockets, manufacture_preview, manufacture_program, manufacture_rim_at, manufacture_rims, manufacture_rims_with,
-    manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at, manufacture_slots, manufacture_thread_size,
-    manufacture_tool_rows, manufacture_tool_shape, manufacture_tools, manufacture_view, read_insert_code, thinned,
+    InsertShape, MANUFACTURE_LOOSE, Machine, MachineKind, OperationPreview, OperationView, PickedChain, Placement, Playback, PlaybackOperation,
+    ProgramFinding, ProgramPreview, SetupView, Simulated, SimulatedOperation, ThreadProfile, ToolAt, ToolChoice, ToolShape, TurnSimulated,
+    TurningHolder, TurningKind, TurningSide, TurningTool, Warning, Zx, findings_of, manufacture_chain_at, manufacture_data, manufacture_hole_at,
+    manufacture_holes, manufacture_machine, manufacture_measure, manufacture_opening_at, manufacture_openings, manufacture_playback,
+    manufacture_playback_of, manufacture_pocket_at, manufacture_pockets, manufacture_preview, manufacture_program, manufacture_rim_at,
+    manufacture_rims, manufacture_rims_with, manufacture_setup_preview, manufacture_simulation, manufacture_sketches, manufacture_slot_at,
+    manufacture_slots, manufacture_thread_size, manufacture_tool_rows, manufacture_tool_shape, manufacture_tools, manufacture_turn_simulation,
+    manufacture_view, read_insert_code, thinned, turn_finding_said,
 };
 mod shaft_spline;
 pub(crate) use clipboard::component_path_form;

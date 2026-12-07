@@ -80,6 +80,8 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurningTool(_)) => "turning_tool",
         Some(Dialog::TurnFace(_)) => "turn_face",
         Some(Dialog::TurnProfile(_)) => "turn_profile",
+        Some(Dialog::TurnGroove(_)) => "turn_groove",
+        Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
         Some(Dialog::Pocket(_)) => "pocket",
@@ -120,6 +122,13 @@ fn turn_profile_form(h: &mut Harness) -> &mut TurnProfileForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnProfile(form)) => form,
         _ => panic!("Rough or Finish on a lathe is not open"),
+    }
+}
+
+fn turn_groove_form(h: &mut Harness) -> &mut TurnGrooveForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::TurnGroove(form)) => form,
+        _ => panic!("Groove or Part-off on a lathe is not open"),
     }
 }
 
@@ -7882,4 +7891,106 @@ fn rough_and_finish_on_a_lathe_come_from_the_turning_panel_and_follow_the_part()
     let ops = data(&mut h)["setups"][0]["operations"].clone();
     let kinds: Vec<&str> = ops.as_array().unwrap().iter().filter_map(|o| o["operation"]["kind"].as_str()).collect();
     assert_eq!(kinds, ["turn_rough", "turn_finish"]);
+}
+
+#[test]
+fn groove_and_part_off_on_a_lathe_come_from_the_turning_panels_menu() {
+    // Decision 0081 of the CAM work. The stepped shaft with a groove 5 wide and 3 deep in its Ø 40, on the ST-10; T7 a 3 mm
+    // blade reaching 25. Groove from the Turning panel's menu: two plunges, Create. Part-off from the same menu: one plunge,
+    // a chamfer typed, Create. Both kept as the lathe's operations they are, the chamfer with Part-off.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
+    h.app.run("solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}))
+        .unwrap();
+    h.app.run("solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]})).unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    let zeros = json!({"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
+                       "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0});
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 7, "name": "Groove 3 mm", "kind": "turning", "geometry": zeros, "flutes": 1,
+        "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 7, "diameter_offset": 7, "coolant": "flood",
+        "cutting_data": [{"material": "any", "surface_speed": 120.0, "chip_load": 0.08, "plunge_factor": 1.0, "ramp_factor": 1.0}],
+        "overrides": {"rpm": null, "feed": null},
+        "turning": {"kind": "groove", "side": "outside", "hand": "right",
+                    "blade": {"width": 3.0, "depth": 25.0, "corner_radius": 0.2},
+                    "holder": {"cutting_edge_angle": 90.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 0.0}}}}),
+        )
+        .unwrap();
+    h.frames(2);
+    panel_menu(&mut h, "TURNING", "cam.op.turn_groove");
+    assert_eq!(open(&h), "turn_groove");
+    h.frames(3);
+    let form = turn_groove_form(&mut h);
+    assert!(!form.part_off && form.missing().is_none(), "{:?}", form.missing());
+    assert!(h.widget("2").is_some(), "two plunges");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    panel_menu(&mut h, "TURNING", "cam.op.turn_part_off");
+    h.frames(3);
+    let form = turn_groove_form(&mut h);
+    assert!(form.part_off);
+    form.chamfer = 0.5;
+    h.frames(3);
+    assert!(h.widget("1").is_some(), "one plunge");
+    // Its warning (listed under every tab) is its own, that the part comes off the bar, not a milling cut's that nothing
+    // holds the part.
+    assert!(h.widget(tr("manufacture.contour_loose")).is_none(), "the milling words for a lathe's part-off");
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    let kinds: Vec<&str> = ops.as_array().unwrap().iter().filter_map(|o| o["operation"]["kind"].as_str()).collect();
+    assert_eq!(kinds, ["turn_groove", "turn_part_off"]);
+    assert_eq!(ops[1]["operation"]["turn_part_off"]["chamfer"], json!(0.5), "{ops}");
+}
+
+#[test]
+fn simulate_on_a_turning_setup_draws_the_bar_as_its_operations_leave_it() {
+    // Decision 0080 of the CAM work. The stepped shaft faced, roughed and finished on the ST-10: Simulate opens the turning
+    // simulation, which finds nothing, says what each operation leaves, and draws the bar round in place of the stock.
+    let mut h = harness();
+    h.app.run("solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
+        .unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();
+    let zeros = json!({"diameter": 0.0, "corner_radius": 0.0, "flute_length": 0.0, "shoulder_length": 0.0, "overall_length": 0.0,
+                       "shank_diameter": 0.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0});
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 1, "name": "CNMG 120408 · L 95°", "kind": "turning", "geometry": zeros, "flutes": 1,
+        "holder": {"stick_out": 0.0, "segments": []}, "length_offset": 1, "diameter_offset": 1, "coolant": "flood",
+        "cutting_data": [{"material": "any", "surface_speed": 200.0, "chip_load": 0.25, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null},
+        "turning": {"kind": "insert", "side": "outside", "hand": "right",
+                    "insert": {"shape": "C", "inscribed": 12.7, "thickness": 4.7625, "nose_radius": 0.79375, "clearance": 0.0},
+                    "holder": {"cutting_edge_angle": 95.0, "shank_width": 20.0, "shank_height": 20.0, "length": 125.0, "overhang": 5.0}}}}),
+        )
+        .unwrap();
+    for op in ["cam.op.turn_face", "cam.op.turn_rough", "cam.op.turn_finish"] {
+        h.app.run(op, json!({"setup": "setup-1", "tool": 1})).unwrap();
+    }
+    h.frames(2);
+    let before = scene::counts(&h.app).0;
+    ribbon(&mut h, "cam.simulate");
+    assert_eq!(open(&h), "turn_sim");
+    h.frames(5);
+    assert!(h.widget(tr("manufacture.turn_sim_nothing")).is_some(), "nothing found");
+    assert!(h.widget("Rough 2").is_some() && h.widget("Finish 3").is_some(), "what each leaves");
+    assert!(scene::counts(&h.app).0 > before, "the bar drawn round, cut");
+    press(&mut h, tr("ui.close"));
+    assert_eq!(open(&h), "none");
 }
