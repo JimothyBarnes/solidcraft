@@ -1,0 +1,68 @@
+{
+    "en": {
+        "cmd.cam_op_turn_bore": "Bore (Turning)",
+        "help.cam.op.turn_bore": "Opens the hole a drill left to the part's inside on a lathe with a boring bar: rough passes along the hole, then a finish along its walls and bottom. Choose a turning setup and a boring bar; drill the hole first.",
+        "manufacture.help_turn_bore_finish": "After the rough passes, one pass along the inside at its size. Off: only the roughing, for a finish with another tool.",
+        "manufacture.help_turn_bore_from_drills": "Start in the largest hole the setup's drills leave before this bore. Off: type the diameter it starts in.",
+        "manufacture.no_boring_bar": "No boring bar: make one with New Tool (an insert that cuts inside).",
+        "manufacture.turn_bore_finish": "Finish pass",
+        "manufacture.turn_bore_from_drills": "From the drilled hole",
+        "manufacture.turn_bore_note": "The bar leaves the hole along Z, never across it. Check its reach against the hole's depth in the simulation.",
+        "manufacture.turn_bore_start": "Starts in Ø"
+    },
+    "ar": {
+        "cmd.cam_op_turn_bore": "تجويف (خراطة)",
+        "help.cam.op.turn_bore": "يوسّع الثقب الذي تركه المثقب إلى الشكل الداخلي للقطعة على المخرطة بقضيب تجويف: مرّات خشنة على طول الثقب، ثم تشطيب على جدرانه وقاعه. اختر إعداد خراطة وقضيب تجويف؛ اثقب الثقب أولًا.",
+        "manufacture.help_turn_bore_finish": "بعد المرّات الخشنة، مرّة على طول الداخل بمقاسه. عند الإيقاف: التخشين فقط، للتشطيب بأداة أخرى.",
+        "manufacture.help_turn_bore_from_drills": "البدء في أكبر ثقب تتركه مثاقب الإعداد قبل هذا التجويف. عند الإيقاف: اكتب القطر الذي يبدأ فيه.",
+        "manufacture.no_boring_bar": "لا يوجد قضيب تجويف: أنشئ واحدًا بأداة جديدة (لقمة تقطع من الداخل).",
+        "manufacture.turn_bore_finish": "مرّة التشطيب",
+        "manufacture.turn_bore_from_drills": "من الثقب المثقوب",
+        "manufacture.turn_bore_note": "يخرج القضيب من الثقب على طول Z، لا عرضيًا أبدًا. تحقق من مدى وصوله مقابل عمق الثقب في المحاكاة.",
+        "manufacture.turn_bore_start": "يبدأ في Ø"
+    },
+    "he": {
+        "cmd.cam_op_turn_bore": "קידוח פנימי (חריטה)",
+        "help.cam.op.turn_bore": "מרחיב את החור שהשאיר המקדח לצורה הפנימית של החלק במחרטה במוט קידוח: מעברי גרובה לאורך החור, ואז גימור לאורך דפנותיו ותחתיתו. בחר הגדרת חריטה ומוט קידוח; קדח את החור קודם.",
+        "manufacture.help_turn_bore_finish": "אחרי מעברי הגרובה, מעבר אחד לאורך הפנים במידתו. כבוי: גרובה בלבד, לגימור בכלי אחר.",
+        "manufacture.help_turn_bore_from_drills": "להתחיל בחור הגדול ביותר שמקדחי ההגדרה משאירים לפני קידוח זה. כבוי: הקלד את הקוטר שבו הוא מתחיל.",
+        "manufacture.no_boring_bar": "אין מוט קידוח: צור אחד עם כלי חדש (תותב שחותך מבפנים).",
+        "manufacture.turn_bore_finish": "מעבר גימור",
+        "manufacture.turn_bore_from_drills": "מהחור הקדוח",
+        "manufacture.turn_bore_note": "המוט יוצא מהחור לאורך Z, לעולם לא לרוחבו. בדוק את טווח ההגעה שלו מול עומק החור בסימולציה.",
+        "manufacture.turn_bore_start": "מתחיל ב-Ø"
+    },
+    "ja": {
+        "cmd.cam_op_turn_bore": "中ぐり (旋削)",
+        "help.cam.op.turn_bore": "旋盤でボーリングバーを使い、ドリルがあけた穴を部品の内形まで広げます: 穴に沿った荒パス、その後に壁と底の仕上げ。旋削セットアップとボーリングバーを選びます。先に穴をあけてください。",
+        "manufacture.help_turn_bore_finish": "荒パスの後、内形に沿って寸法どおりに一度削ります。オフ: 荒加工のみ (別の工具で仕上げる場合)。",
+        "manufacture.help_turn_bore_from_drills": "この中ぐりより前にセットアップのドリルがあける最大の穴から始めます。オフ: 開始する穴径を入力します。",
+        "manufacture.no_boring_bar": "ボーリングバーがありません: 新しい工具で作成してください (内側を削るチップ)。",
+        "manufacture.turn_bore_finish": "仕上げパス",
+        "manufacture.turn_bore_from_drills": "ドリル穴から",
+        "manufacture.turn_bore_note": "バーは穴から Z 方向に抜け、横切ることはありません。穴の深さに対する突き出しをシミュレーションで確認してください。",
+        "manufacture.turn_bore_start": "開始穴径"
+    },
+    "vi": {
+        "cmd.cam_op_turn_bore": "Tiện lỗ",
+        "help.cam.op.turn_bore": "Mở rộng lỗ mũi khoan để lại tới biên dạng trong của chi tiết trên máy tiện bằng dao tiện lỗ: các lượt thô dọc theo lỗ, rồi lượt tinh dọc thành và đáy. Chọn một thiết lập tiện và một dao tiện lỗ; khoan lỗ trước.",
+        "manufacture.help_turn_bore_finish": "Sau các lượt thô, một lượt dọc biên dạng trong đúng kích thước. Tắt: chỉ tiện thô, để tiện tinh bằng dao khác.",
+        "manufacture.help_turn_bore_from_drills": "Bắt đầu trong lỗ lớn nhất mà các mũi khoan của thiết lập để lại trước lượt tiện lỗ này. Tắt: nhập đường kính lỗ bắt đầu.",
+        "manufacture.no_boring_bar": "Không có dao tiện lỗ: tạo một dao bằng Dao mới (mảnh dao cắt bên trong).",
+        "manufacture.turn_bore_finish": "Lượt tinh",
+        "manufacture.turn_bore_from_drills": "Từ lỗ đã khoan",
+        "manufacture.turn_bore_note": "Thân dao rời lỗ dọc theo Z, không bao giờ ngang qua. Kiểm tra tầm với so với độ sâu lỗ trong mô phỏng.",
+        "manufacture.turn_bore_start": "Bắt đầu trong Ø"
+    },
+    "zh": {
+        "cmd.cam_op_turn_bore": "镗孔 (车削)",
+        "help.cam.op.turn_bore": "在车床上用镗刀把钻头留下的孔扩大到零件的内形: 沿孔的粗车刀路，然后精车孔壁和孔底。选择车削设置和镗刀；请先钻孔。",
+        "manufacture.help_turn_bore_finish": "粗车之后，沿内形按尺寸车一刀。关闭: 只粗车，用其他刀具精车。",
+        "manufacture.help_turn_bore_from_drills": "从此次镗孔之前设置中钻头留下的最大孔开始。关闭: 输入起始孔径。",
+        "manufacture.no_boring_bar": "没有镗刀: 请用新建刀具创建一把 (内孔车削刀片)。",
+        "manufacture.turn_bore_finish": "精车刀路",
+        "manufacture.turn_bore_from_drills": "从已钻的孔",
+        "manufacture.turn_bore_note": "镗刀沿 Z 方向退出孔，从不横穿。请在仿真中检查其伸出长度与孔深。",
+        "manufacture.turn_bore_start": "起始孔径"
+    }
+}

@@ -6922,3 +6922,42 @@ fn a_drill_on_a_lathe_drills_the_models_hole_on_the_axis() {
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.gouge.is_some_and(|(_, depth)| (depth - 1.0).abs() < 0.03), "{:?}", sim.gouge);
 }
+
+/// A boring bar: a CCMT with a 0.4 nose in a Ø 8 bar, cutting inside, as T6.
+fn bar8() -> Value {
+    let mut t = cnmg432();
+    (t["number"], t["name"], t["length_offset"], t["diameter_offset"]) = (json!(6), json!("Boring bar Ø 8"), json!(6), json!(6));
+    t["turning"] = json!({"kind": "insert", "side": "inside", "hand": "right",
+        "insert": {"shape": "C", "inscribed": 6.35, "thickness": 2.38, "nose_radius": 0.4, "clearance": 7.0},
+        "holder": {"cutting_edge_angle": 95.0, "shank_width": 8.0, "shank_height": 8.0, "length": 150.0, "overhang": 40.0}});
+    t
+}
+
+/// Decision 0083: the stepped shaft with a Ø 16 hole 20 deep on its axis, drilled Ø 10 (T3) and bored (T6, a Ø 8 bar): the
+/// bore starts in the drilled hole, passes at X 6, 7 and 7.8 (1 mm a side, 0.2 left) and a finish to Ø 16; both lathe posts
+/// write it and read it back, and the simulation finds nothing and leaves the hole Ø 16.
+#[test]
+fn a_bore_on_a_lathe_opens_the_drilled_hole_to_the_models() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 16, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": drill10()}));
+    run(&mut s, "cam.tool.create", json!({"tool": bar8()}));
+    assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_bore").iter().map(|t| t.number).collect::<Vec<_>>(), vec![6]);
+    run(&mut s, "cam.op.turn_drill", json!({"setup": "setup-1", "tool": 3}));
+    run(&mut s, "cam.op.turn_bore", json!({"setup": "setup-1", "tool": 6}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
+    let levels: Vec<f64> = t["numbers"]["passes"].as_array().unwrap().iter().map(|p| p[0].as_f64().unwrap()).collect();
+    assert_eq!(t["numbers"]["start_diameter"], json!(10.0), "{t}");
+    assert!(levels.len() == 3 && [6.0, 7.0, 7.8].iter().zip(&levels).all(|(w, g)| (w - g).abs() < 1e-9), "{levels:?}");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        assert!(posted["text"].as_str().unwrap().contains("X16."), "{post}: the bore's finish at Ø 16");
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+    let k = ((-10.0 - sim.stock.z0) / sim.stock.cell) as usize;
+    assert!((sim.stock.inner[k] - 8.0).abs() < 0.03, "the hole Ø 16: {}", sim.stock.inner[k]);
+}

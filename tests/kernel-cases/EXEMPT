@@ -64,6 +64,7 @@ cam.op.pocket                     CAM setups, tools and toolpaths, no B-rep made
 cam.op.slot                       CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
 cam.op.thread                     CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
 cam.op.toolpath                   CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
+cam.op.turn_bore                  CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
 cam.op.turn_drill                 CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
 cam.op.turn_face                  CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs
 cam.op.turn_finish                CAM setups, tools and toolpaths, no B-rep made: its tests in crates/engine/src/cmd/manufacture_tests.rs

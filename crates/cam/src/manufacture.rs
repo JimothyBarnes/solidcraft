@@ -169,6 +169,8 @@ pub enum OperationKind {
     TurnThread { turn_thread: crate::turn_thread::TurnThreadOp },
     /// On a lathe: a drill on the spindle's axis (decision 0083).
     TurnDrill { turn_drill: crate::turn_drill::TurnDrillOp },
+    /// On a lathe: the part's hole bored out with a boring bar (decision 0083).
+    TurnBore { turn_bore: crate::turn_bore::TurnBoreOp },
 }
 
 impl OperationKind {
@@ -183,6 +185,7 @@ impl OperationKind {
                 | OperationKind::TurnPartOff { .. }
                 | OperationKind::TurnThread { .. }
                 | OperationKind::TurnDrill { .. }
+                | OperationKind::TurnBore { .. }
         )
     }
 }
@@ -443,6 +446,7 @@ impl ManufactureData {
                 OperationKind::TurnPartOff { turn_part_off } => turn_part_off.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::TurnThread { turn_thread } => turn_thread.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::TurnDrill { turn_drill } => turn_drill.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::TurnBore { turn_bore } => turn_bore.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
             }
         }
         Ok(())

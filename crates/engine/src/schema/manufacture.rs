@@ -510,6 +510,9 @@ pub struct CamOpEditParams {
     /// Drill on a lathe's parameters, whole, as `cam.op.turn_drill` takes them.
     #[serde(default)]
     pub turn_drill: Option<Value>,
+    /// Bore on a lathe's parameters, whole, as `cam.op.turn_bore` takes them.
+    #[serde(default)]
+    pub turn_bore: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -656,6 +659,22 @@ pub struct CamOpTurnPartOffParams {
     /// top_speed?, surface_speed?, feed_per_rev?}`.
     #[serde(default)]
     pub turn_part_off: Option<Value>,
+}
+
+/// Add Bore (ID) on a lathe to a turning setup (decision 0083 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpTurnBoreParams {
+    /// The turning setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a boring bar.
+    pub tool: u32,
+    /// `{depth?, leave_x?, leave_z?, finish?, start_diameter?, pull_off?, clearance?, stop_z?, surface_speed?, top_speed?,
+    /// feed_per_rev?}`.
+    #[serde(default)]
+    pub turn_bore: Option<Value>,
 }
 
 /// Add Drill on a lathe (on the spindle's axis) to a turning setup (decision 0083 of the CAM work).

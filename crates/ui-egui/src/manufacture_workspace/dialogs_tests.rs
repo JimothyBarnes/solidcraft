@@ -83,6 +83,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurnGroove(_)) => "turn_groove",
         Some(Dialog::TurnThread(_)) => "turn_thread",
         Some(Dialog::TurnDrill(_)) => "turn_drill",
+        Some(Dialog::TurnBore(_)) => "turn_bore",
         Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
