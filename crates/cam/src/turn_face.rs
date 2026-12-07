@@ -12,7 +12,7 @@ use solidcraft_kernel_api::Vec3;
 use crate::placement::Placement;
 use crate::tool::{Tool, ToolKind};
 use crate::toolpath::{Coolant, MAX_SPINDLE_RPM, MAX_SURFACE_SPEED, Move, SpindleDirection, Toolpath};
-use crate::turning_tool::{Hand, TurningKind, TurningSide};
+use crate::turning_tool::{Hand, TurningKind, TurningSide, TurningTool};
 use crate::units::MAX_COORDINATE;
 use crate::warning::{About, Warning};
 use crate::{Error, Result};
@@ -85,19 +85,115 @@ pub struct TurnFaced {
     pub notes: Vec<String>,
 }
 
+/// `tool`'s turning part, when it is a lathe's turning insert that cuts outside, as `what` (an operation's name) takes;
+/// why not, when it is not.
+pub(crate) fn outside_insert<'a>(tool: &'a Tool, what: &str) -> Result<&'a TurningTool> {
+    let bad = |m: String| Err(Error::BadValue(m));
+    let Some(turning) = tool.turning.as_ref().filter(|_| tool.kind == ToolKind::Turning) else {
+        return bad(format!("tool {} is not a lathe's tool: {what} takes a turning insert in its holder", tool.number));
+    };
+    if turning.kind != TurningKind::Insert {
+        return bad(format!("tool {} is a grooving or threading tool: {what} takes a turning insert", tool.number));
+    }
+    if turning.side != TurningSide::Outside {
+        return bad(format!("tool {} is a boring bar: {what} takes a tool that cuts outside", tool.number));
+    }
+    Ok(turning)
+}
+
+/// Checks a turning operation's own spindle and feed, where it gives them.
+pub(crate) fn check_turning(top_speed: Option<f64>, surface_speed: Option<f64>, feed_per_rev: Option<f64>) -> Result<()> {
+    let bad = |m: String| Err(Error::BadValue(m));
+    if !top_speed.is_none_or(|v| v > 0.0 && v <= MAX_SPINDLE_RPM) {
+        return bad(format!("the top speed must be above 0 and at most {MAX_SPINDLE_RPM} rev/min"));
+    }
+    if !surface_speed.is_none_or(|v| v > 0.0 && v <= MAX_SURFACE_SPEED) {
+        return bad(format!("the surface speed must be above 0 and at most {MAX_SURFACE_SPEED} m/min"));
+    }
+    if !feed_per_rev.is_none_or(|v| v > 0.0 && v <= MAX_FEED_PER_REV) {
+        return bad(format!("the feed must be above 0 and at most {MAX_FEED_PER_REV} mm a revolution"));
+    }
+    Ok(())
+}
+
+/// How a turning operation runs the spindle and feeds.
+pub(crate) struct Spindle {
+    pub surface_speed: f64,
+    pub top_speed: f64,
+    pub feed_per_rev: f64,
+    pub direction: SpindleDirection,
+    pub warnings: Vec<Warning>,
+    pub notes: Vec<String>,
+}
+
+/// The spindle and the feed of a turning operation with `tool` (turning part `turning`) in a setup placed at `placement`:
+/// the operation's own, else the tool's first cutting data, else start values (said); the top speed the operation's, else
+/// the machine's or [`DEFAULT_TOP_SPEED`], the lower (above the machine's is said, not changed).
+pub(crate) fn spindle(tool: &Tool, turning: &TurningTool, placement: &Placement, own: [Option<f64>; 3]) -> Spindle {
+    let [surface, top, feed] = own;
+    let data = tool.cutting_data.first();
+    let mut notes = Vec::new();
+    let surface_speed = match (surface, data) {
+        (Some(v), _) => v,
+        (None, Some(d)) => d.surface_speed,
+        (None, None) => {
+            notes.push(format!("tool {} has no cutting data: {START_SURFACE_SPEED} m/min was used", tool.number));
+            START_SURFACE_SPEED
+        }
+    };
+    let feed_per_rev = match (feed, data) {
+        (Some(v), _) => v,
+        (None, Some(d)) => d.chip_load,
+        (None, None) => {
+            notes.push(format!("tool {} has no cutting data: {START_FEED_PER_REV} mm a revolution was used", tool.number));
+            START_FEED_PER_REV
+        }
+    };
+    let machine_top = placement.max_rpm;
+    let top_speed = top.unwrap_or(DEFAULT_TOP_SPEED.min(machine_top));
+    let mut warnings = Vec::new();
+    if top_speed > machine_top + 1e-9 {
+        warnings.push(Warning {
+            about: About::Tool,
+            text: format!(
+                "the top speed ({top_speed:.0} rev/min) is above the machine's ({machine_top:.0} rev/min): the control holds it at its own"
+            ),
+        });
+    }
+    // A right-hand tool, its insert toward the machine, cuts with the spindle turning M03 (`research/gcode-lathe.md` §3).
+    let direction = if turning.hand == Hand::Left { SpindleDirection::CounterClockwise } else { SpindleDirection::Clockwise };
+    Spindle { surface_speed, top_speed, feed_per_rev, direction, warnings, notes }
+}
+
+/// The moves that start a lathe's tool: the turret to it, feeds a revolution, the spindle at its surface speed, the coolant.
+pub(crate) fn starting(tool: &Tool, s: &Spindle) -> Vec<Move> {
+    let mut moves = vec![
+        Move::ToolChange { tool: tool.number },
+        Move::FeedPerRev { on: true },
+        Move::SurfaceSpeed { speed: s.surface_speed, top: s.top_speed, direction: s.direction },
+    ];
+    if tool.coolant != Coolant::Off {
+        moves.push(Move::Coolant { mode: tool.coolant });
+    }
+    moves
+}
+
+/// The moves that end a lathe's tool: the coolant off and the spindle stopped (feeds stay a revolution's: a lathe's next
+/// operation feeds so too, and says so if not).
+pub(crate) fn ending(tool: &Tool) -> Vec<Move> {
+    let mut moves = Vec::new();
+    if tool.coolant != Coolant::Off {
+        moves.push(Move::Coolant { mode: Coolant::Off });
+    }
+    moves.push(Move::SpindleStop);
+    moves
+}
+
 impl TurnFaceOp {
     /// Checks the parameters, with `tool` to face with: a lathe's insert tool that cuts outside.
     pub fn validate(&self, tool: &Tool) -> Result<()> {
         let bad = |m: String| Err(Error::BadValue(m));
-        let Some(turning) = tool.turning.as_ref().filter(|_| tool.kind == ToolKind::Turning) else {
-            return bad(format!("tool {} is not a lathe's tool: Face on a lathe takes a turning insert in its holder", tool.number));
-        };
-        if turning.kind != TurningKind::Insert {
-            return bad(format!("tool {} is a grooving or threading tool: Face takes a turning insert", tool.number));
-        }
-        if turning.side != TurningSide::Outside {
-            return bad(format!("tool {} is a boring bar: Face takes a tool that cuts outside", tool.number));
-        }
+        outside_insert(tool, "Face on a lathe")?;
         let within = |v: Option<f64>, lo: f64, hi: f64| v.is_none_or(|v| (lo..=hi).contains(&v));
         if !within(self.step, MIN_STEP, MAX_COORDINATE) {
             return bad(format!("the step must be at least {MIN_STEP} mm"));
@@ -108,16 +204,7 @@ impl TurnFaceOp {
         if !within(self.past_centre, 0.0, MAX_CLEAR) || !within(self.clearance, 0.0, MAX_CLEAR) {
             return bad(format!("the clearance and the distance past the centre must be 0 to {MAX_CLEAR} mm"));
         }
-        if !self.top_speed.is_none_or(|v| v > 0.0 && v <= MAX_SPINDLE_RPM) {
-            return bad(format!("the top speed must be above 0 and at most {MAX_SPINDLE_RPM} rev/min"));
-        }
-        if !self.surface_speed.is_none_or(|v| v > 0.0 && v <= MAX_SURFACE_SPEED) {
-            return bad(format!("the surface speed must be above 0 and at most {MAX_SURFACE_SPEED} m/min"));
-        }
-        if !self.feed_per_rev.is_none_or(|v| v > 0.0 && v <= MAX_FEED_PER_REV) {
-            return bad(format!("the feed must be above 0 and at most {MAX_FEED_PER_REV} mm a revolution"));
-        }
-        Ok(())
+        check_turning(self.top_speed, self.surface_speed, self.feed_per_rev)
     }
 
     /// The toolpath from `start` (where the tool is; `None` for its waiting point above the stock and before its face) for
@@ -152,36 +239,10 @@ impl TurnFaceOp {
         if finish > SAME || passes.is_empty() {
             passes.push(face);
         }
-        // The spindle and the feed: the operation's, else the tool's first cutting data, else start values (said).
-        let data = tool.cutting_data.first();
-        let mut notes = Vec::new();
-        let surface_speed = match (self.surface_speed, data) {
-            (Some(v), _) => v,
-            (None, Some(d)) => d.surface_speed,
-            (None, None) => {
-                notes.push(format!("tool {} has no cutting data: {START_SURFACE_SPEED} m/min was used", tool.number));
-                START_SURFACE_SPEED
-            }
-        };
-        let feed_per_rev = match (self.feed_per_rev, data) {
-            (Some(v), _) => v,
-            (None, Some(d)) => d.chip_load,
-            (None, None) => {
-                notes.push(format!("tool {} has no cutting data: {START_FEED_PER_REV} mm a revolution was used", tool.number));
-                START_FEED_PER_REV
-            }
-        };
-        let machine_top = placement.max_rpm;
-        let top_speed = self.top_speed.unwrap_or(DEFAULT_TOP_SPEED.min(machine_top));
-        let mut warnings = Vec::new();
-        if top_speed > machine_top + 1e-9 {
-            warnings.push(Warning {
-                about: About::Tool,
-                text: format!(
-                    "the top speed ({top_speed:.0} rev/min) is above the machine's ({machine_top:.0} rev/min): the control holds it at its own"
-                ),
-            });
-        }
+        let spindle = spindle(tool, turning, placement, [self.surface_speed, self.top_speed, self.feed_per_rev]);
+        let (surface_speed, top_speed, feed_per_rev) = (spindle.surface_speed, spindle.top_speed, spindle.feed_per_rev);
+        let mut warnings = spindle.warnings.clone();
+        let notes = spindle.notes.clone();
         if feed_per_rev > 2.0 * turning.nose_radius().max(0.05) {
             warnings.push(Warning {
                 about: About::Tool,
@@ -199,16 +260,7 @@ impl TurnFaceOp {
         let past = self.past_centre.unwrap_or(turning.nose_radius());
         let (x_out, x_end, z_clear) = (radius + clear, -past, front + clear);
         let at = |x: f64, z: f64| Vec3 { x, y: 0.0, z };
-        // A right-hand tool, its insert toward the machine, cuts with the spindle turning M03 (`research/gcode-lathe.md` §3).
-        let direction = if turning.hand == Hand::Left { SpindleDirection::CounterClockwise } else { SpindleDirection::Clockwise };
-        let mut moves = vec![
-            Move::ToolChange { tool: tool.number },
-            Move::FeedPerRev { on: true },
-            Move::SurfaceSpeed { speed: surface_speed, top: top_speed, direction },
-        ];
-        if tool.coolant != Coolant::Off {
-            moves.push(Move::Coolant { mode: tool.coolant });
-        }
+        let mut moves = starting(tool, &spindle);
         // Above the stock in X and before its face in Z; then each pass: in along Z outside the stock, across to past the
         // axis, off the face in Z, and back out in X in the air just faced.
         moves.push(Move::Rapid { to: at(x_out, z_clear) });
@@ -219,11 +271,7 @@ impl TurnFaceOp {
             moves.push(Move::Rapid { to: at(x_out, z + clear) });
         }
         moves.push(Move::Rapid { to: at(x_out, z_clear) });
-        if tool.coolant != Coolant::Off {
-            moves.push(Move::Coolant { mode: Coolant::Off });
-        }
-        // Feeds stay a revolution's: a lathe's next operation feeds so too, and says so if not.
-        moves.push(Move::SpindleStop);
+        moves.extend(ending(tool));
         let toolpath = Toolpath { start: start.unwrap_or(at(x_out, z_clear)), moves };
         toolpath.validate()?;
         Ok(TurnFaced { toolpath, passes, surface_speed, top_speed, feed_per_rev, warnings, notes })
