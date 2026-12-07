@@ -90,14 +90,21 @@ impl TurnFinishOp {
         let f = s.feed_per_rev;
         let mut warnings = s.warnings.clone();
         let path = tip_path(profile, nose, 0.0, 0.0, stop)?;
-        let (path, cut_short) = followable(&path, turning.trailing_edge_angle());
-        warnings.extend(cut_short.map(|z| Warning {
+        let followed = followable(&path, turning.trailing_edge_angle());
+        let angle = turning.trailing_edge_angle().unwrap_or(0.0);
+        warnings.extend(followed.stopped.map(|z| Warning {
             about: About::Passes,
             text: format!(
-                "the profile falls toward the chuck at Z {z:.3} more steeply than the tool's trailing edge ({:.1}°) can follow: the finish stops there",
-                turning.trailing_edge_angle().unwrap_or(0.0)
+                "the profile falls toward the chuck at Z {z:.3} more steeply than the tool's trailing edge ({angle:.1}°) can follow: the finish stops there"
             ),
         }));
+        let mut notes = s.notes.clone();
+        // A fall it goes over is a groove for a blade (decision 0081): said, not a warning; what is left at the end of the
+        // setup is the simulation's to say.
+        notes.extend(followed.bridged.iter().map(|(from, to, _)| {
+            format!("the finish goes over the fall from Z {from:.3} to Z {to:.3}, too steep for the tool's trailing edge ({angle:.1}°): a groove is cut with a blade (Groove on a lathe)")
+        }));
+        let path = followed.path;
         // An inside round smaller than the nose: the nose rounds it bigger.
         for seg in &profile.outside {
             if let Seg2::Arc { radius, sweep, center, .. } = *seg
@@ -140,16 +147,7 @@ impl TurnFinishOp {
             })
             .sum();
         let roughness = if nose > 0.0 { 1000.0 * f * f / (8.0 * nose) } else { f64::INFINITY };
-        Ok(TurnFinished {
-            toolpath,
-            length,
-            roughness,
-            surface_speed: s.surface_speed,
-            top_speed: s.top_speed,
-            feed_per_rev: f,
-            warnings,
-            notes: s.notes,
-        })
+        Ok(TurnFinished { toolpath, length, roughness, surface_speed: s.surface_speed, top_speed: s.top_speed, feed_per_rev: f, warnings, notes })
     }
 }
 

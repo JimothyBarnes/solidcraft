@@ -7903,12 +7903,11 @@ fn groove_and_part_off_on_a_lathe_come_from_the_turning_panels_menu() {
     h.app
         .run("solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
         .unwrap();
+    h.app.run("solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"})).unwrap();
     h.app
-        .run("solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}))
+        .run("solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}))
         .unwrap();
-    h.app
-        .run("solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "join", "targets": ["Shaft"]}))
-        .unwrap();
+    h.app.run("solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]})).unwrap();
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     h.app.preferences.manufacture_units = "mm".into();
     h.app.run("cam.setup.create", json!({"machine": "haas_st10"})).unwrap();

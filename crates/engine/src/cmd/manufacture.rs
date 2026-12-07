@@ -2902,8 +2902,8 @@ pub struct TurnSimulated {
     /// Each thing found, with its operation's name.
     pub findings: Vec<(String, solidcraft_cam::TurnFinding)>,
     /// After each operation, its name, the most stock left over the part's profile and where, and for a finish what it may
-    /// leave before that is to be checked (the tolerance and the fillet its nose leaves in an inside corner, (√2 - 1) of the
-    /// nose's radius from the corner); a roughing's is as meant.
+    /// leave (the tolerance and the fillet its nose leaves in an inside corner, (√2 - 1) of the nose's radius from the
+    /// corner): in a setup with a finish, more than that left at the end is to be checked.
     pub left: Vec<(String, Option<(solidcraft_cam::Zx, f64)>, Option<f64>)>,
     /// What counts as a cut where it should be: the simulation's cell and a micron, mm.
     pub tolerance: f64,
@@ -3792,14 +3792,22 @@ fn posted_program(s: &Session, cmd: &str, p: &CamPostParams) -> Result<(Posted, 
                 let mut found: Vec<String> = sim.findings.iter().map(|(op, f)| turn_finding_said(op, f)).collect();
                 found.extend(sim.gouge.map(|(at, depth)| format!("the bar cut below the part at Z {:.3} X {:.3}, {depth:.3} mm deep", at.z, at.x)));
                 found.extend(sim.notes);
-                // What a finish leaves past the tolerance is to be checked; what a roughing leaves is as meant, only said.
-                for (op, left, check) in &sim.left {
+                // What each operation leaves is said. In a setup that finishes the part, what is left at its end past what a
+                // finish leaves is to be checked (a groove a finish goes over is the Groove's after it).
+                for (op, left, _) in &sim.left {
                     let Some((at, most)) = left else { continue };
                     let said = format!("after {op}, the most stock left over the part: {most:.3} mm at Z {:.3}", at.z);
-                    if !check.is_some_and(|beyond| *most > beyond) {
-                        only_noted.push(said.clone());
-                    }
+                    only_noted.push(said.clone());
                     notes.push(said);
+                }
+                let beyond = sim.left.iter().filter_map(|(_, _, check)| *check).reduce(f64::max);
+                if let (Some(beyond), Some((last, Some((at, most)), _))) = (beyond, sim.left.last())
+                    && *most > beyond
+                {
+                    notes.push(format!(
+                        "at the end of the setup (after {last}), {most:.3} mm of stock is left over the part at Z {:.3}: more than a finish leaves",
+                        at.z
+                    ));
                 }
                 (found, Vec::new())
             }

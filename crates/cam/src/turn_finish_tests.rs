@@ -146,6 +146,40 @@ fn a_chamfer_is_finished_with_the_nose_touching_it_all_along() {
 }
 
 #[test]
+fn a_finish_goes_over_a_groove_it_cannot_follow_and_on_to_the_back() {
+    // A groove 3 deep and 5 wide in the stepped shaft's Ø 40, Z -30 to -35: the CNMG in a 95° holder trails at 5°, so the
+    // finish goes over the groove at the level it fell from (the Ø 40's, its nose on the groove's lip) and on along the Ø 40
+    // to the back; the groove is said, for a blade, and is not a warning.
+    let points = [(0.0, -12.5), (0.0, 12.5), (-20.0, 12.5), (-20.0, 20.0), (-30.0, 20.0), (-30.0, 17.0), (-35.0, 17.0), (-35.0, 20.0)];
+    let mut p: Vec<Vec2> = points.iter().map(|&(x, y)| v(x, y)).collect();
+    p.extend([v(-50.0, 20.0), v(-50.0, -20.0), v(-20.0, -20.0), v(-20.0, -12.5)]);
+    let grooved = turned_profile(&[Loop2 { segs: (0..p.len()).map(|k| Seg2::Line { a: p[k], b: p[(k + 1) % p.len()] }).collect() }]).unwrap();
+    let f = TurnFinishOp::default().toolpath(None, &cnmg(), &placed(1.0), &grooved).unwrap();
+    assert!(f.warnings.iter().all(|w| !w.text.contains("trailing edge")), "{:?}", f.warnings);
+    assert!(f.notes.iter().any(|n| n.contains("goes over the fall") && n.contains("Groove on a lathe")), "{:?}", f.notes);
+    // Its cuts: over the groove never below the Ø 40, and behind it at the Ø 40 (the tip's X, the nose compensated).
+    let (mut at, mut over, mut behind) = (f.toolpath.start, f64::INFINITY, f64::INFINITY);
+    for m in &f.toolpath.moves {
+        let to = m.end(at);
+        if matches!(m, Move::Linear { .. } | Move::Arc { .. }) {
+            for k in 0..=16 {
+                let t = f64::from(k) / 16.0;
+                let (z, x) = (at.z + (to.z - at.z) * t, at.x + (to.x - at.x) * t);
+                if z > -34.0 && z < -31.0 {
+                    over = over.min(x);
+                }
+                if z < -36.0 && z > -49.0 {
+                    behind = behind.min(x);
+                }
+            }
+        }
+        at = to;
+    }
+    assert!(over >= 20.0 - 1e-6, "into the groove: {over}");
+    assert!(close(behind, 20.0, 1e-6), "the Ø 40 behind the groove: {behind}");
+}
+
+#[test]
 fn finish_says_what_it_cannot_follow() {
     // A round of 0.5 inside the shoulder's corner, smaller than the 0.79 nose: said.
     let mut segs = vec![

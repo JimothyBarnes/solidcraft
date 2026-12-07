@@ -6776,8 +6776,9 @@ fn a_groove_and_a_part_off_on_a_lathe_follow_the_models_groove_and_back() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
     run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
-    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Shaft"]}));
-    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}));
+    run(&mut s, "solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]}));
     run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
     run(&mut s, "cam.tool.create", json!({"tool": blade3()}));
     assert_eq!(crate::cmd::manufacture_tools(&s.doc, "turn_groove").iter().map(|t| t.number).collect::<Vec<_>>(), vec![7]);
@@ -6796,6 +6797,40 @@ fn a_groove_and_a_part_off_on_a_lathe_follow_the_models_groove_and_back() {
         let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
         assert!(posted["text"].as_str().unwrap().contains("X34."), "{post}: the groove's floor, a diameter");
     }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+}
+
+/// Decision 0081: a finish goes over a groove it cannot follow, and what is left at the end of the setup is what is checked.
+/// The grooved shaft, T5 a CNMG in a 95° holder and T7 the blade. Rough and Finish alone leave the groove: the program says
+/// the stock left at the end is more than a finish leaves (2.5 mm, in the middle of the groove 5 wide, from its walls). With Groove and Part-off after them, it says no such thing, and
+/// the Finish's note says it went over the groove.
+#[test]
+fn a_finish_goes_over_a_groove_and_what_is_left_at_the_end_is_checked() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 40, "height": 30, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 20, "base": [0, 0, 30], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 50, "height": 5, "base": [0, 0, 15], "axis": "Z", "body_name": "Ring"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 34, "height": 5, "base": [0, 0, 15], "axis": "Z", "operation": "cut", "targets": ["Ring"]}));
+    run(&mut s, "solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    run(&mut s, "cam.tool.create", json!({"tool": cnmg432()}));
+    run(&mut s, "cam.tool.create", json!({"tool": blade3()}));
+    for op in ["cam.op.turn_rough", "cam.op.turn_finish"] {
+        run(&mut s, op, json!({"setup": "setup-1", "tool": 5}));
+    }
+    let said = |s: &mut Session, key: &str| -> Vec<String> {
+        let posted = run(s, "cam.post", json!({"setup": "setup-1", "post": "haas_lathe"}));
+        posted[key].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_owned).collect()
+    };
+    let warnings = said(&mut s, "warnings");
+    assert!(warnings.iter().any(|w| w.contains("at the end of the setup (after Finish 2)") && w.contains("2.500 mm")), "{warnings:?}");
+    run(&mut s, "cam.op.turn_groove", json!({"setup": "setup-1", "tool": 7}));
+    run(&mut s, "cam.op.turn_part_off", json!({"setup": "setup-1", "tool": 7}));
+    let warnings = said(&mut s, "warnings");
+    assert!(!warnings.iter().any(|w| w.contains("at the end of the setup") || w.contains("stops there")), "{warnings:?}");
+    let finish = run(&mut s, "cam.op.toolpath", json!({"id": "op-2"}));
+    assert!(finish["notes"].to_string().contains("goes over the fall"), "{finish}");
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
 }

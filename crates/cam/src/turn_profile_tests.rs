@@ -105,3 +105,20 @@ fn the_tip_follows_the_profile_a_nose_radius_off_it_to_where_it_stops() {
     // A stop past the back carries the last diameter on; one before the front gives nothing.
     assert!(tip_path(&p, 0.8, 0.0, 0.0, 5.0).is_err());
 }
+
+#[test]
+fn a_shaft_in_pieces_that_touch_face_to_face_is_one_profile() {
+    // The stepped shaft as two bodies meeting at Z -20 (the Ø 25 front and the Ø 40 back), the back one turned the other way:
+    // their shared edge (the Ø 25 across the shoulder's face) is inside the part, so the profile is the shaft's own. Pieces
+    // that do not touch stay refused.
+    let front = ring(&[(0.0, -12.5), (0.0, 12.5), (-20.0, 12.5), (-20.0, -12.5)]);
+    let back = ring(&[(-20.0, -20.0), (-50.0, -20.0), (-50.0, 20.0), (-20.0, 20.0)]);
+    let whole = turned_profile(&[stepped()]).unwrap();
+    let pieces = turned_profile(&[front.clone(), back]).unwrap();
+    assert_eq!((pieces.front, pieces.back), (0.0, -50.0));
+    for z in [-1.0, -19.9, -20.1, -49.0] {
+        assert_eq!(pieces.radius_at(z), whole.radius_at(z), "Z {z}");
+    }
+    let apart = ring(&[(-21.0, -20.0), (-50.0, -20.0), (-50.0, 20.0), (-21.0, 20.0)]);
+    assert!(turned_profile(&[front, apart]).is_err());
+}
