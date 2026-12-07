@@ -297,29 +297,64 @@ fn bar(sc: &mut GpuScene, p: &Placement, sides: bool, fill: crate::gpu::PaletteI
     }
 }
 
-/// A turning simulation's bar as it is left: its radius along the axis, swept round, its ends closed to the axis. Runs of one
-/// radius are drawn as one piece; a long bar of many radii is drawn at a coarser step.
+/// A turning simulation's bar as it is left (decision 0080 of the CAM work): its radius along the axis, swept round, drawn
+/// over the model as the milling simulation's stock is, a hair outside it, each run coloured by what it is against the part:
+/// cut into it, still standing above it, or cut to size. Runs of one radius and kind are drawn as one piece, the steps
+/// between them as rings coloured as the stronger of the two, the bar's ends closed to the axis; a long bar of many radii is
+/// drawn at a coarser step.
 fn turned_bar(sc: &mut GpuScene, sim: &solidcraft_engine::cmd::TurnSimulated) {
     let t = Tokens::get();
-    let (fill, edge) = (sc.color(c4(t.construction_plane)), sc.color(c4(t.construction_geom)));
+    let (standing, to_size, cut_into) = (sc.color(c4(t.construction_geom)), sc.color(c4(t.figure_ok)), sc.color(c4(t.interference)));
+    let edge = sc.color(c4(t.construction_geom));
     let stock = &sim.stock;
-    // The outline (z, r) from the bar's back to its front: a point where the radius changes, one at each end of a run.
+    let kind = |k: usize| {
+        let r = stock.radius.get(k).copied().unwrap_or(0.0);
+        match sim.part.get(k).copied().flatten() {
+            Some(part) if r < part - TO_SIZE => Left::CutInto,
+            Some(part) if r > part + TO_SIZE => Left::Standing,
+            Some(_) => Left::ToSize,
+            None if r > TO_SIZE => Left::Standing,
+            None => Left::Gone,
+        }
+    };
+    let colour = |left: Left| match left {
+        Left::CutInto => cut_into,
+        Left::ToSize => to_size,
+        Left::Standing | Left::Gone => standing,
+    };
+    // The runs (z from, z to, r, kind), back first.
     let step = (stock.radius.len() / 4000).max(1);
-    let mut points: Vec<(f64, f64)> = vec![(stock.z0, 0.0)];
+    let mut runs: Vec<(f64, f64, f64, Left)> = Vec::new();
     let mut k = 0;
     while k < stock.radius.len() {
-        let r = stock.radius[k];
+        let (r, left) = (stock.radius[k], kind(k));
         let mut end = k + step;
-        while end < stock.radius.len() && (stock.radius[end] - r).abs() < 1e-3 {
+        while end < stock.radius.len() && (stock.radius[end] - r).abs() < 1e-3 && kind(end) == left {
             end += step;
         }
         let end = end.min(stock.radius.len());
-        points.push((stock.z0 + k as f64 * stock.cell, r));
-        points.push((stock.z0 + end as f64 * stock.cell, r));
+        runs.push((stock.z_of(k) - 0.5 * stock.cell, stock.z_of(end) - 0.5 * stock.cell, r, left));
         k = end;
     }
-    points.push((stock.z0 + stock.radius.len() as f64 * stock.cell, 0.0));
-    revolved(sc, &sim.placement, &points, fill, edge);
+    // A hair outside the bar, and its straight pieces outside the round they stand for.
+    let out = |r: f64| if r > TO_SIZE { (r + TO_SIZE) / (std::f64::consts::PI / BAR_SEGMENTS as f64).cos() } else { 0.0 };
+    let p = &sim.placement;
+    let mut before: Option<(f64, Left)> = None;
+    for &(from, to, r, left) in &runs {
+        let (was, was_left) = before.unwrap_or((0.0, Left::Gone));
+        // The step from the run before (or the bar's back face, from the axis), as the stronger of the two.
+        if (out(was) - out(r)).abs() > 1e-9 {
+            revolved(sc, p, &[(from, out(was)), (from, out(r))], colour(left.max(was_left)), edge);
+        }
+        if r > TO_SIZE {
+            revolved(sc, p, &[(from, out(r)), (to, out(r))], colour(left), edge);
+        }
+        before = Some((r, left));
+    }
+    // The bar's front face, to the axis.
+    if let Some(&(_, to, r, left)) = runs.last() {
+        revolved(sc, p, &[(to, out(r)), (to, 0.0)], colour(left), edge);
+    }
 }
 
 /// The surface swept by the outline `points` ((z, r) in the WCS, the axis its Z) about the axis: guide triangles `fill`

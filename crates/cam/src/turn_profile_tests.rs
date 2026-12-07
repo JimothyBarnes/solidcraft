@@ -88,12 +88,13 @@ fn a_rounded_and_chamfered_profile_keeps_its_arcs_and_a_hollow_or_crooked_one_is
 fn the_tip_follows_the_profile_a_nose_radius_off_it_to_where_it_stops() {
     // The shaft finished (nothing left) with a 0.8 nose: the tip from the front face's corner (Z 0, X 12.5 - 0.8, where the
     // nose touches the face and the diameter at once) round the corner, along X 12.5 to the shoulder, up its face at Z -20 to
-    // X 20, round, along X 20 to the stop at Z -45. Every point of it is a nose radius's centre-offset from the part.
+    // X 20, round, along X 20 until the nose's centre is at the stop, Z -45 (the imaginary tip at -45.8): the part is to size
+    // as far as the stop. Every point of it is a nose radius's centre-offset from the part.
     let p = turned_profile(&[stepped()]).unwrap();
     let path = tip_path(&p, 0.8, 0.0, 0.0, -45.0).unwrap();
     let (first, last) = (path[0].start(), path.last().unwrap().end());
     assert!(close(first.x, 0.0, 1e-6) && close(first.y, 11.7, 1e-6), "{first:?}");
-    assert!(close(last.x, -45.0, 1e-6) && close(last.y, 20.0, 1e-6), "{last:?}");
+    assert!(close(last.x, -45.8, 1e-6) && close(last.y, 20.0, 1e-6), "{last:?}");
     // On the small diameter the tip is at X 12.5 (its X is the diameter's), on the shoulder at Z -20.
     let at = |x: f64| path.iter().any(|s| close(s.start().y, x, 1e-6) && close(s.end().y, x, 1e-6) && (s.start().x - s.end().x).abs() > 1.0);
     assert!(at(12.5) && at(20.0), "{path:?}");

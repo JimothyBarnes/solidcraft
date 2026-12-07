@@ -252,8 +252,10 @@ pub fn tip_boundary(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f
 
 /// The path of the imaginary tip of an outside tool (tip direction 3, nose `nose`) along `profile`'s outside, `leave_x` and
 /// `leave_z` mm off it: from the front face's outer corner (the tip touching the face there) round the corner and along the
-/// outside to `stop` (a Z), where it is cut off. It lies on [`tip_boundary`]'s boundary: the nose's centre `nose` from the
-/// part, the arcs round its outer corners and the trims at its inner ones as the part's offset has them.
+/// outside until the nose's centre is at `stop` (a Z), where it is cut off: the part is cut to its size as far as `stop`, and
+/// the nose rounds what is past it (the imaginary tip is a nose's radius further on). It lies on [`tip_boundary`]'s
+/// boundary: the nose's centre `nose` from the part, the arcs round its outer corners and the trims at its inner ones as the
+/// part's offset has them.
 pub fn tip_path(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64, stop: f64) -> Result<Vec<Seg2>> {
     let bad = |m: String| Err(Error::BadValue(m));
     if !stop.is_finite() {
@@ -261,6 +263,8 @@ pub fn tip_path(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64, 
     }
     let boundary = tip_boundary(profile, nose, leave_x, leave_z)?;
     let by = Vec2 { x: leave_z - nose, y: leave_x - nose };
+    // The imaginary tip is the nose's radius toward the chuck of its centre.
+    let stop = stop - nose;
     let Some(top) = profile.outside.first().map(Seg2Geom::start) else { return bad("the profile has no outside".into()) };
     if top.y <= ON_AXIS {
         return bad("a front that comes to a point on the axis is not turned yet: give the part a front face".into());

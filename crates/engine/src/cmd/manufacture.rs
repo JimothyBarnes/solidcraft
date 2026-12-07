@@ -2899,6 +2899,8 @@ pub fn manufacture_playback_of(s: &Session, id: &str, cell: Option<f64>, only: O
 pub struct TurnSimulated {
     pub placement: Placement,
     pub stock: solidcraft_cam::TurnedStock,
+    /// The part's radius at each of the stock's cells (at its middle); `None` off the part.
+    pub part: Vec<Option<f64>>,
     /// Each thing found, with its operation's name.
     pub findings: Vec<(String, solidcraft_cam::TurnFinding)>,
     /// After each operation, its name, the most stock left over the part's profile and where, and for a finish what it may
@@ -2948,13 +2950,14 @@ pub fn manufacture_turn_simulation(s: &Session, id: &str, only: Option<&[String]
         let (insert, holder) = solidcraft_cam::envelopes(turning, &stock);
         let found = solidcraft_cam::simulate_turning(&mut stock, &worked.toolpath, &insert, &holder, tolerance).map_err(|e| e.to_string())?;
         findings.extend(found.into_iter().map(|f| (op.name.clone(), f)));
-        // Short of the back by the nose: the nose rounds the end of a pass that stops there, and Part-off takes it.
-        let stop = profile.back + turning.nose_radius();
+        // To the back: a pass along the profile cuts to size as far as there (its nose rounds what is past it).
+        let stop = profile.back;
         let check = matches!(op.operation, OperationKind::TurnFinish { .. }).then(|| tolerance + 0.42 * turning.nose_radius());
         left.push((op.name.clone(), solidcraft_cam::turn_left(&stock, &profile, stop), check));
     }
     let gouge = solidcraft_cam::turn_gouge(&stock, &profile, tolerance);
-    Ok(TurnSimulated { placement, stock, findings, left, tolerance, gouge, notes })
+    let part = (0..stock.radius.len()).map(|k| profile.radius_at(stock.z_of(k))).collect();
+    Ok(TurnSimulated { placement, stock, part, findings, left, tolerance, gouge, notes })
 }
 
 /// A thing a turning simulation found, said as a program's notes say things (mm, the WCS's Z and X as a radius).
