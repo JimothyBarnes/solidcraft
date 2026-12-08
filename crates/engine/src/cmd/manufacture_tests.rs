@@ -6961,3 +6961,47 @@ fn a_bore_on_a_lathe_opens_the_drilled_hole_to_the_models() {
     let k = ((-10.0 - sim.stock.z0) / sim.stock.cell) as usize;
     assert!((sim.stock.inner[k] - 8.0).abs() < 0.03, "the hole Ø 16: {}", sim.stock.inner[k]);
 }
+
+/// P2's turned demo part (SPEC §5 P2, decisions 0076 to 0083): a Ø 30 shaft 45 long with a Ø 20 front 18 long, an M20×1.5
+/// thread 15 long on it from the front, a relief groove 3 wide down to Ø 17 behind the thread, on the ST-10 in a bar 1 mm over.
+/// Faced, roughed and finished (T5, a CNMG in a 95° holder), grooved (T7, a 3 mm blade reaching 25), threaded (T9, a 60°
+/// insert) and parted off (T7). Both lathe posts write it in diameter mode and read it back; the simulation finds nothing,
+/// and what is left at the end is within what a finish leaves.
+#[test]
+fn the_turned_demo_part_is_faced_turned_grooved_threaded_and_parted_off() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 30, "height": 27, "base": [0, 0, 0], "axis": "Z", "body_name": "Shaft"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 20, "height": 18, "base": [0, 0, 27], "axis": "Z", "operation": "join", "targets": ["Shaft"]}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 25, "height": 3, "base": [0, 0, 27], "axis": "Z", "body_name": "Ring"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 17, "height": 3, "base": [0, 0, 27], "axis": "Z", "operation": "cut", "targets": ["Ring"]}));
+    run(&mut s, "solid.combine", json!({"operation": "cut", "target": "Shaft", "tools": ["Ring"]}));
+    run(&mut s, "solid.thread", json!({"face": [10, 0, 40], "designation": "M20x1.5", "length": 15}));
+    run(&mut s, "cam.setup.create", json!({"machine": "haas_st10"}));
+    for tool in [cnmg432(), blade3(), thread60()] {
+        run(&mut s, "cam.tool.create", json!({"tool": tool}));
+    }
+    for (op, tool) in [
+        ("cam.op.turn_face", 5),
+        ("cam.op.turn_rough", 5),
+        ("cam.op.turn_finish", 5),
+        ("cam.op.turn_groove", 7),
+        ("cam.op.turn_thread", 9),
+        ("cam.op.turn_part_off", 7),
+    ] {
+        run(&mut s, op, json!({"setup": "setup-1", "tool": tool}));
+    }
+    let thread = run(&mut s, "cam.op.toolpath", json!({"id": "op-5"}));
+    assert!((thread["numbers"]["minor"].as_f64().unwrap() - (20.0 - 2.0 * 0.61343 * 1.5)).abs() < 1e-3, "{thread}");
+    for post in ["haas_lathe", "fanuc_lathe"] {
+        let posted = run(&mut s, "cam.post", json!({"setup": "setup-1", "post": post}));
+        let text = posted["text"].as_str().unwrap();
+        // Diameters: the Ø 20 and Ø 30 finished, the groove's floor, the thread's root; G32 passes.
+        for word in ["X20.", "X30.", "X17.", "X18.16", "G32"] {
+            assert!(text.contains(word), "{post}: {word}");
+        }
+        let warnings: Vec<&str> = posted["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(!warnings.iter().any(|w| w.contains("end of the setup") || w.contains("move ")), "{post}: {warnings:?}");
+    }
+    let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
+    assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
+}
