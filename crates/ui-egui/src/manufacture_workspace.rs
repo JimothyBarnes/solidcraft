@@ -20,6 +20,8 @@ pub const TABS: &[&str] = &["MANUFACTURE"];
 /// to the ribbon (`crate::workspace` has the panel's row). A hole bored with an end mill is in the
 /// Drilling panel, with the holes' other operations: a button of its own there (the owner's
 /// choice, 2026-11-24).
+/// The 3D milling operations (P3, decisions 0003 and 0084 of the CAM work): 3D Rough first.
+pub(crate) const MILLING_3D: &[&str] = &["cam.op.rough3d"];
 pub(crate) const MILLING: &[&str] = &["cam.op.face", "cam.op.contour", "cam.op.pocket", "cam.op.chamfer", "cam.op.slot", "cam.op.engrave"];
 /// The lathe's operations (decisions 0078, 0079 and 0081 to 0083 of the CAM work): Face, Rough and Finish on the ribbon,
 /// Groove, Part-off, Thread, Drill and Bore in its menu.

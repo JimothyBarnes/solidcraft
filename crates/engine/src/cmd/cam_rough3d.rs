@@ -75,12 +75,12 @@ pub(super) fn levels_and_walls(
         for z in levels {
             let h = z - leave_floor - UNDER;
             let plane = p.plane_at(h);
-            let mut walls = section(&grown, &plane).map_err(&fail)?;
+            let mut walls = section(&grown, &plane).map_err(fail)?;
             // What of the part above reaches out past them: sections between this level and the one above, ever closer.
             let mut parts = 1_u32;
             loop {
                 let outers: Vec<Loop2> = walls.iter().map(|r| r.outer.clone()).collect();
-                let Some(name) = (if outers.is_empty() { None } else { reaching_past(&named, &plane, &outers).map_err(&fail)? }) else { break };
+                let Some(name) = (if outers.is_empty() { None } else { reaching_past(&named, &plane, &outers).map_err(fail)? }) else { break };
                 parts *= 2;
                 let step = (last - h) / f64::from(parts);
                 if !(step >= FINEST) {
@@ -91,12 +91,12 @@ pub(super) fn levels_and_walls(
                 }
                 for k in (1..parts).step_by(2) {
                     let at = p.plane_at(h + step * f64::from(k));
-                    let more = section(&grown, &at).map_err(&fail)?;
-                    grown = carried_down(grown, &at, &more, below).map_err(&fail)?;
+                    let more = section(&grown, &at).map_err(fail)?;
+                    grown = carried_down(grown, &at, &more, below).map_err(fail)?;
                 }
-                walls = section(&grown, &plane).map_err(&fail)?;
+                walls = section(&grown, &plane).map_err(fail)?;
             }
-            grown = carried_down(grown, &plane, &walls, below).map_err(&fail)?;
+            grown = carried_down(grown, &plane, &walls, below).map_err(fail)?;
             out.push((z, walls));
             last = h;
         }

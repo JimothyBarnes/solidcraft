@@ -84,6 +84,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurnThread(_)) => "turn_thread",
         Some(Dialog::TurnDrill(_)) => "turn_drill",
         Some(Dialog::TurnBore(_)) => "turn_bore",
+        Some(Dialog::Rough3d(_)) => "rough3d",
         Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
@@ -153,6 +154,13 @@ fn turn_bore_form(h: &mut Harness) -> &mut TurnBoreForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnBore(form)) => form,
         _ => panic!("Bore on a lathe is not open"),
+    }
+}
+
+fn rough3d_form(h: &mut Harness) -> &mut Rough3dForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::Rough3d(form)) => form,
+        _ => panic!("3D Rough is not open"),
     }
 }
 
@@ -1183,6 +1191,7 @@ fn the_ribbon_has_each_form_and_a_form_belongs_to_manufacture() {
         ("cam.op.contour", "MILLING"),
         ("cam.op.pocket", "MILLING"),
         ("cam.op.chamfer", "MILLING"),
+        ("cam.op.rough3d", "3D"),
         ("cam.op.drill", "DRILLING"),
         ("cam.op.bore", "DRILLING"),
         ("cam.op.turn_face", "TURNING"),
@@ -8118,6 +8127,44 @@ fn bore_on_a_lathe_comes_from_the_turning_panels_menu_and_starts_in_the_drilled_
     let ops = data(&mut h)["setups"][0]["operations"].clone();
     assert_eq!(ops[1]["operation"]["kind"], json!("turn_bore"), "{ops}");
     assert!(ops[1]["operation"]["turn_bore"]["start_diameter"].is_null(), "{ops}");
+}
+
+#[test]
+fn rough_3d_comes_from_its_panel_and_clears_round_the_part_level_by_level() {
+    // Decision 0084 of the CAM work. A block 100 x 80 x 10 with a Ø 40 boss 10 tall, in the vise setup; T2 a 10 mm end mill.
+    // 3D Rough from the 3D panel: its levels worked out and said; Create, kept as the 3D roughing it is.
+    let mut h = harness();
+    h.app.run("solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Block"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 40, "height": 10, "base": [50, 40, 10], "axis": "Z", "operation": "join", "targets": ["Block"]}))
+        .unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 2, "name": "10 mm flat end mill", "kind": "flat_end_mill",
+        "geometry": {"diameter": 10.0, "corner_radius": 0.0, "flute_length": 22.0, "shoulder_length": 0.0, "overall_length": 72.0,
+                     "shank_diameter": 10.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0},
+        "flutes": 3, "holder": {"stick_out": 32.0, "segments": []}, "length_offset": 2, "diameter_offset": 2, "coolant": "flood",
+        "cutting_data": [{"material": "aluminium", "surface_speed": 150.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null}}}),
+        )
+        .unwrap();
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    h.frames(2);
+    ribbon(&mut h, "cam.op.rough3d");
+    assert_eq!(open(&h), "rough3d");
+    h.frames(5);
+    let form = rough3d_form(&mut h);
+    assert!(form.missing().is_none(), "{:?}", form.missing());
+    assert!((form.stepdown - 5.0).abs() < 1e-9 && (form.leave - 0.5).abs() < 1e-9, "{} {}", form.stepdown, form.leave);
+    assert!(form.worked.result.is_ok(), "{:?}", form.error);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    assert_eq!(ops[0]["operation"]["kind"], json!("rough3d"), "{ops}");
 }
 
 #[test]
