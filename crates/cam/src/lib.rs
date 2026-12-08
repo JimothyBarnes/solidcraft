@@ -37,6 +37,7 @@ mod open_pocket;
 mod placement;
 mod pocket;
 mod post;
+mod rough3d;
 mod sheet;
 mod sim;
 mod slot;
@@ -91,6 +92,7 @@ pub use post::{
     Arcs, BUILTIN_POSTS, Comments, Cycles, Line, LineNumbers, MAX_POST_PROPERTIES, MAX_PROPERTY_TEXT, MachineKind, Modal, Numbers, POST_FORMAT, Post,
     Posted, ProgramContext, ProgramTool, Property, PropertyChoice, PropertyKind, Sequences,
 };
+pub use rough3d::{ROUGH3D_LEAVE, Rough3dOp, Roughed3d};
 pub use sheet::{MAX_SHEET_PIECES, MAX_SHEET_ROWS, SetupSheet, SheetOperation, SheetTool};
 pub use sim::{BodyHit, BodyPart, CutReport, Engaged, Gouge, HeightField, MAX_FIELD_CELLS, MAX_LISTED, MIN_CELL, RapidHit, Simulation, ToolShape};
 pub use slot::{DEFAULT_SLOT_STEPDOWN, MAX_SLOT_LEVELS, MAX_SLOTS, SlotLine, SlotOp, SlotShape, Slotted, slot_line};

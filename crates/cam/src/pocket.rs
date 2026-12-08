@@ -415,7 +415,41 @@ impl PocketOp {
         shapes: &[PocketShape],
         names: &[String],
     ) -> Result<Pocketed> {
+        self.toolpath_tops(start, tool, placement, material, shapes, &vec![None; shapes.len()], names)
+    }
+
+    /// The toolpath as [`PocketOp::toolpath_named`] works it out, but each of `bands` (a top and a shape) cut from its own top
+    /// rather than the operation's, in their order: 3D Rough's levels (decision 0084 of the CAM work), each one band down to
+    /// its floor round what stands above it.
+    pub fn toolpath_banded(
+        &self,
+        start: Option<Vec3>,
+        tool: &Tool,
+        placement: &Placement,
+        material: Option<&str>,
+        bands: &[(f64, PocketShape)],
+        names: &[String],
+    ) -> Result<Pocketed> {
+        let shapes: Vec<PocketShape> = bands.iter().map(|(_, shape)| shape.clone()).collect();
+        let tops: Vec<Option<f64>> = bands.iter().map(|(top, _)| Some(*top)).collect();
+        self.toolpath_tops(start, tool, placement, material, &shapes, &tops, names)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn toolpath_tops(
+        &self,
+        start: Option<Vec3>,
+        tool: &Tool,
+        placement: &Placement,
+        material: Option<&str>,
+        shapes: &[PocketShape],
+        tops: &[Option<f64>],
+        names: &[String],
+    ) -> Result<Pocketed> {
         self.validate(tool)?;
+        if tops.len() != shapes.len() || tops.iter().flatten().any(|t| !t.is_finite()) {
+            return bad("each band needs a top, finite".into());
+        }
         if shapes.is_empty() || shapes.len() > MAX_POCKETS || names.len() != shapes.len() {
             return bad(format!(
                 "{} pockets were read from the model and {} names given for them: there must be 1 to {MAX_POCKETS} pockets, each with its name",
@@ -459,7 +493,9 @@ impl PocketOp {
         // The deepest level and the deepest pocket, and how far from its cuts a place in one is at most,
         // where the tool's end is not flat as far as that can be.
         let (mut deepest, mut deep, mut far) = (0.0_f64, 0.0_f64, 0.0_f64);
-        for (shape, what) in shapes.iter().zip(names) {
+        // Each shape's own top: the operation's, or its band's.
+        let band_tops: Vec<f64> = tops.iter().map(|t| t.unwrap_or(top)).collect();
+        for ((shape, what), &top) in shapes.iter().zip(names).zip(&band_tops) {
             // Where the pocket is cut down to: its floor, as far above or below it as the operation
             // says (decision 0037: stock left on the floor, or a cut past it), or one Z for every
             // pocket, which may not be below a floor.
@@ -660,8 +696,8 @@ impl PocketOp {
         moves.push(Move::Rapid { to: at(first, clearance) });
         let mut last = first;
         let one = |moves: &mut Vec<Move>, step: &Step, z: f64, above: f64| cut_step(moves, step, (z, above), (retract, angle), &f);
-        for ((levels, _, steps), (heights, passes, along_walls)) in plans.iter().zip(&finishes) {
-            let mut above = top;
+        for (((levels, _, steps), (heights, passes, along_walls)), &band_top) in plans.iter().zip(&finishes).zip(&band_tops) {
+            let mut above = band_top;
             for &z in levels {
                 // A closed pocket's rings come innermost first, each before the ring outside
                 // it; an open one's passes the furthest from its walls first.
@@ -697,7 +733,7 @@ impl PocketOp {
             }
             // An open pocket's finishing pass: along its walls, each stretch from the air
             // beside the stock or from the pass that left its stock.
-            let mut above = top;
+            let mut above = band_top;
             for &z in heights {
                 for step in along_walls {
                     last = one(&mut moves, step, z, above);

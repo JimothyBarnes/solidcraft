@@ -105,6 +105,30 @@ pub struct Placement {
 }
 
 impl Placement {
+    /// The plane of the setup's WCS at the height `z`: its X and Y the WCS's, its origin on the WCS's Z axis; a section read
+    /// in it is in the WCS's own X and Y.
+    pub fn plane_at(&self, z: f64) -> solidcraft_kernel_api::Plane {
+        let origin = Vec3 { x: self.origin.x + self.z_axis.x * z, y: self.origin.y + self.z_axis.y * z, z: self.origin.z + self.z_axis.z * z };
+        solidcraft_kernel_api::Plane { origin, x: self.x_axis, y: self.y_axis }
+    }
+
+    /// The heights in the WCS of those of the flat faces `faces` (the model's coordinates) that look up the WCS's Z: floors
+    /// and tops, lowest first, each once (decision 0084: 3D Rough levels at them).
+    pub fn up_heights(&self, faces: &[solidcraft_kernel_api::Plane]) -> Vec<f64> {
+        let mut heights: Vec<f64> = faces
+            .iter()
+            .filter(|f| crate::measure::looks_up(f, self.z_axis))
+            .map(|f| {
+                let rel = Vec3 { x: f.origin.x - self.origin.x, y: f.origin.y - self.origin.y, z: f.origin.z - self.origin.z };
+                rel.x * self.z_axis.x + rel.y * self.z_axis.y + rel.z * self.z_axis.z
+            })
+            .filter(|h| h.is_finite())
+            .collect();
+        heights.sort_by(f64::total_cmp);
+        heights.dedup_by(|a, b| (*a - *b).abs() <= 1e-6);
+        heights
+    }
+
     /// Whether the line through `point` along `axis` (the model's coordinates; `axis` a unit vector) is the setup's spindle
     /// axis, its WCS Z axis: along it within 1e-6 and within `tolerance` mm of it. When it is, the WCS Z of `point` and which
     /// way `axis` runs along Z (1 or -1), so a distance along `axis` from `point` is a Z.
