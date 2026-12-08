@@ -1104,7 +1104,7 @@ pub struct CamPostParams {
     /// Replace a file that is already there (default false).
     #[serde(default)]
     pub overwrite: bool,
-    /// Write the post's optional stop (M1) before every tool change but the first, where the
+    /// Write the post's optional stop (M1; a lathe's M01) before every tool change but the first, where the
     /// post has one (default true): with the control's Optional Stop on, the machine waits there.
     #[serde(default)]
     pub optional_stop: Option<bool>,
