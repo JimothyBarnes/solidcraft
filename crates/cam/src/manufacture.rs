@@ -146,6 +146,8 @@ pub enum OperationKind {
     Contour { contour: ContourOp },
     /// Closed pockets cleared in rings, each named by a point on its floor (decision 0014).
     Pocket { pocket: PocketOp },
+    /// The stock taken off a level at a time round the part, for a 3D part (decision 0084).
+    Rough3d { rough3d: crate::rough3d::Rough3dOp },
     /// The top outside edge of the part broken with a chamfer mill (decision 0018).
     Chamfer { chamfer: ChamferOp },
     /// Slots milled along their middle, each named by a point in it (decision 0026).
@@ -435,6 +437,7 @@ impl ManufactureData {
                 OperationKind::Face { face } => face.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Contour { contour } => contour.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Pocket { pocket } => pocket.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::Rough3d { rough3d } => rough3d.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Chamfer { chamfer } => chamfer.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Slot { slot } => slot.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Engrave { engrave } => engrave.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,

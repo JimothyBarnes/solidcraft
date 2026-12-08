@@ -37,6 +37,7 @@ mod cam_origin;
 mod cam_outline;
 mod cam_pockets;
 mod cam_posts;
+mod cam_rough3d;
 mod cam_shadow;
 #[cfg(test)]
 mod cam_tests;

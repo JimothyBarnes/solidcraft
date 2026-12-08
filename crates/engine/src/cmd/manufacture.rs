@@ -113,6 +113,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.pocket", "Pocket", crate::checked!("cam.op.pocket", op_pocket)).icon("cam_pocket").doc_only()
         .contract(&TypedContract::<CamOpPocketParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill, pocket: {pockets: [[x, y]] a point on each pocket's floor, or edges: [[x, y, z]] a point on an edge of each closed chain to cut inside (model coordinates: each chain a pocket's wall, cut to its own height or the heights' bottom; one inside another and not below it an island of it), top?, stepdown?, stepover?, leave?, finish?: mm left on the walls for a finishing pass along them, rest?: mm, the diameter of a wider tool that cut before (only what it left is cut), direction?: climb | conventional, ramp_angle?, rpm?, feed?} → id of the new operation: each pocket (read from the model at its point when the toolpath is worked out) cleared in rings from the inside out, the tool ramping down the innermost ring; with finish, the walls are cut once more after the last level, at the rings' feed"),
+    CommandSpec::new("cam.op.rough3d", "3D Rough", crate::checked!("cam.op.rough3d", op_rough3d)).icon("cam_pocket").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpRough3dParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a milling setup's id, name?, tool: a flat end mill, rough3d?: {top?, bottom?: Z (default the stock's top and the part's bottom), stepdown?: mm (default half the tool's diameter), stepover?: mm (default 40% of it), leave?, leave_floor?: mm left on walls and floors (default 0.5 each), direction?, ramp_angle?, rpm?, feed?} → id of the new operation"),
     CommandSpec::new("cam.op.slot", "Slot", crate::checked!("cam.op.slot", op_slot)).icon("cam_slot").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpSlotParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill no wider than the slots, slot: {slots: [[x, y]] a point in each slot, top?, bottom?: Z (default each slot's floor, or the part's bottom where it goes through), stepdown?, ramp_angle?, rpm?, feed?} → id of the new operation: each slot (read from the model at its point when the toolpath is worked out) milled along its middle line, the tool going down along the line to and fro no steeper than the ramp angle and once along it at each level; a tool narrower than a slot leaves the same on each wall, which the toolpath's notes say"),
@@ -1787,6 +1790,10 @@ fn op_turn_part_off(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_part_off", "Part-off", p)
 }
 
+fn op_rough3d(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.rough3d", "3D Rough", p)
+}
+
 fn op_turn_bore(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_bore", "Bore", p)
 }
@@ -1930,6 +1937,14 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
             let p: CamOpPocketParams = parse(cmd, "parameters", p)?;
             let pocket: PocketOp = parse(cmd, "pocket", &p.pocket)?;
             Ok((p.setup, p.name, p.tool, OperationKind::Pocket { pocket }))
+        }
+        "cam.op.rough3d" => {
+            let p: crate::schema::manufacture::CamOpRough3dParams = parse(cmd, "parameters", p)?;
+            let rough3d: solidcraft_cam::Rough3dOp = match &p.rough3d {
+                Some(v) => parse(cmd, "rough3d", v)?,
+                None => solidcraft_cam::Rough3dOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::Rough3d { rough3d }))
         }
         "cam.op.slot" => {
             let p: crate::schema::manufacture::CamOpSlotParams = parse(cmd, "parameters", p)?;
@@ -2423,6 +2438,19 @@ fn worked_out(
                 into_part: IntoPart::default(),
             })
         }
+        OperationKind::Rough3d { rough3d } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            rough3d.validate(tool).map_err(failed)?;
+            let (levels, read) = super::cam_rough3d::levels_and_walls(s, cmd, setup, &placement, rough3d, tool).map_err(|e| bad(cmd, of(op, e)))?;
+            let done = rough3d.toolpath(start, tool, &placement, material, &levels).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "rpm": done.pocketed.rpm, "feed": done.pocketed.feed, "plunge_feed": done.pocketed.plunge_feed,
+                "ramp_feed": done.pocketed.ramp_feed, "stepdown": done.pocketed.stepdown, "stepover": done.pocketed.stepover,
+                "levels": done.levels, "skipped": done.skipped
+            });
+            let notes = done.pocketed.notes.into_iter().chain(read).collect();
+            Ok(Worked { toolpath: done.pocketed.toolpath, numbers, warnings: done.pocketed.warnings, notes, into_part: IntoPart::default() })
+        }
         OperationKind::TurnBore { turn_bore } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             turn_bore.validate(tool).map_err(failed)?;
@@ -2647,6 +2675,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_thread" => solidcraft_cam::TurnThreadOp::default().validate(tool).is_ok(),
         "turn_drill" => solidcraft_cam::TurnDrillOp::default().validate(tool).is_ok(),
         "turn_bore" => solidcraft_cam::TurnBoreOp::default().validate(tool).is_ok(),
+        "rough3d" => solidcraft_cam::Rough3dOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078), but
@@ -3522,6 +3551,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnThread { .. } => ("a thread on a lathe", "turn_thread"),
         OperationKind::TurnDrill { .. } => ("a hole on a lathe's axis", "turn_drill"),
         OperationKind::TurnBore { .. } => ("a bore on a lathe", "turn_bore"),
+        OperationKind::Rough3d { .. } => ("a 3D roughing", "rough3d"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3541,6 +3571,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_thread, "turn_thread"),
         (&p.turn_drill, "turn_drill"),
         (&p.turn_bore, "turn_bore"),
+        (&p.rough3d, "rough3d"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3631,6 +3662,11 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnBore { turn_bore } => {
             if let Some(v) = &p.turn_bore {
                 *turn_bore = parse(CMD, "turn_bore", v)?;
+            }
+        }
+        OperationKind::Rough3d { rough3d } => {
+            if let Some(v) = &p.rough3d {
+                *rough3d = parse(CMD, "rough3d", v)?;
             }
         }
     }
