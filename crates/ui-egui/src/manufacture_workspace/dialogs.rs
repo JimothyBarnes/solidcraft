@@ -34,6 +34,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
+pub(crate) use turn_bore::TurnBoreForm;
 pub(crate) use turn_drill::TurnDrillForm;
 pub(crate) use turn_face::TurnFaceForm;
 pub(crate) use turn_groove::TurnGrooveForm;
@@ -72,6 +73,7 @@ mod pocket;
 mod simulate;
 mod slot;
 mod thread;
+mod turn_bore;
 mod turn_drill;
 mod turn_face;
 mod turn_groove;
@@ -116,6 +118,8 @@ pub(crate) enum Dialog {
     TurnThread(TurnThreadForm),
     /// Drill on a lathe (decision 0083 of the CAM work).
     TurnDrill(TurnDrillForm),
+    /// Bore on a lathe (decision 0083 of the CAM work).
+    TurnBore(TurnBoreForm),
     /// Simulate on a turning setup: the bar as its radius along the axis (decision 0080 of the CAM work).
     TurnSim(TurnSimForm),
     Simulate(SimForm),
@@ -280,6 +284,7 @@ impl Dialog {
             Dialog::TurnGroove(form) => form.take_tool(app, reference),
             Dialog::TurnThread(form) => form.take_tool(app, reference),
             Dialog::TurnDrill(form) => form.take_tool(app, reference),
+            Dialog::TurnBore(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -349,6 +354,7 @@ impl Dialog {
             Dialog::TurnGroove(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnThread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnDrill(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::TurnBore(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnSim(form) => form.worked.get().map(|(key, sim)| (key, Shown::Turned(sim))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
@@ -4218,6 +4224,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
             | "cam.op.turn_part_off"
             | "cam.op.turn_thread"
             | "cam.op.turn_drill"
+            | "cam.op.turn_bore"
             | "cam.simulate"
             | "cam.setup.sheet"
             | "cam.post"
@@ -4259,6 +4266,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         "cam.op.turn_part_off" => Dialog::TurnGroove(TurnGrooveForm::new(app, true)),
         "cam.op.turn_thread" => Dialog::TurnThread(TurnThreadForm::new(app)),
         "cam.op.turn_drill" => Dialog::TurnDrill(TurnDrillForm::new(app)),
+        "cam.op.turn_bore" => Dialog::TurnBore(TurnBoreForm::new(app)),
         "cam.simulate" if turning => Dialog::TurnSim(TurnSimForm::new(app)),
         "cam.op.turn_finish" => Dialog::TurnProfile(TurnProfileForm::new(app, false)),
         "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
@@ -4325,6 +4333,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
             "turn_groove" | "turn_part_off" => TurnGrooveForm::edit(app, id).map(Dialog::TurnGroove),
             "turn_thread" => TurnThreadForm::edit(app, id).map(Dialog::TurnThread),
             "turn_drill" => TurnDrillForm::edit(app, id).map(Dialog::TurnDrill),
+            "turn_bore" => TurnBoreForm::edit(app, id).map(Dialog::TurnBore),
             "drill" => DrillForm::edit(app, id).map(Dialog::Drill),
             _ => Err(tr("manufacture.edit_unsupported_operation").to_string()),
         }),
@@ -4383,6 +4392,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::TurnGroove(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnGroove),
         Dialog::TurnThread(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnThread),
         Dialog::TurnDrill(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnDrill),
+        Dialog::TurnBore(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnBore),
         Dialog::TurnSim(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnSim),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),

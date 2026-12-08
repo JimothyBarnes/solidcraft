@@ -436,11 +436,102 @@ fn moved(region: &Region2, by: Vec2) -> Region2 {
     Region2 { outer: ring(&region.outer), holes: region.holes.iter().map(ring).collect() }
 }
 
+/// The part as an inside tool must not cut into it (decision 0083): above its inside's walls and past a blind hole's bottom,
+/// the inside carried on past the back for a hole through, closed well outside the part. Counter-clockwise.
+fn inside_region(profile: &TurnedProfile) -> Result<Region2> {
+    let (Some(first), Some(last)) = (profile.inside.first().map(Seg2Geom::start), profile.inside.last().map(Seg2Geom::end)) else {
+        return Err(Error::BadValue("the part has no hole on the spindle's axis".into()));
+    };
+    let beyond = (profile.front - profile.back).abs().max(10.0);
+    let outer = profile.outside.iter().flat_map(|s| [s.start().y, s.end().y]).fold(first.y, f64::max) + beyond;
+    let far = profile.back - beyond;
+    let mut segs: Vec<Seg2> = profile.inside.clone();
+    // On past the hole's end: a blind hole's along the axis, a hole through's at its last radius.
+    segs.push(Seg2::Line { a: last, b: Vec2 { x: far, y: last.y } });
+    segs.push(Seg2::Line { a: Vec2 { x: far, y: last.y }, b: Vec2 { x: far, y: outer } });
+    segs.push(Seg2::Line { a: Vec2 { x: far, y: outer }, b: Vec2 { x: profile.front, y: outer } });
+    segs.push(Seg2::Line { a: Vec2 { x: profile.front, y: outer }, b: first });
+    Ok(Region2 { outer: Loop2 { segs }.ccw(), holes: Vec::new() })
+}
+
+/// The boundary the imaginary tip of an inside tool with a nose of radius `nose` (tip direction 2: the tip toward the chuck
+/// and away from the axis of the nose's centre) keeps to in `profile`'s hole, with `leave_x` mm left on its walls and `leave_z`
+/// on its faces: the part grown by the nose, moved toward the axis and the front by what is left, and on to the tip.
+pub fn inside_boundary(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64) -> Result<Vec<Region2>> {
+    if !(nose >= 0.0 && leave_x >= 0.0 && leave_z >= 0.0) || ![nose, leave_x, leave_z].iter().all(|v| v.is_finite()) {
+        return Err(Error::BadValue("the nose radius and what is left must be finite and 0 or more".into()));
+    }
+    let region = inside_region(profile)?;
+    let grown = if nose > 0.0 { offset_region(&region, -nose)? } else { vec![region] };
+    let by = Vec2 { x: leave_z - nose, y: nose - leave_x };
+    Ok(grown.iter().map(|r| moved(r, by)).collect())
+}
+
+/// The path of the imaginary tip of an inside tool (tip direction 2, nose `nose`) along `profile`'s inside, `leave_x` and
+/// `leave_z` mm off it: from the front face's inner corner round it and along the hole toward the chuck, until the nose's
+/// centre is at `stop` (a Z), or, down a blind hole's bottom, until the tip comes to `floor` from the axis (the hole it
+/// started in: below it there is nothing to cut). It lies on [`inside_boundary`]'s boundary.
+pub fn inside_tip_path(profile: &TurnedProfile, nose: f64, leave_x: f64, leave_z: f64, stop: f64, floor: f64) -> Result<Vec<Seg2>> {
+    let bad = |m: String| Err(Error::BadValue(m));
+    if !(stop.is_finite() && floor.is_finite()) {
+        return bad("the Z to stop at and the hole it starts in must be finite".into());
+    }
+    let boundary = inside_boundary(profile, nose, leave_x, leave_z)?;
+    let by = Vec2 { x: leave_z - nose, y: nose - leave_x };
+    let stop = stop - nose;
+    let Some(mouth) = profile.inside.first().map(Seg2Geom::start) else { return bad("the part has no hole on the spindle's axis".into()) };
+    // Where the grown front face meets its corner's arc, moved as the boundary is: the tip at the hole's mouth.
+    let start = Vec2 { x: profile.front + nose + by.x, y: mouth.y + by.y };
+    let Some(outer) = boundary.iter().map(|r| r.outer.reversed()).find(|l| l.segs.iter().any(|s| near(s.start(), start))) else {
+        return bad("the part's offset has no corner where its front face meets its hole".into());
+    };
+    let n = outer.segs.len();
+    let Some(first) = outer.segs.iter().position(|s| near(s.start(), start)) else {
+        return bad("the part's offset has no corner where its front face meets its hole".into());
+    };
+    let mut path = Vec::new();
+    for k in 0..n {
+        let seg = outer.segs[(first + k) % n];
+        let (a, b) = (seg.start(), seg.end());
+        if a.x <= stop + 1e-9 || a.y <= floor + 1e-9 {
+            break;
+        }
+        // Down to the floor (a blind hole's bottom, toward the axis): to it, and no further.
+        if b.y < floor - 1e-9 {
+            let t = if (a.y - b.y).abs() > 1e-12 { (a.y - floor) / (a.y - b.y) } else { 1.0 };
+            path.push(seg.part(0.0, t.clamp(0.0, 1.0)));
+            break;
+        }
+        if b.x >= stop - 1e-9 {
+            path.push(seg);
+            continue;
+        }
+        path.extend(cut_at_x(&seg, stop));
+        break;
+    }
+    if path.is_empty() {
+        return bad(format!("nothing of the hole lies before Z {stop:.3}"));
+    }
+    Ok(path)
+}
+
 /// Where a pass at the level `x` (the tip's distance from the axis), coming from `z_from` toward the chuck, first meets
 /// `boundary`: the greatest Z at or before `z_from` where it crosses it, or `None` where it meets nothing. Running along the
 /// boundary at its own height is not meeting it.
 pub fn pass_end(boundary: &[Region2], x: f64, z_from: f64) -> Option<f64> {
     let level = x + TOUCH;
+    boundary
+        .iter()
+        .flat_map(Region2::loops)
+        .flat_map(|l| l.segs.iter())
+        .flat_map(|s| crossings(s, level))
+        .filter(|z| *z <= z_from + 1e-9)
+        .reduce(f64::max)
+}
+
+/// [`pass_end`] for a pass inside a hole: running along a wall at its own height, below it, is not meeting it.
+pub fn inside_pass_end(boundary: &[Region2], x: f64, z_from: f64) -> Option<f64> {
+    let level = x - TOUCH;
     boundary
         .iter()
         .flat_map(Region2::loops)

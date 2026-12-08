@@ -95,6 +95,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.turn_part_off", "Part-off (Turning)", crate::checked!("cam.op.turn_part_off", op_turn_part_off)).icon("cam_slot").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnPartOffParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a lathe's grooving or parting blade, turn_part_off?: {stop_short?, slow_from?, slow_feed?, chamfer?, clearance?, top_speed?, surface_speed?, feed_per_rev?} → id of the new operation"),
+    CommandSpec::new("cam.op.turn_bore", "Bore (Turning)", crate::checked!("cam.op.turn_bore", op_turn_bore)).icon("cam_bore").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnBoreParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a turning setup's id, name?, tool: a boring bar (an insert that cuts inside), turn_bore?: {depth?, leave_x?, leave_z?, finish?: bool (true), start_diameter?: the hole it starts in (none: the largest the setup's drills leave before it), pull_off?, clearance?, stop_z?, surface_speed?, top_speed?, feed_per_rev?} → id of the new operation"),
     CommandSpec::new("cam.op.turn_drill", "Drill (Turning)", crate::checked!("cam.op.turn_drill", op_turn_drill)).icon("cam_drill").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpTurnDrillParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a turning setup's id, name?, tool: a drill, spot drill or reamer, held on the spindle's axis, turn_drill?: {tip_z?: where its tip goes (none: to the model's hole on the axis), cycle?: {type: drill, dwell} | {type: peck, peck} | {type: chip_break, peck} | {type: ream, dwell}, clearance?, surface_speed?, top_speed?, feed_per_rev?} → id of the new operation"),
@@ -1784,6 +1787,10 @@ fn op_turn_part_off(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_part_off", "Part-off", p)
 }
 
+fn op_turn_bore(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.turn_bore", "Bore", p)
+}
+
 fn op_turn_drill(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_drill", "Drill", p)
 }
@@ -1876,6 +1883,14 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => solidcraft_cam::TurnPartOffOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::TurnPartOff { turn_part_off }))
+        }
+        "cam.op.turn_bore" => {
+            let p: crate::schema::manufacture::CamOpTurnBoreParams = parse(cmd, "parameters", p)?;
+            let turn_bore: solidcraft_cam::TurnBoreOp = match &p.turn_bore {
+                Some(v) => parse(cmd, "turn_bore", v)?,
+                None => solidcraft_cam::TurnBoreOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::TurnBore { turn_bore }))
         }
         "cam.op.turn_drill" => {
             let p: crate::schema::manufacture::CamOpTurnDrillParams = parse(cmd, "parameters", p)?;
@@ -2408,6 +2423,26 @@ fn worked_out(
                 into_part: IntoPart::default(),
             })
         }
+        OperationKind::TurnBore { turn_bore } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            turn_bore.validate(tool).map_err(failed)?;
+            let profile = turned_profile_of(s, cmd, setup, &placement).map_err(|e| bad(cmd, of(op, e)))?;
+            // The hole it starts in: the largest a drill on the axis leaves before it in the setup.
+            let drilled = setup
+                .operations
+                .iter()
+                .take_while(|o| o.id != op.id)
+                .filter(|o| matches!(o.operation, OperationKind::TurnDrill { .. }))
+                .filter_map(|o| d.tool(o.tool).ok().map(|t| t.geometry.diameter))
+                .reduce(f64::max);
+            let done = turn_bore.toolpath(start, tool, &placement, &profile, drilled).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "surface_speed": done.surface_speed, "top_speed": done.top_speed, "feed_per_rev": done.feed_per_rev,
+                "start_diameter": done.start_diameter, "finish": done.finish,
+                "passes": done.passes.iter().map(|p| [p.0, p.1]).collect::<Vec<_>>()
+            });
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes: done.notes, into_part: IntoPart::default() })
+        }
         OperationKind::TurnDrill { turn_drill } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             turn_drill.validate(tool).map_err(failed)?;
@@ -2611,6 +2646,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_part_off" => solidcraft_cam::TurnPartOffOp::default().validate(tool).is_ok(),
         "turn_thread" => solidcraft_cam::TurnThreadOp::default().validate(tool).is_ok(),
         "turn_drill" => solidcraft_cam::TurnDrillOp::default().validate(tool).is_ok(),
+        "turn_bore" => solidcraft_cam::TurnBoreOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078), but
@@ -3485,6 +3521,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnPartOff { .. } => ("a part-off on a lathe", "turn_part_off"),
         OperationKind::TurnThread { .. } => ("a thread on a lathe", "turn_thread"),
         OperationKind::TurnDrill { .. } => ("a hole on a lathe's axis", "turn_drill"),
+        OperationKind::TurnBore { .. } => ("a bore on a lathe", "turn_bore"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3503,6 +3540,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_part_off, "turn_part_off"),
         (&p.turn_thread, "turn_thread"),
         (&p.turn_drill, "turn_drill"),
+        (&p.turn_bore, "turn_bore"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3588,6 +3626,11 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnDrill { turn_drill } => {
             if let Some(v) = &p.turn_drill {
                 *turn_drill = parse(CMD, "turn_drill", v)?;
+            }
+        }
+        OperationKind::TurnBore { turn_bore } => {
+            if let Some(v) = &p.turn_bore {
+                *turn_bore = parse(CMD, "turn_bore", v)?;
             }
         }
     }
