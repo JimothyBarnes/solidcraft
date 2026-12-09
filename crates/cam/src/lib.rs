@@ -56,6 +56,7 @@ mod turn_thread;
 mod turning_tool;
 mod units;
 mod warning;
+mod waterline;
 
 pub use chamfer::{
     CHAMFER_TIP_ANGLES, CHAMFER_TOOLS, ChamferChain, ChamferEdges, ChamferOp, ChamferWall, Chamfered, DEFAULT_CHAMFER_TIP_BELOW,
@@ -126,6 +127,7 @@ pub use turning_tool::{
 };
 pub use units::{DEFAULT_TOLERANCE, LengthUnit, MAX_COORDINATE, MM_PER_INCH, Tolerance, sentence, tidied, with_inches};
 pub use warning::{About, LOOSE, Warning, rest_warning};
+pub use waterline::{DEFAULT_WATERLINE_STEPDOWN, WaterlineOp, Waterlined};
 
 /// Why a toolpath or a value was refused.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]

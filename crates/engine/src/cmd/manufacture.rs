@@ -116,6 +116,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("cam.op.rough3d", "3D Rough", crate::checked!("cam.op.rough3d", op_rough3d)).icon("cam_pocket").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpRough3dParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: a milling setup's id, name?, tool: a flat end mill, rough3d?: {top?, bottom?: Z (default the stock's top and the part's bottom), stepdown?: mm (default half the tool's diameter), stepover?: mm (default 40% of it), leave?, leave_floor?: mm left on walls and floors (default 0.5 each), direction?, ramp_angle?, rpm?, feed?} → id of the new operation"),
+    CommandSpec::new("cam.op.waterline", "Waterline", crate::checked!("cam.op.waterline", op_waterline)).icon("cam_contour").doc_only()
+        .contract(&TypedContract::<crate::schema::manufacture::CamOpWaterlineParams>::new()).output(output_schema_for::<CamOpWritten>)
+        .params("setup: a milling setup's id, name?, tool: a flat end mill (a ball or bull nose is cut as one would be, and said), waterline?: {top?, bottom?: Z (default the part's top and bottom), stepdown?: mm between levels (default 0.5), leave?: mm left on walls and floors (default 0), direction?: climb | conventional, lead?: mm, the radius of the arcs on to a wall and off it (default a tenth of the tool's diameter), rpm?, feed?} → id of the new operation"),
     CommandSpec::new("cam.op.slot", "Slot", crate::checked!("cam.op.slot", op_slot)).icon("cam_slot").doc_only()
         .contract(&TypedContract::<crate::schema::manufacture::CamOpSlotParams>::new()).output(output_schema_for::<CamOpWritten>)
         .params("setup: id, name?, tool: a flat or bull-nose end mill no wider than the slots, slot: {slots: [[x, y]] a point in each slot, top?, bottom?: Z (default each slot's floor, or the part's bottom where it goes through), stepdown?, ramp_angle?, rpm?, feed?} → id of the new operation: each slot (read from the model at its point when the toolpath is worked out) milled along its middle line, the tool going down along the line to and fro no steeper than the ramp angle and once along it at each level; a tool narrower than a slot leaves the same on each wall, which the toolpath's notes say"),
@@ -1794,6 +1797,10 @@ fn op_rough3d(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.rough3d", "3D Rough", p)
 }
 
+fn op_waterline(s: &mut Session, p: &Value) -> Result<Value> {
+    add_operation(s, "cam.op.waterline", "Waterline", p)
+}
+
 fn op_turn_bore(s: &mut Session, p: &Value) -> Result<Value> {
     add_operation(s, "cam.op.turn_bore", "Bore", p)
 }
@@ -1945,6 +1952,14 @@ fn proposed(cmd: &str, p: &Value) -> Result<(String, Option<String>, u32, Operat
                 None => solidcraft_cam::Rough3dOp::default(),
             };
             Ok((p.setup, p.name, p.tool, OperationKind::Rough3d { rough3d }))
+        }
+        "cam.op.waterline" => {
+            let p: crate::schema::manufacture::CamOpWaterlineParams = parse(cmd, "parameters", p)?;
+            let waterline: solidcraft_cam::WaterlineOp = match &p.waterline {
+                Some(v) => parse(cmd, "waterline", v)?,
+                None => solidcraft_cam::WaterlineOp::default(),
+            };
+            Ok((p.setup, p.name, p.tool, OperationKind::Waterline { waterline }))
         }
         "cam.op.slot" => {
             let p: crate::schema::manufacture::CamOpSlotParams = parse(cmd, "parameters", p)?;
@@ -2441,7 +2456,9 @@ fn worked_out(
         OperationKind::Rough3d { rough3d } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
             rough3d.validate(tool).map_err(failed)?;
-            let (levels, read) = super::cam_rough3d::levels_and_walls(s, cmd, setup, &placement, rough3d, tool).map_err(|e| bad(cmd, of(op, e)))?;
+            let from = (rough3d.top.unwrap_or(placement.stock.max.z), rough3d.leave_floor.unwrap_or(solidcraft_cam::ROUGH3D_LEAVE));
+            let (levels, read) = super::cam_rough3d::levels_and_walls(s, cmd, setup, &placement, from, |flats| rough3d.levels(tool, &placement, flats))
+                .map_err(|e| bad(cmd, of(op, e)))?;
             let done = rough3d.toolpath(start, tool, &placement, material, &levels).map_err(failed)?;
             let numbers = serde_json::json!({
                 "rpm": done.pocketed.rpm, "feed": done.pocketed.feed, "plunge_feed": done.pocketed.plunge_feed,
@@ -2450,6 +2467,21 @@ fn worked_out(
             });
             let notes = done.pocketed.notes.into_iter().chain(read).collect();
             Ok(Worked { toolpath: done.pocketed.toolpath, numbers, warnings: done.pocketed.warnings, notes, into_part: IntoPart::default() })
+        }
+        OperationKind::Waterline { waterline } => {
+            let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
+            waterline.validate(tool).map_err(failed)?;
+            let from = (waterline.top.unwrap_or(placement.model.max.z), waterline.leave.unwrap_or(0.0));
+            let (levels, read) = super::cam_rough3d::levels_and_walls(s, cmd, setup, &placement, from, |flats| waterline.levels(tool, &placement, flats))
+                .map_err(|e| bad(cmd, of(op, e)))?;
+            let done = waterline.toolpath(start, tool, &placement, material, &levels).map_err(failed)?;
+            let numbers = serde_json::json!({
+                "rpm": done.rpm, "feed": done.feed, "plunge_feed": done.plunge_feed,
+                "stepdown": waterline.stepdown.unwrap_or(solidcraft_cam::DEFAULT_WATERLINE_STEPDOWN),
+                "levels": done.levels, "skipped": done.skipped, "rounds": done.rounds
+            });
+            let notes = done.notes.into_iter().chain(read).collect();
+            Ok(Worked { toolpath: done.toolpath, numbers, warnings: done.warnings, notes, into_part: IntoPart::default() })
         }
         OperationKind::TurnBore { turn_bore } => {
             let (tool, placement) = tool_and_placement(s, cmd, d, setup, op, placed)?;
@@ -2676,6 +2708,7 @@ pub fn manufacture_tools(doc: &solidcraft_doc::Document, operation: &str) -> Vec
         "turn_drill" => solidcraft_cam::TurnDrillOp::default().validate(tool).is_ok(),
         "turn_bore" => solidcraft_cam::TurnBoreOp::default().validate(tool).is_ok(),
         "rough3d" => solidcraft_cam::Rough3dOp::default().validate(tool).is_ok(),
+        "waterline" => solidcraft_cam::WaterlineOp::default().validate(tool).is_ok(),
         _ => true,
     };
     // A lathe's tools are for turning operations only, and turning operations take only them (decisions 0077 and 0078), but
@@ -3552,6 +3585,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::TurnDrill { .. } => ("a hole on a lathe's axis", "turn_drill"),
         OperationKind::TurnBore { .. } => ("a bore on a lathe", "turn_bore"),
         OperationKind::Rough3d { .. } => ("a 3D roughing", "rough3d"),
+        OperationKind::Waterline { .. } => ("a waterline finish", "waterline"),
     };
     let given = [
         (&p.toolpath, "toolpath"),
@@ -3572,6 +3606,7 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         (&p.turn_drill, "turn_drill"),
         (&p.turn_bore, "turn_bore"),
         (&p.rough3d, "rough3d"),
+        (&p.waterline, "waterline"),
     ];
     for (given, name) in given {
         if given.is_some() && name != takes {
@@ -3667,6 +3702,11 @@ fn op_edit(s: &mut Session, p: &Value) -> Result<Value> {
         OperationKind::Rough3d { rough3d } => {
             if let Some(v) = &p.rough3d {
                 *rough3d = parse(CMD, "rough3d", v)?;
+            }
+        }
+        OperationKind::Waterline { waterline } => {
+            if let Some(v) = &p.waterline {
+                *waterline = parse(CMD, "waterline", v)?;
             }
         }
     }

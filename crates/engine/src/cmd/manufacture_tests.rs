@@ -7043,3 +7043,47 @@ fn a_3d_rough_clears_round_the_part_level_by_level() {
     let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
     assert_eq!(sim["gouge_count"].as_u64(), Some(0), "{sim}");
 }
+
+#[test]
+fn a_waterline_goes_round_a_dome_at_the_tools_radius_level_by_level() {
+    // Decision 0086 of the CAM work. A block 100 x 80 x 5 with a dome on it: a sphere of radius 35 about (50, 40, -15), cut
+    // flat at the block's bottom, 15 tall over the block. The setup's stock is 1 over the part on top, so in the WCS the
+    // dome's top is Z -1, the block's top Z -16 and its bottom Z -21, the dome's axis X 0 Y 0. 2 mm apart from the dome's
+    // top: Z -3, -5, ..., -15, the block's top -16, then -17 to -21. Above the block, the tool's centre goes round at the
+    // dome's radius there and its own, √(35² - (Z + 36)²) + 5, never nearer; below, round the block; nothing cut into the
+    // part.
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 5, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "solid.sphere", json!({"radius": 35, "center": [50, 40, -15], "operation": "join", "targets": ["Block"]}));
+    run(&mut s, "solid.box", json!({"length": 200, "width": 200, "height": 60, "corner": [-50, -60, -60], "operation": "cut", "targets": ["Block"]}));
+    run(&mut s, "cam.tool.create", json!({"tool": mill10()}));
+    run(&mut s, "cam.setup.create", json!({}));
+    assert!(crate::cmd::manufacture_tools(&s.doc, "waterline").iter().any(|t| t.number == 2));
+    run(&mut s, "cam.op.waterline", json!({"setup": "setup-1", "tool": 2, "waterline": {"stepdown": 2.0}}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let levels: Vec<f64> = t["numbers"]["levels"].as_array().unwrap().iter().map(|z| z.as_f64().unwrap()).collect();
+    let want = [-3.0, -5.0, -7.0, -9.0, -11.0, -13.0, -15.0, -16.0, -17.0, -19.0, -21.0];
+    assert_eq!(levels.len(), want.len(), "{levels:?}");
+    assert!(levels.iter().zip(want).all(|(z, w)| (z - w).abs() < 1e-6), "{levels:?}");
+    let toolpath: solidcraft_cam::Toolpath = serde_json::from_value(t["toolpath"].clone()).unwrap();
+    let mut nearest = std::collections::BTreeMap::new();
+    let mut at = toolpath.start;
+    for m in &toolpath.moves {
+        let to = m.end(at);
+        let level = matches!(m, solidcraft_cam::Move::Linear { .. } | solidcraft_cam::Move::Arc { .. }) && (to.z - at.z).abs() < 1e-9;
+        if level && to.z > -16.0 + 1e-6 {
+            let wall = (35.0_f64.powi(2) - (to.z + 36.0).powi(2)).sqrt() + 5.0;
+            let off = to.x.hypot(to.y) - wall;
+            assert!(off >= -2e-3, "into the dome at {to:?}: {off}");
+            let key = (to.z * 1000.0).round() as i64;
+            let e = nearest.entry(key).or_insert(f64::INFINITY);
+            *e = f64::min(*e, off);
+        }
+        at = to;
+    }
+    assert_eq!(nearest.len(), 7, "a round at each level above the block: {nearest:?}");
+    // Within 5 µm: each level's section is read a micrometre under it, where the dome is up to 3 µm wider near its top.
+    assert!(nearest.values().all(|off| off.abs() < 5e-3), "each round on the dome's radius and the tool's: {nearest:?}");
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    assert_eq!(sim["gouge_count"].as_u64(), Some(0), "{sim}");
+}

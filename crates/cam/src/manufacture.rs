@@ -148,6 +148,8 @@ pub enum OperationKind {
     Pocket { pocket: PocketOp },
     /// The stock taken off a level at a time round the part, for a 3D part (decision 0084).
     Rough3d { rough3d: crate::rough3d::Rough3dOp },
+    /// The part's walls finished a level at a time, once round its outline at each (decision 0086).
+    Waterline { waterline: crate::waterline::WaterlineOp },
     /// The top outside edge of the part broken with a chamfer mill (decision 0018).
     Chamfer { chamfer: ChamferOp },
     /// Slots milled along their middle, each named by a point in it (decision 0026).
@@ -438,6 +440,7 @@ impl ManufactureData {
                 OperationKind::Contour { contour } => contour.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Pocket { pocket } => pocket.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Rough3d { rough3d } => rough3d.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
+                OperationKind::Waterline { waterline } => waterline.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Chamfer { chamfer } => chamfer.validate(tool).map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Slot { slot } => slot.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,
                 OperationKind::Engrave { engrave } => engrave.validate().map_err(|e| Error::BadValue(format!("{what}: {e}")))?,

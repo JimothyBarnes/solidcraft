@@ -42,6 +42,7 @@ pub(crate) use turn_groove::TurnGrooveForm;
 pub(crate) use turn_profile::TurnProfileForm;
 pub(crate) use turn_sim::TurnSimForm;
 pub(crate) use turn_thread::TurnThreadForm;
+pub(crate) use waterline::WaterlineForm;
 pub(crate) use turning_tool::TurningToolForm;
 
 /// Whether the open operation form shows its Heights tab: its heights are drawn on the model then (decision 0063 of the CAM
@@ -83,6 +84,7 @@ mod turn_profile;
 mod turn_sim;
 mod turn_thread;
 mod turning_tool;
+mod waterline;
 pub(crate) use bore::BoreForm;
 pub(crate) use chamfer::ChamferForm;
 pub(crate) use contour::ContourForm;
@@ -124,6 +126,7 @@ pub(crate) enum Dialog {
     TurnBore(TurnBoreForm),
     /// 3D Rough (decision 0084 of the CAM work).
     Rough3d(Rough3dForm),
+    Waterline(WaterlineForm),
     /// Simulate on a turning setup: the bar as its radius along the axis (decision 0080 of the CAM work).
     TurnSim(TurnSimForm),
     Simulate(SimForm),
@@ -290,6 +293,7 @@ impl Dialog {
             Dialog::TurnDrill(form) => form.take_tool(app, reference),
             Dialog::TurnBore(form) => form.take_tool(app, reference),
             Dialog::Rough3d(form) => form.take_tool(app, reference),
+            Dialog::Waterline(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -361,6 +365,7 @@ impl Dialog {
             Dialog::TurnDrill(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnBore(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::Rough3d(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::Waterline(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnSim(form) => form.worked.get().map(|(key, sim)| (key, Shown::Turned(sim))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
@@ -4263,6 +4268,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
             | "cam.op.turn_drill"
             | "cam.op.turn_bore"
             | "cam.op.rough3d"
+            | "cam.op.waterline"
             | "cam.simulate"
             | "cam.setup.sheet"
             | "cam.post"
@@ -4306,6 +4312,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         "cam.op.turn_drill" => Dialog::TurnDrill(TurnDrillForm::new(app)),
         "cam.op.turn_bore" => Dialog::TurnBore(TurnBoreForm::new(app)),
         "cam.op.rough3d" => Dialog::Rough3d(Rough3dForm::new(app)),
+        "cam.op.waterline" => Dialog::Waterline(WaterlineForm::new(app)),
         "cam.simulate" if turning => Dialog::TurnSim(TurnSimForm::new(app)),
         "cam.op.turn_finish" => Dialog::TurnProfile(TurnProfileForm::new(app, false)),
         "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
@@ -4374,6 +4381,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
             "turn_drill" => TurnDrillForm::edit(app, id).map(Dialog::TurnDrill),
             "turn_bore" => TurnBoreForm::edit(app, id).map(Dialog::TurnBore),
             "rough3d" => Rough3dForm::edit(app, id).map(Dialog::Rough3d),
+            "waterline" => WaterlineForm::edit(app, id).map(Dialog::Waterline),
             "drill" => DrillForm::edit(app, id).map(Dialog::Drill),
             _ => Err(tr("manufacture.edit_unsupported_operation").to_string()),
         }),
@@ -4434,6 +4442,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::TurnDrill(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnDrill),
         Dialog::TurnBore(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnBore),
         Dialog::Rough3d(form) => form.show(app, ctx, &units, decimals).map(Dialog::Rough3d),
+        Dialog::Waterline(form) => form.show(app, ctx, &units, decimals).map(Dialog::Waterline),
         Dialog::TurnSim(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnSim),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),

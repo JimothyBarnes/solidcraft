@@ -85,6 +85,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurnDrill(_)) => "turn_drill",
         Some(Dialog::TurnBore(_)) => "turn_bore",
         Some(Dialog::Rough3d(_)) => "rough3d",
+        Some(Dialog::Waterline(_)) => "waterline",
         Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
@@ -154,6 +155,13 @@ fn turn_bore_form(h: &mut Harness) -> &mut TurnBoreForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnBore(form)) => form,
         _ => panic!("Bore on a lathe is not open"),
+    }
+}
+
+fn waterline_form(h: &mut Harness) -> &mut WaterlineForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::Waterline(form)) => form,
+        _ => panic!("Waterline is not open"),
     }
 }
 
@@ -1194,6 +1202,7 @@ fn the_ribbon_has_each_form_and_a_form_belongs_to_manufacture() {
         ("cam.op.pocket", "MILLING"),
         ("cam.op.chamfer", "MILLING"),
         ("cam.op.rough3d", "3D"),
+        ("cam.op.waterline", "3D"),
         ("cam.op.drill", "DRILLING"),
         ("cam.op.bore", "DRILLING"),
         ("cam.op.turn_face", "TURNING"),
@@ -8185,7 +8194,7 @@ fn bore_on_a_lathe_comes_from_the_turning_panels_menu_and_starts_in_the_drilled_
 }
 
 #[test]
-fn rough_3d_comes_from_its_panel_and_clears_round_the_part_level_by_level() {
+fn rough_3d_and_waterline_come_from_their_panel_and_work_level_by_level() {
     // Decision 0084 of the CAM work. A block 100 x 80 x 10 with a Ø 40 boss 10 tall, in the vise setup; T2 a 10 mm end mill.
     // 3D Rough from the 3D panel: its levels worked out and said; Create, kept as the 3D roughing it is.
     let mut h = harness();
@@ -8221,6 +8230,18 @@ fn rough_3d_comes_from_its_panel_and_clears_round_the_part_level_by_level() {
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
     let ops = data(&mut h)["setups"][0]["operations"].clone();
     assert_eq!(ops[0]["operation"]["kind"], json!("rough3d"), "{ops}");
+    // Waterline from the same panel (decision 0086): 0.5 mm between levels and nothing left, until typed; its levels worked
+    // out; Create keeps it after the roughing, a waterline finish.
+    ribbon(&mut h, "cam.op.waterline");
+    assert_eq!(open(&h), "waterline");
+    h.frames(5);
+    let form = waterline_form(&mut h);
+    assert!(form.missing().is_none() && form.worked.result.is_ok(), "{:?}", form.error);
+    assert!((form.stepdown - 0.5).abs() < 1e-9 && form.leave == 0.0, "{} {}", form.stepdown, form.leave);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    assert_eq!(ops[1]["operation"]["kind"], json!("waterline"), "{ops}");
 }
 
 #[test]

@@ -36,6 +36,7 @@ pub const DOCUMENTED: &[&str] = &[
     "cam.op.turn_part_off",
     "cam.op.turn_rough",
     "cam.op.turn_thread",
+    "cam.op.waterline",
     "cam.post",
     "cam.setup.create",
     "cam.setup.sheet",

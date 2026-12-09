@@ -322,6 +322,7 @@ fn operation_icon(operation: &impl serde::Serialize) -> &'static str {
         ("contour", _) => "cam_contour",
         ("pocket", _) => "cam_pocket",
         ("rough3d", _) => "cam_pocket",
+        ("waterline", _) => "cam_contour",
         ("slot", _) => "cam_slot",
         ("engrave", _) => "cam_engrave",
         ("thread", _) => "cam_thread",

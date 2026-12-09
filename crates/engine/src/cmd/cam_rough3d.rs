@@ -1,9 +1,9 @@
-//! 3D Rough's levels from the exact model (decision 0084 of the CAM work). At each level, what stands there and above it is
+//! 3D Rough's and Waterline's levels from the exact model (decisions 0084 and 0086 of the CAM work). At each level, what stands there and above it is
 //! read as one body's section: the part joined with every level's walls carried straight down, so that a level's section
 //! is its own and every one's above it, as one set of regions that do not overlap. What of the part above a level reaches
 //! out past those walls (an overhang between two levels) is found by `reaching_past`, and sections between the levels are
 //! added until nothing does, or they are a hundredth of a millimetre apart and it is said.
-use solidcraft_cam::{Placement, ROUGH3D_LEAVE, Rough3dOp, Setup, Tool};
+use solidcraft_cam::{Placement, Setup};
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::api::{Loop2, Plane, Region2};
 use solidcraft_kernel::{Body, BoolOp};
@@ -44,21 +44,21 @@ fn carried_down(grown: Body, plane: &Plane, walls: &[Region2], below: f64) -> Re
     Ok(grown)
 }
 
-/// 3D Rough's levels in `setup` (placed at `p`) for `op` with `tool`, each with its walls, top first; and what is to be said.
+/// The levels in `setup` (placed at `p`) that `levels` makes of the part's flat upward faces' heights, each with its walls,
+/// top first, read from `top` down (each `leave_floor` under its level); and what is to be said.
 pub(super) fn levels_and_walls(
     s: &Session,
     cmd: &str,
     setup: &Setup,
     p: &Placement,
-    op: &Rough3dOp,
-    tool: &Tool,
+    (top, leave_floor): (f64, f64),
+    levels: impl FnOnce(&[f64]) -> solidcraft_cam::Result<Vec<f64>>,
 ) -> Result<(Vec<(f64, Vec<Region2>)>, Vec<String>), String> {
     with_bodies(s, cmd, setup, |bodies| {
         let fail = |e: String| crate::params::bad(cmd, e);
         // The part's flat upward faces are levels of their own.
         let planes: Vec<Plane> = bodies.iter().flat_map(|b| (0..b.body.record().faces.len()).filter_map(|f| b.body.planar_face(f))).collect();
-        let levels = op.levels(tool, p, &p.up_heights(&planes)).map_err(|e| fail(e.to_string()))?;
-        let leave_floor = op.leave_floor.unwrap_or(ROUGH3D_LEAVE);
+        let levels = levels(&p.up_heights(&planes)).map_err(|e| fail(e.to_string()))?;
         // The part's bodies as one, then each level's walls joined into it as it goes down.
         let mut grown: Option<Body> = None;
         for b in bodies {
@@ -69,9 +69,9 @@ pub(super) fn levels_and_walls(
         }
         let Some(mut grown) = grown else { return Err(fail("the setup has no bodies to rough".into())) };
         let named: Vec<(&str, &Body)> = bodies.iter().map(|b| (b.name.as_str(), &b.body)).collect();
-        let below = (op.top.unwrap_or(p.stock.max.z) - p.model.min.z).abs() + 10.0;
+        let below = (top - p.model.min.z).abs() + 10.0;
         let (mut out, mut notes) = (Vec::with_capacity(levels.len()), Vec::new());
-        let mut last = op.top.unwrap_or(p.stock.max.z);
+        let mut last = top;
         for z in levels {
             let h = z - leave_floor - UNDER;
             let plane = p.plane_at(h);

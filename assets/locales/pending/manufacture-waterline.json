@@ -1,0 +1,62 @@
+{
+    "en": {
+        "cmd.cam_op_waterline": "Waterline",
+        "help.cam.op.waterline": "Finishes a 3D part's walls a level at a time, once round the part's outline at each level, close together so steep walls come out at their size. Choose a milling setup and a flat end mill.",
+        "manufacture.help_waterline_leave": "The stock left on the walls and floors: 0 cuts them to size.",
+        "manufacture.help_waterline_stepdown": "How far apart the levels are. On a slope a flat end mill leaves steps this tall. The part's flat faces are levels of their own.",
+        "manufacture.no_tool_for_waterline": "No flat end mill: make one with New Tool.",
+        "manufacture.waterline_leave": "Stock to leave",
+        "manufacture.waterline_note": "Each level goes once round the part as it stands there and above, read from the model, so nothing above is cut into. Shallow areas are left stepped: finish them another way. Check the result in Simulate.",
+        "manufacture.waterline_stepdown": "Stepdown"
+    },
+    "ar": {
+        "cmd.cam_op_waterline": "خط المنسوب",
+        "help.cam.op.waterline": "يشطّب جدران جزء ثلاثي الأبعاد مستوى بعد مستوى، بدورة واحدة حول محيط الجزء عند كل مستوى، بمستويات متقاربة لتخرج الجدران الحادة بمقاسها. اختر إعداد تفريز ومثقاب تفريز مسطح الطرف.",
+        "manufacture.help_waterline_leave": "الخامة المتروكة على الجدران والأرضيات: القيمة 0 تقطعها إلى المقاس.",
+        "manufacture.help_waterline_stepdown": "المسافة بين المستويات. على المنحدر يترك مثقاب التفريز المسطح درجات بهذا الارتفاع. الأوجه المستوية للجزء مستويات قائمة بذاتها.",
+        "manufacture.no_tool_for_waterline": "لا يوجد مثقاب تفريز مسطح الطرف: أنشئ واحدًا باستخدام أداة جديدة.",
+        "manufacture.waterline_leave": "الخامة المتروكة",
+        "manufacture.waterline_note": "في كل مستوى تدور الأداة مرة واحدة حول الجزء كما يقف هناك وفوقه، مقروءًا من النموذج، فلا يُقطع شيء مما فوقه. تبقى المناطق القليلة الميل مدرّجة: شطّبها بطريقة أخرى. تحقّق من النتيجة في المحاكاة.",
+        "manufacture.waterline_stepdown": "النزول بين المستويات"
+    },
+    "he": {
+        "cmd.cam_op_waterline": "קו מים",
+        "help.cam.op.waterline": "מגמר את דפנות החלק התלת־ממדי מפלס אחר מפלס, סיבוב אחד סביב קו המתאר של החלק בכל מפלס, במפלסים צפופים כך שדפנות תלולות יוצאות במידתן. בחר הגדרת כרסום וכרסום שטוח.",
+        "manufacture.help_waterline_leave": "חומר הגלם שנשאר על הדפנות ועל הרצפות: 0 חותך אותן למידה.",
+        "manufacture.help_waterline_stepdown": "המרחק בין המפלסים. במדרון כרסום שטוח משאיר מדרגות בגובה הזה. הפאות השטוחות של החלק הן מפלסים בפני עצמן.",
+        "manufacture.no_tool_for_waterline": "אין כרסום שטוח: צור אחד עם כלי חדש.",
+        "manufacture.waterline_leave": "חומר להשאיר",
+        "manufacture.waterline_note": "בכל מפלס הכלי עובר פעם אחת סביב החלק כפי שהוא עומד שם ומעליו, כפי שנקרא מהמודל, כך ששום דבר מעליו לא נחתך. אזורים מתונים נשארים מדורגים: גמר אותם בדרך אחרת. בדוק את התוצאה בסימולציה.",
+        "manufacture.waterline_stepdown": "ירידה בין מפלסים"
+    },
+    "ja": {
+        "cmd.cam_op_waterline": "等高線仕上げ",
+        "help.cam.op.waterline": "3D 部品の壁を高さごとに仕上げます。各高さで部品の輪郭を一周し、間隔を詰めることで急な壁を寸法どおりに仕上げます。ミーリングのセットアップとフラットエンドミルを選んでください。",
+        "manufacture.help_waterline_leave": "壁と底に残す取り代。0 で寸法どおりに削ります。",
+        "manufacture.help_waterline_stepdown": "高さの間隔。斜面ではフラットエンドミルがこの高さの段を残します。部品の平らな面はそれぞれ独立した高さになります。",
+        "manufacture.no_tool_for_waterline": "フラットエンドミルがありません。新しい工具で作成してください。",
+        "manufacture.waterline_leave": "残す取り代",
+        "manufacture.waterline_note": "各高さで、その高さと上にある部品の形をモデルから読み、その周りを一周するので、上の部分に削り込むことはありません。緩やかな部分は段が残るので、別の方法で仕上げてください。結果はシミュレーションで確認してください。",
+        "manufacture.waterline_stepdown": "Z ピッチ"
+    },
+    "vi": {
+        "cmd.cam_op_waterline": "Gia công theo mức Z",
+        "help.cam.op.waterline": "Hoàn thiện thành của chi tiết 3D theo từng mức, mỗi mức đi một vòng quanh đường bao của chi tiết, các mức sát nhau để thành dốc ra đúng kích thước. Chọn một thiết lập phay và một dao phay ngón đầu bằng.",
+        "manufacture.help_waterline_leave": "Lượng phôi để lại trên thành và đáy: 0 là cắt đúng kích thước.",
+        "manufacture.help_waterline_stepdown": "Khoảng cách giữa các mức. Trên mặt dốc, dao đầu bằng để lại các bậc cao bằng khoảng này. Các mặt phẳng của chi tiết là những mức riêng.",
+        "manufacture.no_tool_for_waterline": "Chưa có dao phay ngón đầu bằng: tạo một dao bằng Dao mới.",
+        "manufacture.waterline_leave": "Phôi để lại",
+        "manufacture.waterline_note": "Ở mỗi mức dao đi một vòng quanh chi tiết như nó đứng ở đó và phía trên, đọc từ mô hình, nên không cắt vào phần phía trên. Vùng thoải sẽ còn bậc: hoàn thiện bằng cách khác. Kiểm tra kết quả trong Mô phỏng.",
+        "manufacture.waterline_stepdown": "Bước xuống"
+    },
+    "zh": {
+        "cmd.cam_op_waterline": "等高精加工",
+        "help.cam.op.waterline": "逐层精加工三维零件的侧壁，在每一层沿零件轮廓走一圈，层距很小，使陡壁达到尺寸。请选择铣削设置和平底立铣刀。",
+        "manufacture.help_waterline_leave": "侧壁和底面上留下的余量：0 表示加工到尺寸。",
+        "manufacture.help_waterline_stepdown": "层与层之间的距离。在斜面上，平底立铣刀会留下这么高的台阶。零件的平面各自成为一层。",
+        "manufacture.no_tool_for_waterline": "没有平底立铣刀：请用“新建刀具”创建一把。",
+        "manufacture.waterline_leave": "留余量",
+        "manufacture.waterline_note": "每一层都按从模型读取的该层及其上方零件形状走一圈，因此不会切入上方部分。平缓区域会留下台阶：请用其他方式精加工。请在仿真中检查结果。",
+        "manufacture.waterline_stepdown": "层距"
+    }
+}

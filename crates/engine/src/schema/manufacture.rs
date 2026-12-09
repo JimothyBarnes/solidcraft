@@ -516,6 +516,9 @@ pub struct CamOpEditParams {
     /// 3D Rough's parameters, whole, as `cam.op.rough3d` takes them.
     #[serde(default)]
     pub rough3d: Option<Value>,
+    /// Waterline's parameters, whole, as `cam.op.waterline` takes them.
+    #[serde(default)]
+    pub waterline: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -677,6 +680,21 @@ pub struct CamOpRough3dParams {
     /// `{top?, bottom?, stepdown?, stepover?, leave?, leave_floor?, direction?, ramp_angle?, rpm?, feed?}`.
     #[serde(default)]
     pub rough3d: Option<Value>,
+}
+
+/// Add Waterline (finishing a level at a time) to a milling setup (decision 0086 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpWaterlineParams {
+    /// The milling setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a flat end mill.
+    pub tool: u32,
+    /// `{top?, bottom?, stepdown?, leave?, direction?, lead?, rpm?, feed?}`.
+    #[serde(default)]
+    pub waterline: Option<Value>,
 }
 
 /// Add Bore (ID) on a lathe to a turning setup (decision 0083 of the CAM work).
