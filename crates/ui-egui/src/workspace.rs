@@ -11,10 +11,13 @@ pub fn render_tab(tab: &str) -> bool {
     RENDER_TABS.contains(&tab)
 }
 
-/// A tab's registry name in normal word casing: "SHEET METAL" → "Sheet Metal".
+/// A tab's registry name in normal word casing: "SHEET METAL" → "Sheet Metal"; a word with a digit stays as written ("3D").
 pub fn word_cased(name: &str) -> String {
     name.split_whitespace()
         .map(|word| {
+            if word.chars().any(|c| c.is_ascii_digit()) {
+                return word.to_string();
+            }
             let lower = word.to_lowercase();
             let mut chars = lower.chars();
             chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()

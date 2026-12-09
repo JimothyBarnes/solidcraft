@@ -8209,6 +8209,7 @@ fn rough_3d_comes_from_its_panel_and_clears_round_the_part_level_by_level() {
         .unwrap();
     h.app.run("cam.setup.create", json!({})).unwrap();
     h.frames(2);
+    assert_eq!(crate::toolbar::ribbon_label(&h.app, "3D"), "3D", "the panel's name as written, not \"3d\"");
     ribbon(&mut h, "cam.op.rough3d");
     assert_eq!(open(&h), "rough3d");
     h.frames(5);
