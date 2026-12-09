@@ -11,10 +11,13 @@ pub fn render_tab(tab: &str) -> bool {
     RENDER_TABS.contains(&tab)
 }
 
-/// A tab's registry name in normal word casing: "SHEET METAL" → "Sheet Metal".
+/// A tab's registry name in normal word casing: "SHEET METAL" → "Sheet Metal"; a word with a digit stays as written ("3D").
 pub fn word_cased(name: &str) -> String {
     name.split_whitespace()
         .map(|word| {
+            if word.chars().any(|c| c.is_ascii_digit()) {
+                return word.to_string();
+            }
             let lower = word.to_lowercase();
             let mut chars = lower.chars();
             chars.next().map(|c| c.to_uppercase().collect::<String>() + chars.as_str()).unwrap_or_default()
@@ -799,6 +802,7 @@ pub const SECTIONS: &[Section] = &[
     Section { tab: "INSERT", panel: "LINKS", promoted: 2, ids: &["component.update_links", "component.break_link"] },
     Section { tab: "MANUFACTURE", panel: "SETUP", promoted: 1, ids: &["cam.setup.create"] },
     Section { tab: "MANUFACTURE", panel: "MILLING", promoted: 4, ids: crate::manufacture_workspace::MILLING },
+    Section { tab: "MANUFACTURE", panel: "3D", promoted: 1, ids: crate::manufacture_workspace::MILLING_3D },
     Section { tab: "MANUFACTURE", panel: "DRILLING", promoted: 2, ids: &["cam.op.drill", "cam.op.bore", "cam.op.thread"] },
     Section { tab: "MANUFACTURE", panel: "TURNING", promoted: 3, ids: crate::manufacture_workspace::TURNING },
     Section { tab: "MANUFACTURE", panel: "ACTIONS", promoted: 3, ids: &["cam.simulate", "cam.post", "cam.setup.sheet"] },

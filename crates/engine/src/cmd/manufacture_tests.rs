@@ -7005,3 +7005,41 @@ fn the_turned_demo_part_is_faced_turned_grooved_threaded_and_parted_off() {
     let sim = crate::cmd::manufacture_turn_simulation(&s, "setup-1", None).unwrap();
     assert!(sim.findings.is_empty() && sim.gouge.is_none(), "{:?} {:?}", sim.findings, sim.gouge);
 }
+
+/// Decision 0084: a block 100 x 80 x 10 with a Ø 40 boss 10 tall in its middle, in the vise setup (1 mm of stock on top and
+/// all round): in the WCS the boss's top at Z -1, the block's at -11, its bottom at -21. 3D Rough with the 10 mm end mill:
+/// levels 5 apart, and at each flat face with 0.5 left (Z -0.5 and -10.5); beside the boss every cut keeps 25.5 from its
+/// axis (its radius, the cutter's and the 0.5 left); the simulation finds nothing cut into the part.
+#[test]
+fn a_3d_rough_clears_round_the_part_level_by_level() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"diameter": 40, "height": 10, "base": [50, 40, 10], "axis": "Z", "operation": "join", "targets": ["Block"]}),
+    );
+    run(&mut s, "cam.tool.create", json!({"tool": mill10()}));
+    run(&mut s, "cam.setup.create", json!({}));
+    assert!(crate::cmd::manufacture_tools(&s.doc, "rough3d").iter().any(|t| t.number == 2));
+    run(&mut s, "cam.op.rough3d", json!({"setup": "setup-1", "tool": 2}));
+    let t = run(&mut s, "cam.op.toolpath", json!({"id": "op-1"}));
+    let levels: Vec<f64> = t["numbers"]["levels"].as_array().unwrap().iter().map(|z| z.as_f64().unwrap()).collect();
+    for want in [-0.5, -10.5] {
+        assert!(levels.iter().any(|z| (z - want).abs() < 1e-6), "a level at Z {want}: {levels:?}");
+    }
+    let toolpath: solidcraft_cam::Toolpath = serde_json::from_value(t["toolpath"].clone()).unwrap();
+    let mut at = toolpath.start;
+    let mut beside = 0;
+    for m in &toolpath.moves {
+        let to = m.end(at);
+        if matches!(m, solidcraft_cam::Move::Linear { .. } | solidcraft_cam::Move::Arc { .. }) && to.z > -10.5 - 1e-6 && (to.z - at.z).abs() < 1e-9 {
+            beside += 1;
+            assert!(to.x.hypot(to.y) >= 25.5 - 2e-3, "into the boss's 0.5 at {to:?}");
+        }
+        at = to;
+    }
+    assert!(beside > 10, "cuts beside the boss: {beside}");
+    let sim = run(&mut s, "cam.simulate", json!({"setup": "setup-1", "cell": 0.5}));
+    assert_eq!(sim["gouge_count"].as_u64(), Some(0), "{sim}");
+}

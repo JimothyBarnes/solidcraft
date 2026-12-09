@@ -34,6 +34,7 @@ use form_tabs::{FORM_CARDS, helped, helped_named, helped_row};
 
 pub(crate) use form_tabs::Tab;
 pub(crate) use heights::Seen;
+pub(crate) use rough3d::Rough3dForm;
 pub(crate) use turn_bore::TurnBoreForm;
 pub(crate) use turn_drill::TurnDrillForm;
 pub(crate) use turn_face::TurnFaceForm;
@@ -70,6 +71,7 @@ mod form_tabs;
 mod heights;
 mod library;
 mod pocket;
+mod rough3d;
 mod simulate;
 mod slot;
 mod thread;
@@ -120,6 +122,8 @@ pub(crate) enum Dialog {
     TurnDrill(TurnDrillForm),
     /// Bore on a lathe (decision 0083 of the CAM work).
     TurnBore(TurnBoreForm),
+    /// 3D Rough (decision 0084 of the CAM work).
+    Rough3d(Rough3dForm),
     /// Simulate on a turning setup: the bar as its radius along the axis (decision 0080 of the CAM work).
     TurnSim(TurnSimForm),
     Simulate(SimForm),
@@ -285,6 +289,7 @@ impl Dialog {
             Dialog::TurnThread(form) => form.take_tool(app, reference),
             Dialog::TurnDrill(form) => form.take_tool(app, reference),
             Dialog::TurnBore(form) => form.take_tool(app, reference),
+            Dialog::Rough3d(form) => form.take_tool(app, reference),
             _ => {}
         }
     }
@@ -355,6 +360,7 @@ impl Dialog {
             Dialog::TurnThread(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnDrill(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnBore(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
+            Dialog::Rough3d(form) => form.worked.get().map(|(key, preview)| (key, Shown::Operation(preview))),
             Dialog::TurnSim(form) => form.worked.get().map(|(key, sim)| (key, Shown::Turned(sim))),
             Dialog::Simulate(form) => form.worked.get().map(|(key, shown)| {
                 let mark = form.mark();
@@ -1795,6 +1801,8 @@ impl ImportForm {
 
 /// New Setup: how the part is held and where its work origin is.
 pub(crate) struct SetupForm {
+    /// The tab open: what is machined and where its zero is, the stock, the program's own settings.
+    pub tab: form_tabs::SetupTab,
     /// The name typed; empty for the command's own ("Setup 2").
     pub name: String,
     /// Stock beyond the model, mm: on each side, on top and underneath.
@@ -2002,6 +2010,7 @@ impl SetupForm {
         let machine = data.setups.last().map_or(0, |setup| machine_index(setup.machine.as_deref()));
         let lathe = is_lathe(machine);
         let mut form = SetupForm {
+            tab: form_tabs::SetupTab::default(),
             name: String::new(),
             side: over,
             top: over,
@@ -2072,6 +2081,7 @@ impl SetupForm {
         let shown = base["stock"]["kind"] == if lathe { "relative_cylinder" } else { "relative_box" } && even;
         let (Some(origin), Some(turn)) = (origin.filter(|_| shown), turn) else { return Err(other()) };
         let mut form = SetupForm {
+            tab: form_tabs::SetupTab::default(),
             name: setup.name.clone(),
             side,
             top,
@@ -2352,123 +2362,150 @@ impl SetupForm {
         let ready = self.placed.result.is_ok() && !none;
         let (pivot, at) = crate::shell::floating_editor_anchor(app, ctx);
         let (title, ok) = window_words(&self.editing, "cmd.cam_setup_create");
+        let mut tab = self.tab;
         let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_manufacture_setup"), "cam_setup", &title)
             .placed(pivot, at)
+            .cards(FORM_CARDS)
             .fields()
             .actions(ok, tr("ui.cancel"), None)
             .show(ctx, ready, |ui| {
-                form_tabs::number_boxes(ui);
-                // In named groups, as an operation's form is (decision 0065 of the CAM work).
-                form_tabs::group(ui, "manufacture.group_machine_bodies");
-                helped_named(ui, tr_label("Name"), "manufacture.help_setup_name", |ui| ui_kit::text_field(ui, &mut self.name, &self.usual_name));
-                helped(ui, "manufacture.help_setup_machine", |ui| {
-                    ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines)
+                // In three tabs (the owner, 2026-12-09): what is machined and where its zero is, the stock, and the program's own
+                // settings; every input, pick and button in the column on the right.
+                let look = none || origin_note.is_some();
+                let tabs = [(form_tabs::SetupTab::Setup, look), (form_tabs::SetupTab::Stock, false), (form_tabs::SetupTab::Program, false)];
+                form_tabs::page(ui, &mut tab, &tabs, |ui, tab| match tab {
+                    form_tabs::SetupTab::Setup => {
+                        helped(ui, "manufacture.help_setup_machine", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.setup_machine"), "manufacture_setup_machine", &mut self.machine, &machines)
+                        });
+                        // The bodies it machines: only named where there is nothing to choose between.
+                        if let ([(_, true)], [only]) = (self.bodies.as_slice(), bodies.as_slice()) {
+                            helped(ui, "manufacture.help_setup_bodies", |ui| ui_kit::value_row(ui, tr("manufacture.setup_bodies"), only));
+                        } else {
+                            for (k, ((_, on), label)) in self.bodies.iter_mut().zip(&bodies).enumerate() {
+                                let name = if k == 0 { tr("manufacture.setup_bodies") } else { "" };
+                                let ticked = ui_kit::row(ui, name, |ui| ui_kit::checkbox(ui, label, on));
+                                self.list_bodies |= ticked.changed();
+                                ui_kit::BackingTooltipExt::backing_on_hover_text(ticked, tr("manufacture.help_setup_bodies"));
+                            }
+                        }
+                        helped(ui, "manufacture.help_setup_origin", |ui| {
+                            ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins)
+                        });
+                        ui_kit::row(ui, "", |ui| {
+                            if ui_kit::icon_label_button(ui, tr("manufacture.origin_select"), "point", true, false).clicked() {
+                                (self.selecting, self.selecting_z, self.selecting_x, self.not_taken) = (!self.selecting, false, false, None);
+                            }
+                        });
+                        // On a lathe the spindle's axis, Z along it, the way round from the chuck to the part's free end.
+                        if lathe {
+                            let along = axis_name(self.turn.z)
+                                .map_or(String::new(), |z| solidcraft_ui_text::format("manufacture.spindle_along", &[("z", z)]));
+                            helped(ui, "manufacture.help_setup_spindle_axis", |ui| {
+                                ui_kit::value_row(ui, tr("manufacture.setup_spindle_axis"), &along)
+                            });
+                        } else {
+                            helped(ui, "manufacture.help_setup_orientation", |ui| {
+                                ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words())
+                            });
+                        }
+                        // Turning it by steps, then taking it from the model; Reset once it has been turned.
+                        ui_kit::row(ui, "", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui_kit::icon_label_button(ui, tr("manufacture.orientation_flip"), "turn_around", true, false).clicked() {
+                                    self.turn = self.turn.flipped();
+                                }
+                                // About a lathe's spindle a part is the same however it is turned: no Rotate 90°, no X edge.
+                                if !lathe
+                                    && ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked()
+                                {
+                                    self.turn = self.turn.rotated();
+                                }
+                                if !self.turn.is_model()
+                                    && ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", true, false).clicked()
+                                {
+                                    self.turn = Turn::default();
+                                }
+                            });
+                        });
+                        ui_kit::row(ui, "", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select"), "plane", true, false).clicked() {
+                                    (self.selecting_z, self.selecting, self.selecting_x, self.not_taken) = (!self.selecting_z, false, false, None);
+                                }
+                                if !lathe && ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked()
+                                {
+                                    (self.selecting_x, self.selecting, self.selecting_z, self.not_taken) = (!self.selecting_x, false, false, None);
+                                }
+                            });
+                        });
+                    }
+                    form_tabs::SetupTab::Stock => {
+                        // On a lathe a bar (decision 0076 of the CAM work): its stock on the radius, on the face, and past the back.
+                        let rows = if lathe {
+                            [
+                                ("manufacture.help_setup_bar_radial", "manufacture.setup_bar_radial"),
+                                ("manufacture.help_setup_bar_face", "manufacture.setup_bar_face"),
+                                ("manufacture.help_setup_bar_back", "manufacture.setup_bar_back"),
+                            ]
+                        } else {
+                            [
+                                ("manufacture.help_setup_stock_side", "manufacture.setup_stock_side"),
+                                ("manufacture.help_setup_stock_top", "manufacture.setup_stock_top"),
+                                ("manufacture.help_setup_stock_bottom", "manufacture.setup_stock_bottom"),
+                            ]
+                        };
+                        for ((help, label), value) in rows.into_iter().zip([&mut self.side, &mut self.top, &mut self.bottom]) {
+                            helped(ui, help, |ui| ui_kit::row(ui, tr(label), |ui| ui_kit::length_field(ui, value, units, decimals)));
+                        }
+                        if let Some(size) = &size {
+                            ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
+                        }
+                    }
+                    form_tabs::SetupTab::Program => {
+                        helped_named(ui, tr_label("Name"), "manufacture.help_setup_name", |ui| {
+                            ui_kit::text_field(ui, &mut self.name, &self.usual_name)
+                        });
+                        helped(ui, "manufacture.help_setup_work_offset", |ui| {
+                            let label = tr("manufacture.setup_work_offset");
+                            ui_kit::choice_row(ui, label, "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS)
+                        });
+                        helped(ui, "manufacture.help_setup_clearance", |ui| {
+                            ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals))
+                        });
+                        helped(ui, "manufacture.help_setup_retract", |ui| {
+                            ui_kit::row(ui, tr("manufacture.setup_retract"), |ui| ui_kit::length_field(ui, &mut self.retract, units, decimals))
+                        });
+                    }
                 });
-                // The bodies it machines: only named where there is nothing to choose between.
-                if let ([(_, true)], [only]) = (self.bodies.as_slice(), bodies.as_slice()) {
-                    helped(ui, "manufacture.help_setup_bodies", |ui| ui_kit::value_row(ui, tr("manufacture.setup_bodies"), only));
-                } else if !self.bodies.is_empty() {
-                    ui_kit::text(ui, tr("manufacture.setup_bodies"), ui_kit::Text::Heading("manufacture_setup_bodies"));
-                    for ((_, on), label) in self.bodies.iter_mut().zip(&bodies) {
-                        let ticked = ui_kit::checkbox(ui, label, on);
-                        self.list_bodies |= ticked.changed();
-                        ui_kit::BackingTooltipExt::backing_on_hover_text(ticked, tr("manufacture.help_setup_bodies"));
+                // What is to be seen whichever tab is open: picking on the model, and what is wrong.
+                form_tabs::below(ui, |ui| {
+                    if self.selecting {
+                        ui_kit::text(ui, tr("manufacture.origin_selecting"), ui_kit::Text::Note("manufacture_origin_selecting"));
+                    }
+                    if self.selecting_z {
+                        ui_kit::text(ui, tr("manufacture.orientation_selecting"), ui_kit::Text::Note("manufacture_orientation_selecting"));
+                    }
+                    if self.selecting_x {
+                        ui_kit::text(ui, tr("manufacture.orientation_selecting_x"), ui_kit::Text::Note("manufacture_orientation_selecting_x"));
+                    }
+                    if let Some(note) = &origin_note {
+                        ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
                     }
                     if none {
                         ui_kit::status_line(ui, tr("manufacture.setup_no_body"), ui_kit::StatusTone::Error);
                     }
-                    if !self.list_bodies {
+                    if self.bodies.len() > 1 && !self.list_bodies {
                         ui_kit::status_line(ui, tr("manufacture.setup_bodies_shown"), ui_kit::StatusTone::Warning);
                         self.list_bodies |= ui_kit::icon_label_button(ui, tr("manufacture.setup_bodies_keep"), "cam_setup", true, false).clicked();
                     }
-                }
-                form_tabs::group(ui, "manufacture.group_stock");
-                // On a lathe a bar (decision 0076 of the CAM work): its stock on the radius, on the face, and past the back.
-                let rows = if lathe {
-                    [
-                        ("manufacture.help_setup_bar_radial", "manufacture.setup_bar_radial"),
-                        ("manufacture.help_setup_bar_face", "manufacture.setup_bar_face"),
-                        ("manufacture.help_setup_bar_back", "manufacture.setup_bar_back"),
-                    ]
-                } else {
-                    [
-                        ("manufacture.help_setup_stock_side", "manufacture.setup_stock_side"),
-                        ("manufacture.help_setup_stock_top", "manufacture.setup_stock_top"),
-                        ("manufacture.help_setup_stock_bottom", "manufacture.setup_stock_bottom"),
-                    ]
-                };
-                for ((help, label), value) in rows.into_iter().zip([&mut self.side, &mut self.top, &mut self.bottom]) {
-                    helped(ui, help, |ui| ui_kit::row(ui, tr(label), |ui| ui_kit::length_field(ui, value, units, decimals)));
-                }
-                if let Some(size) = &size {
-                    ui_kit::value_row(ui, tr("manufacture.setup_stock_size"), size);
-                }
-                form_tabs::group(ui, "manufacture.group_work_coordinates");
-                helped(ui, "manufacture.help_setup_origin", |ui| {
-                    ui_kit::choice_row(ui, tr("manufacture.setup_origin"), "manufacture_setup_origin", &mut self.origin, &origins)
-                });
-                if ui_kit::icon_label_button(ui, tr("manufacture.origin_select"), "point", true, false).clicked() {
-                    (self.selecting, self.selecting_z, self.selecting_x, self.not_taken) = (!self.selecting, false, false, None);
-                }
-                if self.selecting {
-                    ui_kit::text(ui, tr("manufacture.origin_selecting"), ui_kit::Text::Note("manufacture_origin_selecting"));
-                }
-                if let Some(note) = &origin_note {
-                    ui_kit::status_line(ui, note, ui_kit::StatusTone::Warning);
-                }
-                // On a lathe the spindle's axis, Z along it, the way round from the chuck to the part's free end.
-                if lathe {
-                    let along =
-                        axis_name(self.turn.z).map_or(String::new(), |z| solidcraft_ui_text::format("manufacture.spindle_along", &[("z", z)]));
-                    helped(ui, "manufacture.help_setup_spindle_axis", |ui| ui_kit::value_row(ui, tr("manufacture.setup_spindle_axis"), &along));
-                } else {
-                    helped(ui, "manufacture.help_setup_orientation", |ui| {
-                        ui_kit::value_row(ui, tr("manufacture.setup_orientation"), &self.turn.words())
-                    });
-                }
-                // Two rows, so the form keeps its width: turning it by steps, and taking it from the model.
-                ui.horizontal_wrapped(|ui| {
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_flip"), "turn_around", true, false).clicked() {
-                        self.turn = self.turn.flipped();
+                    if ready {
+                        ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_setup_preview_note"));
                     }
-                    // About a lathe's spindle a part is the same however it is turned: no Rotate 90°, no X edge.
-                    if !lathe && ui_kit::icon_label_button(ui, tr("manufacture.orientation_rotate"), "rotate_member", true, false).clicked() {
-                        self.turn = self.turn.rotated();
-                    }
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_reset"), "reset", !self.turn.is_model(), false).clicked() {
-                        self.turn = Turn::default();
-                    }
+                    refusal(ui, self.not_taken.as_deref().or(self.error.as_deref()).or(self.placed.trouble()));
                 });
-                ui.horizontal_wrapped(|ui| {
-                    if ui_kit::icon_label_button(ui, tr("manufacture.orientation_select"), "plane", true, false).clicked() {
-                        (self.selecting_z, self.selecting, self.selecting_x, self.not_taken) = (!self.selecting_z, false, false, None);
-                    }
-                    if !lathe && ui_kit::icon_label_button(ui, tr("manufacture.orientation_select_x"), "axis_edge", true, false).clicked() {
-                        (self.selecting_x, self.selecting, self.selecting_z, self.not_taken) = (!self.selecting_x, false, false, None);
-                    }
-                });
-                if self.selecting_z {
-                    ui_kit::text(ui, tr("manufacture.orientation_selecting"), ui_kit::Text::Note("manufacture_orientation_selecting"));
-                }
-                if self.selecting_x {
-                    ui_kit::text(ui, tr("manufacture.orientation_selecting_x"), ui_kit::Text::Note("manufacture_orientation_selecting_x"));
-                }
-                helped(ui, "manufacture.help_setup_work_offset", |ui| {
-                    let label = tr("manufacture.setup_work_offset");
-                    ui_kit::choice_row(ui, label, "manufacture_setup_offset", &mut self.work_offset, &WORK_OFFSETS)
-                });
-                form_tabs::group(ui, "manufacture.group_heights");
-                helped(ui, "manufacture.help_setup_clearance", |ui| {
-                    ui_kit::row(ui, tr("manufacture.setup_clearance"), |ui| ui_kit::length_field(ui, &mut self.clearance, units, decimals))
-                });
-                helped(ui, "manufacture.help_setup_retract", |ui| {
-                    ui_kit::row(ui, tr("manufacture.setup_retract"), |ui| ui_kit::length_field(ui, &mut self.retract, units, decimals))
-                });
-                if ready {
-                    ui_kit::text(ui, preview_note(&self.editing), ui_kit::Text::Note("manufacture_setup_preview_note"));
-                }
-                refusal(ui, self.not_taken.as_deref().or(self.error.as_deref()).or(self.placed.trouble()));
             });
+        self.tab = tab;
         match action {
             ui_kit::Action::Ok => self.accept(app),
             ui_kit::Action::None if !closed => Some(self),
@@ -4225,6 +4262,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
             | "cam.op.turn_thread"
             | "cam.op.turn_drill"
             | "cam.op.turn_bore"
+            | "cam.op.rough3d"
             | "cam.simulate"
             | "cam.setup.sheet"
             | "cam.post"
@@ -4267,6 +4305,7 @@ pub(crate) fn start(app: &mut SolveApp, id: &str) -> bool {
         "cam.op.turn_thread" => Dialog::TurnThread(TurnThreadForm::new(app)),
         "cam.op.turn_drill" => Dialog::TurnDrill(TurnDrillForm::new(app)),
         "cam.op.turn_bore" => Dialog::TurnBore(TurnBoreForm::new(app)),
+        "cam.op.rough3d" => Dialog::Rough3d(Rough3dForm::new(app)),
         "cam.simulate" if turning => Dialog::TurnSim(TurnSimForm::new(app)),
         "cam.op.turn_finish" => Dialog::TurnProfile(TurnProfileForm::new(app, false)),
         "cam.tool.create" if turning => Dialog::TurningTool(TurningToolForm::new(app)),
@@ -4334,6 +4373,7 @@ pub(crate) fn edit(app: &mut SolveApp, target: &Target) {
             "turn_thread" => TurnThreadForm::edit(app, id).map(Dialog::TurnThread),
             "turn_drill" => TurnDrillForm::edit(app, id).map(Dialog::TurnDrill),
             "turn_bore" => TurnBoreForm::edit(app, id).map(Dialog::TurnBore),
+            "rough3d" => Rough3dForm::edit(app, id).map(Dialog::Rough3d),
             "drill" => DrillForm::edit(app, id).map(Dialog::Drill),
             _ => Err(tr("manufacture.edit_unsupported_operation").to_string()),
         }),
@@ -4393,6 +4433,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Dialog::TurnThread(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnThread),
         Dialog::TurnDrill(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnDrill),
         Dialog::TurnBore(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnBore),
+        Dialog::Rough3d(form) => form.show(app, ctx, &units, decimals).map(Dialog::Rough3d),
         Dialog::TurnSim(form) => form.show(app, ctx, &units, decimals).map(Dialog::TurnSim),
         Dialog::Simulate(form) => form.show(app, ctx, &units, decimals).map(Dialog::Simulate),
         Dialog::Post(form) => form.show(app, ctx).map(Dialog::Post),

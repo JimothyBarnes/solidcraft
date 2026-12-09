@@ -1,7 +1,7 @@
 {
   "en": {
     "manufacture.help_post_controller": "The post for your machine's control. It decides how the program is written.",
-    "manufacture.help_post_optional_stop": "Adds M1 before each tool change but the first. The machine waits there when Optional Stop is on at the control.",
+    "manufacture.help_post_optional_stop": "Adds M1/M01 before each tool change but the first. The machine waits there when Optional Stop is on at the control.",
     "manufacture.help_post_program_name": "The name at the start of the program. Leave it empty to use the setup's name.",
     "manufacture.help_post_program_number": "The number the control knows the program by. Some controls do not use one.",
     "manufacture.help_post_setup": "The setup to write a program for. The program has all of its operations in order, but for those that are suppressed.",
@@ -35,7 +35,7 @@
   },
   "de": {
     "manufacture.help_post_controller": "Der Postprozessor für die Steuerung der Maschine. Er bestimmt, wie das Programm geschrieben wird.",
-    "manufacture.help_post_optional_stop": "Fügt M1 vor jedem Werkzeugwechsel außer dem ersten ein. Die Maschine wartet dort, wenn der wahlweise Halt an der Steuerung eingeschaltet ist.",
+    "manufacture.help_post_optional_stop": "Fügt M1/M01 vor jedem Werkzeugwechsel außer dem ersten ein. Die Maschine wartet dort, wenn der wahlweise Halt an der Steuerung eingeschaltet ist.",
     "manufacture.help_post_program_name": "Der Name am Anfang des Programms. Leer lassen, um den Namen der Aufspannung zu verwenden.",
     "manufacture.help_post_program_number": "Die Nummer, unter der die Steuerung das Programm kennt. Manche Steuerungen verwenden keine.",
     "manufacture.help_post_setup": "Die Aufspannung, für die ein Programm geschrieben wird. Es enthält alle ihre Operationen der Reihe nach, außer den unterdrückten.",
@@ -69,7 +69,7 @@
   },
   "vi": {
     "manufacture.help_post_controller": "Bộ hậu xử lý cho bộ điều khiển của máy. Nó quyết định cách viết chương trình.",
-    "manufacture.help_post_optional_stop": "Thêm M1 trước mỗi lần đổi dao, trừ lần đầu. Máy chờ ở đó khi chức năng dừng tùy chọn được bật trên bộ điều khiển.",
+    "manufacture.help_post_optional_stop": "Thêm M1/M01 trước mỗi lần đổi dao, trừ lần đầu. Máy chờ ở đó khi chức năng dừng tùy chọn được bật trên bộ điều khiển.",
     "manufacture.help_post_program_name": "Tên ở đầu chương trình. Để trống để dùng tên của thiết lập.",
     "manufacture.help_post_program_number": "Số mà bộ điều khiển dùng để nhận biết chương trình. Một số bộ điều khiển không dùng số này.",
     "manufacture.help_post_setup": "Thiết lập cần viết chương trình. Chương trình gồm mọi nguyên công của nó theo thứ tự, trừ những nguyên công bị tạm nén.",
@@ -103,7 +103,7 @@
   },
   "zh": {
     "manufacture.help_post_controller": "适用于机床控制器的后处理器。它决定程序的写法。",
-    "manufacture.help_post_optional_stop": "在除第一次以外的每次换刀前加入 M1。当控制器上的选择性停止打开时，机床会在该处等待。",
+    "manufacture.help_post_optional_stop": "在除第一次以外的每次换刀前加入 M1/M01。当控制器上的选择性停止打开时，机床会在该处等待。",
     "manufacture.help_post_program_name": "程序开头的名称。留空则使用设置的名称。",
     "manufacture.help_post_program_number": "控制器用来识别程序的编号。有些控制器不使用编号。",
     "manufacture.help_post_setup": "要生成程序的设置。程序按顺序包含其所有工序，已抑制的工序除外。",
@@ -137,7 +137,7 @@
   },
   "ja": {
     "manufacture.help_post_controller": "機械の制御装置に合わせたポストプロセッサです。プログラムの書き方を決めます。",
-    "manufacture.help_post_optional_stop": "最初を除く各工具交換の前に M1 を追加します。制御装置のオプショナルストップがオンの場合、機械はそこで待機します。",
+    "manufacture.help_post_optional_stop": "最初を除く各工具交換の前に M1/M01 を追加します。制御装置のオプショナルストップがオンの場合、機械はそこで待機します。",
     "manufacture.help_post_program_name": "プログラムの先頭に入る名前です。空欄にすると、セットアップの名前を使います。",
     "manufacture.help_post_program_number": "制御装置がプログラムを識別する番号です。番号を使わない制御装置もあります。",
     "manufacture.help_post_setup": "プログラムを作成するセットアップです。抑制された加工を除く、すべての加工が順番に入ります。",
@@ -171,7 +171,7 @@
   },
   "ko": {
     "manufacture.help_post_controller": "기계의 컨트롤러에 맞는 포스트입니다. 프로그램을 작성하는 방식을 정합니다.",
-    "manufacture.help_post_optional_stop": "첫 번째를 제외한 각 공구 교환 전에 M1을 추가합니다. 컨트롤러에서 옵셔널 스톱이 켜져 있으면 기계가 그곳에서 기다립니다.",
+    "manufacture.help_post_optional_stop": "첫 번째를 제외한 각 공구 교환 전에 M1/M01을 추가합니다. 컨트롤러에서 옵셔널 스톱이 켜져 있으면 기계가 그곳에서 기다립니다.",
     "manufacture.help_post_program_name": "프로그램 시작 부분의 이름입니다. 비워 두면 셋업 이름을 씁니다.",
     "manufacture.help_post_program_number": "컨트롤러가 프로그램을 구분하는 번호입니다. 번호를 쓰지 않는 컨트롤러도 있습니다.",
     "manufacture.help_post_setup": "프로그램을 만들 셋업입니다. 억제된 작업을 제외한 모든 작업이 순서대로 들어갑니다.",
@@ -205,7 +205,7 @@
   },
   "he": {
     "manufacture.help_post_controller": "הפוסט שמתאים לבקר של המכונה. הוא קובע איך התוכנית נכתבת.",
-    "manufacture.help_post_optional_stop": "מוסיף M1 לפני כל החלפת כלי, חוץ מהראשונה. המכונה מחכה שם כשהעצירה האופציונלית מופעלת בבקר.",
+    "manufacture.help_post_optional_stop": "מוסיף M1/M01 לפני כל החלפת כלי, חוץ מהראשונה. המכונה מחכה שם כשהעצירה האופציונלית מופעלת בבקר.",
     "manufacture.help_post_program_name": "השם בתחילת התוכנית. השאירו ריק כדי להשתמש בשם ההגדרה.",
     "manufacture.help_post_program_number": "המספר שלפיו הבקר מזהה את התוכנית. יש בקרים שלא משתמשים במספר.",
     "manufacture.help_post_setup": "ההגדרה שעבורה נכתבת התוכנית. התוכנית כוללת את כל הפעולות לפי הסדר, חוץ מאלה שהושבתו.",
@@ -239,7 +239,7 @@
   },
   "ar": {
     "manufacture.help_post_controller": "المعالج اللاحق لوحدة التحكم في آلتك. وهو يحدد كيفية كتابة البرنامج.",
-    "manufacture.help_post_optional_stop": "يضيف M1 قبل كل تبديل أداة ما عدا الأول. تنتظر الآلة هناك عندما يكون التوقف الاختياري مفعّلًا في وحدة التحكم.",
+    "manufacture.help_post_optional_stop": "يضيف M1/M01 قبل كل تبديل أداة ما عدا الأول. تنتظر الآلة هناك عندما يكون التوقف الاختياري مفعّلًا في وحدة التحكم.",
     "manufacture.help_post_program_name": "الاسم في بداية البرنامج. اتركه فارغًا لاستخدام اسم الإعداد.",
     "manufacture.help_post_program_number": "الرقم الذي تتعرف به وحدة التحكم على البرنامج. بعض وحدات التحكم لا تستخدم رقمًا.",
     "manufacture.help_post_setup": "الإعداد الذي يُكتب له البرنامج. يضم البرنامج كل عملياته بالترتيب، ما عدا العمليات المعطّلة.",

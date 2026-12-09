@@ -25,6 +25,51 @@ pub(crate) enum Tab {
     Linking,
 }
 
+/// A form's tabs: an operation's ([`Tab`]) or New Setup's ([`SetupTab`]).
+pub(crate) trait FormTab: Copy + PartialEq {
+    /// Its name in its handle, `dialog:form_tab:<key>`.
+    fn key(self) -> &'static str;
+    /// Its name on the form.
+    fn name(self) -> &'static str;
+}
+
+impl FormTab for Tab {
+    fn key(self) -> &'static str {
+        Tab::key(self)
+    }
+
+    fn name(self) -> &'static str {
+        Tab::name(self)
+    }
+}
+
+/// New Setup's tabs: what is machined and where its zero is, the stock, and the program's own settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SetupTab {
+    #[default]
+    Setup,
+    Stock,
+    Program,
+}
+
+impl FormTab for SetupTab {
+    fn key(self) -> &'static str {
+        match self {
+            SetupTab::Setup => "setup",
+            SetupTab::Stock => "stock",
+            SetupTab::Program => "program",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        tr(match self {
+            SetupTab::Setup => "manufacture.tab_setup",
+            SetupTab::Stock => "manufacture.tab_stock",
+            SetupTab::Program => "manufacture.tab_program",
+        })
+    }
+}
+
 impl Tab {
     /// Its name in its handle, `dialog:form_tab:<key>`.
     pub(crate) fn key(self) -> &'static str {
@@ -65,10 +110,12 @@ pub(super) fn number_boxes(ui: &mut egui::Ui) {
 /// The `tabs` of a form along its top, each with whether something in it needs a look, and under
 /// them the `rows` of the open one (decision 0065 of the CAM work: the rows have the form's whole
 /// width). A tab that is not among them is not opened: the first is.
-pub(super) fn page(ui: &mut egui::Ui, open: &mut Tab, tabs: &[(Tab, bool)], rows: impl FnOnce(&mut egui::Ui, Tab)) {
+pub(super) fn page<T: FormTab>(ui: &mut egui::Ui, open: &mut T, tabs: &[(T, bool)], rows: impl FnOnce(&mut egui::Ui, T)) {
     let t = Tokens::get();
-    if !tabs.iter().any(|(tab, _)| tab == open) {
-        *open = tabs.first().map_or(Tab::Tool, |(tab, _)| *tab);
+    if !tabs.iter().any(|(tab, _)| tab == open)
+        && let Some((first, _)) = tabs.first()
+    {
+        *open = *first;
     }
     let strip = ui
         .horizontal(|ui| {
@@ -105,7 +152,7 @@ pub(super) fn page(ui: &mut egui::Ui, open: &mut Tab, tabs: &[(Tab, bool)], rows
 
 /// One tab: its name, underlined when it is open, and a dot after it where something in it needs a
 /// look.
-fn button(ui: &mut egui::Ui, tab: Tab, on: bool, look: bool) -> egui::Response {
+fn button<T: FormTab>(ui: &mut egui::Ui, tab: T, on: bool, look: bool) -> egui::Response {
     let t = Tokens::get();
     let name = tab.name();
     let ink = if on { t.form_primary } else { t.form_ink };

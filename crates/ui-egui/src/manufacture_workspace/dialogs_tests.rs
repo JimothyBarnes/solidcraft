@@ -84,6 +84,7 @@ fn open(h: &Harness) -> &'static str {
         Some(Dialog::TurnThread(_)) => "turn_thread",
         Some(Dialog::TurnDrill(_)) => "turn_drill",
         Some(Dialog::TurnBore(_)) => "turn_bore",
+        Some(Dialog::Rough3d(_)) => "rough3d",
         Some(Dialog::TurnSim(_)) => "turn_sim",
         Some(Dialog::Face(_)) => "face",
         Some(Dialog::Contour(_)) => "contour",
@@ -153,6 +154,13 @@ fn turn_bore_form(h: &mut Harness) -> &mut TurnBoreForm {
     match h.app.manufacture_workspace.dialog.as_mut() {
         Some(Dialog::TurnBore(form)) => form,
         _ => panic!("Bore on a lathe is not open"),
+    }
+}
+
+fn rough3d_form(h: &mut Harness) -> &mut Rough3dForm {
+    match h.app.manufacture_workspace.dialog.as_mut() {
+        Some(Dialog::Rough3d(form)) => form,
+        _ => panic!("3D Rough is not open"),
     }
 }
 
@@ -273,6 +281,7 @@ fn a_part_goes_from_a_tool_to_a_saved_program_through_the_forms() {
     // before the setup exists: six sides, twelve edges and the origin's three arms.
     ribbon(&mut h, "cam.setup.create");
     assert_eq!(scene::counts(&h.app), (12, 15, 0));
+    form_tab(&mut h, "stock");
     assert!(h.widget("62.00 × 42.00 × 21.00 mm").is_some(), "1 mm over the 60 x 40 x 20 block on the sides and on top");
     assert!(h.widget(tr("manufacture.preview_note")).is_some(), "what is drawn is marked as a preview");
     // 5 mm on the sides instead: the size follows, and still nothing is in the design.
@@ -365,6 +374,7 @@ fn a_form_says_what_is_missing_and_why_nothing_would_be_made() {
     // With a block the same form places its stock.
     block(&mut h);
     h.frames(3);
+    form_tab(&mut h, "stock");
     assert!(h.widget("62.00 × 42.00 × 21.00 mm").is_some());
     // Stock that ends inside the part is refused before the setup is made, in the command's words.
     setup_form(&mut h).top = -3.0;
@@ -1183,6 +1193,7 @@ fn the_ribbon_has_each_form_and_a_form_belongs_to_manufacture() {
         ("cam.op.contour", "MILLING"),
         ("cam.op.pocket", "MILLING"),
         ("cam.op.chamfer", "MILLING"),
+        ("cam.op.rough3d", "3D"),
         ("cam.op.drill", "DRILLING"),
         ("cam.op.bore", "DRILLING"),
         ("cam.op.turn_face", "TURNING"),
@@ -1529,6 +1540,7 @@ fn the_browser_edits_and_deletes_what_its_rows_stand_for() {
     form.top = 3.0;
     form.work_offset = 1;
     h.frames(3);
+    form_tab(&mut h, "stock");
     assert!(h.widget("62.00 × 42.00 × 23.00 mm").is_some());
     press(&mut h, "OK");
     assert_eq!(open(&h), "none", "{:?}", h.app.status);
@@ -5861,6 +5873,7 @@ fn new_setup_takes_the_heights_the_tool_travels_and_lifts_at() {
     // 25 mm above the stock between cuts and 5 mm within one, until other heights are typed.
     let form = setup_form(&mut h);
     assert_eq!((form.clearance, form.retract), (25.0, 5.0));
+    form_tab(&mut h, "program");
     assert!(h.widget(tr("manufacture.setup_clearance")).is_some() && h.widget(tr("manufacture.setup_retract")).is_some());
     // A clamp stands 30 mm above the stock: 40 and 3.
     let form = setup_form(&mut h);
@@ -6859,18 +6872,30 @@ fn new_setup_add_tool_and_post_process_say_what_each_row_is_for() {
         look(&mut h, &[(tr(row), help, None)]);
     }
     press(&mut h, "Cancel");
-    // New Setup: with one body it is named, and with two each has a box.
+    // New Setup, tab by tab: with one body it is named, and with two each has a box.
     ribbon(&mut h, "cam.setup.create");
     look(
         &mut h,
         &[
-            (tr_label("Name"), "manufacture.help_setup_name", Some("dialog:Name")),
             (tr("manufacture.setup_machine"), "manufacture.help_setup_machine", None),
             (tr("manufacture.setup_bodies"), "manufacture.help_setup_bodies", None),
+            (tr("manufacture.setup_origin"), "manufacture.help_setup_origin", None),
+        ],
+    );
+    form_tab(&mut h, "stock");
+    look(
+        &mut h,
+        &[
             (tr("manufacture.setup_stock_side"), "manufacture.help_setup_stock_side", None),
             (tr("manufacture.setup_stock_top"), "manufacture.help_setup_stock_top", None),
             (tr("manufacture.setup_stock_bottom"), "manufacture.help_setup_stock_bottom", None),
-            (tr("manufacture.setup_origin"), "manufacture.help_setup_origin", None),
+        ],
+    );
+    form_tab(&mut h, "program");
+    look(
+        &mut h,
+        &[
+            (tr_label("Name"), "manufacture.help_setup_name", Some("dialog:Name")),
             (tr("manufacture.setup_work_offset"), "manufacture.help_setup_work_offset", None),
             (tr("manufacture.setup_clearance"), "manufacture.help_setup_clearance", None),
             (tr("manufacture.setup_retract"), "manufacture.help_setup_retract", None),
@@ -7490,14 +7515,31 @@ fn new_setup_runs_x_along_the_edge_clicked() {
     h.frames(2);
     ribbon(&mut h, "cam.setup.create");
     h.frames(2);
-    // Its five buttons keep the form to its width (two rows): none goes past the right of its header, as one row of five did.
+    // Its buttons keep the form to its width (two rows): none goes past the right of its header, as one row of five did.
+    // They are in the column of the fields (decision 0085 of the CAM work), each row starting where the origin's Select
+    // does, right of the labels. Reset is there once the part has been turned.
     let header = solidcraft_ui_registry::rect_of("dialog:header").unwrap();
-    for key in ["flip", "rotate", "reset", "select", "select_x"] {
+    let button = |key: &str| {
+        let label = tr(key);
+        solidcraft_ui_registry::rect_of(&format!("dialog:button::{label}")).unwrap_or_else(|| panic!("{label}"))
+    };
+    let column = button("manufacture.origin_select").left();
+    assert!(column >= header.left() + solidcraft_theme::Tokens::get().form_label_width, "{column} in the labels' column");
+    for key in ["flip", "rotate", "select", "select_x"] {
         let key = format!("manufacture.orientation_{key}");
-        let label = tr(&key);
-        let button = solidcraft_ui_registry::rect_of(&format!("dialog:button::{label}")).unwrap_or_else(|| panic!("{label}"));
-        assert!(button.right() <= header.right() + 0.5, "{label}: {button:?} past the header {header:?}");
+        let at = button(&key);
+        assert!(at.right() <= header.right() + 0.5, "{key}: {at:?} past the header {header:?}");
+        assert!(at.left() >= column - 0.5, "{key}: {at:?} left of the fields' column {column}");
     }
+    for key in ["flip", "select"] {
+        let key = format!("manufacture.orientation_{key}");
+        assert!((button(&key).left() - column).abs() <= 0.5, "{key}: its row starts where the fields do");
+    }
+    assert!(h.widget(tr("manufacture.orientation_reset")).is_none(), "Reset with nothing to reset");
+    press(&mut h, tr("manufacture.orientation_flip"));
+    assert!(button("manufacture.orientation_reset").right() <= header.right() + 0.5);
+    press(&mut h, tr("manufacture.orientation_reset"));
+    assert!(setup_form(&mut h).turn.is_model() && h.widget(tr("manufacture.orientation_reset")).is_none());
     press(&mut h, tr("manufacture.orientation_select_x"));
     assert!(setup_form(&mut h).selecting_x && h.widget(tr("manufacture.orientation_selecting_x")).is_some());
     click_model(&mut h, [0.0, 0.0, 10.0]);
@@ -7598,19 +7640,38 @@ fn every_number_box_of_a_form_is_one_width() {
 }
 
 #[test]
-fn new_setup_and_post_have_their_rows_in_named_groups() {
-    // The layout's follow-up (decision 0065 of the CAM work): New Setup and Post Process in named groups, as an operation's
-    // form is: the machine and bodies, the stock, the work coordinates and the heights; the program, its options and the post files.
+fn new_setup_has_three_tabs_and_post_its_rows_in_named_groups() {
+    // New Setup in three tabs (decision 0085 of the CAM work; the owner, 2026-12-09: "buttons and fields everywhere"): the
+    // machine, bodies, origin and orientation; the stock; the program's name, work offset and heights. It opens on the
+    // first, whose rows are all a new setup usually needs. Post Process in named groups (decision 0065): the program, its
+    // options and the post files.
     let mut h = harness();
     block(&mut h);
     crate::workspace::enter(&mut h.app, "manufacture").unwrap();
     h.frames(2);
     ribbon(&mut h, "cam.setup.create");
     h.frames(2);
-    for group in ["machine_bodies", "stock", "work_coordinates", "heights"] {
-        let heading = tr(&format!("manufacture.group_{group}")).to_string();
-        assert!(h.widget(&heading).is_some(), "{heading}");
+    let tabs = [
+        ("setup", ["manufacture.setup_machine", "manufacture.setup_origin", "manufacture.setup_orientation"]),
+        ("stock", ["manufacture.setup_stock_side", "manufacture.setup_stock_top", "manufacture.setup_stock_size"]),
+        ("program", ["manufacture.setup_work_offset", "manufacture.setup_clearance", "manufacture.setup_retract"]),
+    ];
+    assert_eq!(setup_form(&mut h).tab, super::form_tabs::SetupTab::Setup);
+    for (tab, rows) in tabs {
+        form_tab(&mut h, tab);
+        for (other, theirs) in tabs {
+            for key in theirs {
+                assert_eq!(h.widget(tr(key)).is_some(), other == tab, "{key} with the {tab} tab open");
+            }
+        }
+        assert!(rows.iter().all(|key| h.widget(tr(*key)).is_some()));
     }
+    // What the form is waiting for is said whichever tab is open: a pick begun on the first, with the last open.
+    form_tab(&mut h, "setup");
+    press(&mut h, tr("manufacture.origin_select"));
+    form_tab(&mut h, "program");
+    assert!(setup_form(&mut h).selecting && h.widget(tr("manufacture.origin_selecting")).is_some());
+    setup_form(&mut h).selecting = false;
     press(&mut h, "Create");
     add_tool(&mut h, "flat_end_mill", 10.0);
     h.app.run("cam.op.face", json!({"setup": "setup-1", "tool": 1})).unwrap();
@@ -7761,10 +7822,12 @@ fn new_setup_on_a_lathe_takes_a_bar_with_its_origin_on_the_axis() {
     setup_form(&mut h).machine = st10;
     h.frames(3);
     assert!(setup_form(&mut h).lathe());
-    for key in ["manufacture.setup_bar_radial", "manufacture.setup_bar_face", "manufacture.setup_bar_back", "manufacture.setup_spindle_axis"] {
+    assert!(h.widget(tr("manufacture.setup_spindle_axis")).is_some() && h.widget(tr("manufacture.orientation_rotate")).is_none());
+    form_tab(&mut h, "stock");
+    for key in ["manufacture.setup_bar_radial", "manufacture.setup_bar_face", "manufacture.setup_bar_back"] {
         assert!(h.widget(tr(key)).is_some(), "{key}");
     }
-    assert!(h.widget(tr("manufacture.orientation_rotate")).is_none() && h.widget(tr("manufacture.setup_stock_side")).is_none());
+    assert!(h.widget(tr("manufacture.setup_stock_side")).is_none());
     let params = setup_form(&mut h).params();
     assert_eq!(params["stock"], json!({"kind": "relative_cylinder", "radial": 1.0, "z_min": 10.0, "z_max": 1.0}));
     assert_eq!(params["wcs"]["origin"], json!({"kind": "model_box", "anchor": {"x": "center", "y": "center", "z": "max"}}));
@@ -7777,6 +7840,7 @@ fn new_setup_on_a_lathe_takes_a_bar_with_its_origin_on_the_axis() {
     ribbon(&mut h, "cam.setup.create");
     setup_form(&mut h).machine = 0;
     h.frames(3);
+    form_tab(&mut h, "stock");
     assert!(!setup_form(&mut h).lathe() && h.widget(tr("manufacture.setup_stock_side")).is_some());
     assert_eq!(setup_form(&mut h).params()["stock"]["kind"], json!("relative_box"));
     press(&mut h, "Cancel");
@@ -8118,6 +8182,45 @@ fn bore_on_a_lathe_comes_from_the_turning_panels_menu_and_starts_in_the_drilled_
     let ops = data(&mut h)["setups"][0]["operations"].clone();
     assert_eq!(ops[1]["operation"]["kind"], json!("turn_bore"), "{ops}");
     assert!(ops[1]["operation"]["turn_bore"]["start_diameter"].is_null(), "{ops}");
+}
+
+#[test]
+fn rough_3d_comes_from_its_panel_and_clears_round_the_part_level_by_level() {
+    // Decision 0084 of the CAM work. A block 100 x 80 x 10 with a Ø 40 boss 10 tall, in the vise setup; T2 a 10 mm end mill.
+    // 3D Rough from the 3D panel: its levels worked out and said; Create, kept as the 3D roughing it is.
+    let mut h = harness();
+    h.app.run("solid.box", json!({"length": 100, "width": 80, "height": 10, "corner": [0, 0, 0], "body_name": "Block"})).unwrap();
+    h.app
+        .run("solid.cylinder", json!({"diameter": 40, "height": 10, "base": [50, 40, 10], "axis": "Z", "operation": "join", "targets": ["Block"]}))
+        .unwrap();
+    crate::workspace::enter(&mut h.app, "manufacture").unwrap();
+    h.app.preferences.manufacture_units = "mm".into();
+    h.app
+        .run(
+            "cam.tool.create",
+            json!({"tool": {
+        "number": 2, "name": "10 mm flat end mill", "kind": "flat_end_mill",
+        "geometry": {"diameter": 10.0, "corner_radius": 0.0, "flute_length": 22.0, "shoulder_length": 0.0, "overall_length": 72.0,
+                     "shank_diameter": 10.0, "tip_angle": 0.0, "tip_diameter": 0.0, "thread_pitch": 0.0},
+        "flutes": 3, "holder": {"stick_out": 32.0, "segments": []}, "length_offset": 2, "diameter_offset": 2, "coolant": "flood",
+        "cutting_data": [{"material": "aluminium", "surface_speed": 150.0, "chip_load": 0.05, "plunge_factor": 0.5, "ramp_factor": 0.5}],
+        "overrides": {"rpm": null, "feed": null}}}),
+        )
+        .unwrap();
+    h.app.run("cam.setup.create", json!({})).unwrap();
+    h.frames(2);
+    assert_eq!(crate::toolbar::ribbon_label(&h.app, "3D"), "3D", "the panel's name as written, not \"3d\"");
+    ribbon(&mut h, "cam.op.rough3d");
+    assert_eq!(open(&h), "rough3d");
+    h.frames(5);
+    let form = rough3d_form(&mut h);
+    assert!(form.missing().is_none(), "{:?}", form.missing());
+    assert!((form.stepdown - 5.0).abs() < 1e-9 && (form.leave - 0.5).abs() < 1e-9, "{} {}", form.stepdown, form.leave);
+    assert!(form.worked.result.is_ok(), "{:?}", form.error);
+    press(&mut h, "Create");
+    assert_eq!(open(&h), "none", "{:?}", h.app.status);
+    let ops = data(&mut h)["setups"][0]["operations"].clone();
+    assert_eq!(ops[0]["operation"]["kind"], json!("rough3d"), "{ops}");
 }
 
 #[test]

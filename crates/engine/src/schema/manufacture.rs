@@ -513,6 +513,9 @@ pub struct CamOpEditParams {
     /// Bore on a lathe's parameters, whole, as `cam.op.turn_bore` takes them.
     #[serde(default)]
     pub turn_bore: Option<Value>,
+    /// 3D Rough's parameters, whole, as `cam.op.rough3d` takes them.
+    #[serde(default)]
+    pub rough3d: Option<Value>,
     /// A chamfer's parameters, whole, as `cam.op.chamfer` takes them.
     #[serde(default)]
     pub chamfer: Option<Value>,
@@ -659,6 +662,21 @@ pub struct CamOpTurnPartOffParams {
     /// top_speed?, surface_speed?, feed_per_rev?}`.
     #[serde(default)]
     pub turn_part_off: Option<Value>,
+}
+
+/// Add 3D Rough (Z-level roughing) to a milling setup (decision 0084 of the CAM work).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CamOpRough3dParams {
+    /// The milling setup's id.
+    pub setup: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// One of the design's tool numbers: a flat end mill.
+    pub tool: u32,
+    /// `{top?, bottom?, stepdown?, stepover?, leave?, leave_floor?, direction?, ramp_angle?, rpm?, feed?}`.
+    #[serde(default)]
+    pub rough3d: Option<Value>,
 }
 
 /// Add Bore (ID) on a lathe to a turning setup (decision 0083 of the CAM work).
@@ -1104,7 +1122,7 @@ pub struct CamPostParams {
     /// Replace a file that is already there (default false).
     #[serde(default)]
     pub overwrite: bool,
-    /// Write the post's optional stop (M1) before every tool change but the first, where the
+    /// Write the post's optional stop (M1; a lathe's M01) before every tool change but the first, where the
     /// post has one (default true): with the control's Optional Stop on, the machine waits there.
     #[serde(default)]
     pub optional_stop: Option<bool>,
