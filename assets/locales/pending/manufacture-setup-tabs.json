@@ -1,0 +1,42 @@
+{
+    "en": {
+        "manufacture.tab_program": "Program",
+        "manufacture.tab_setup": "Setup",
+        "manufacture.tab_stock": "Stock"
+    },
+    "ar": {
+        "manufacture.tab_program": "البرنامج",
+        "manufacture.tab_setup": "الإعداد",
+        "manufacture.tab_stock": "الخامة"
+    },
+    "he": {
+        "manufacture.tab_program": "תוכנית",
+        "manufacture.tab_setup": "הגדרה",
+        "manufacture.tab_stock": "חומר גלם"
+    },
+    "ja": {
+        "manufacture.tab_program": "プログラム",
+        "manufacture.tab_setup": "セットアップ",
+        "manufacture.tab_stock": "素材"
+    },
+    "vi": {
+        "manufacture.tab_program": "Chương trình",
+        "manufacture.tab_setup": "Thiết lập",
+        "manufacture.tab_stock": "Phôi"
+    },
+    "zh": {
+        "manufacture.tab_program": "程序",
+        "manufacture.tab_setup": "设置",
+        "manufacture.tab_stock": "毛坯"
+    },
+    "de": {
+        "manufacture.tab_program": "Programm",
+        "manufacture.tab_setup": "Aufspannung",
+        "manufacture.tab_stock": "Rohteil"
+    },
+    "ko": {
+        "manufacture.tab_program": "프로그램",
+        "manufacture.tab_setup": "셋업",
+        "manufacture.tab_stock": "소재"
+    }
+}
